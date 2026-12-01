@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/adrijshikhar/actr/compare/v0.3.0...v0.3.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **daemon:** macos background sleep resilience, session recovery, and non-interactive env ([#22](https://github.com/adrijshikhar/actr/issues/22)) ([2262405](https://github.com/adrijshikhar/actr/commit/22624050b370524ff478cfa8e1a158e58daf8de9))
+
 ## [0.3.0](https://github.com/adrijshikhar/actr/compare/v0.2.0...v0.3.0) (2026-11-26)
 
 
