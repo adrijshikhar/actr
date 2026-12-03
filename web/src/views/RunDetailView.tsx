@@ -430,10 +430,10 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
       </div>
 
       {/* Split Layout: Left Pane Steps Tree | Right Pane Tabs (Logs & Telemetry) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[560px]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:h-[calc(100vh-290px)] min-h-[420px]">
         {/* Left Pane: Step Hierarchy Tree */}
-        <div className="lg:col-span-4 rounded-geist bg-geist-surface border border-geist-hairline p-3 flex flex-col justify-between overflow-hidden">
-          <div>
+        <div className="lg:col-span-4 rounded-geist bg-geist-surface border border-geist-hairline p-3 flex flex-col justify-between min-h-0 overflow-hidden">
+          <div className="flex flex-col flex-1 min-h-0">
             <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-geist-hairline">
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-geist-blue" />
@@ -462,7 +462,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
             </button>
 
             {/* Individual Steps List */}
-            <div className="space-y-1 max-h-[460px] overflow-y-auto pr-1">
+            <div className="space-y-1 flex-1 min-h-0 overflow-y-auto pr-1">
               {steps.length === 0 ? (
                 <div className="p-6 text-center text-geist-faint text-xs space-y-1">
                   <p>No step metadata reported yet.</p>
