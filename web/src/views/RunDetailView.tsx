@@ -166,6 +166,25 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
             if (evt.step_id && evt.step_id === selectedStepIdRef.current) {
               setStepLogs((prev) => (prev !== null ? [...prev, text] : [text]));
             }
+            if (evt.step_id && !evt.step) {
+              setSteps((prev) => {
+                const idx = prev.findIndex((s) => s.id === evt.step_id);
+                if (idx < 0) return prev;
+                const st = prev[idx].status;
+                if (
+                  st === 'running' ||
+                  st === 'in_progress' ||
+                  st === 'completed' ||
+                  st === 'success' ||
+                  st === 'failed'
+                ) {
+                  return prev;
+                }
+                const updated = [...prev];
+                updated[idx] = { ...updated[idx], status: 'running' };
+                return updated;
+              });
+            }
           }
 
           // Handle step updates

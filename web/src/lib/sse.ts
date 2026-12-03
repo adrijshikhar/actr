@@ -77,6 +77,7 @@ export function subscribeLogs(
       const customEvents = [
         'log',
         'step_start',
+        'step_finish',
         'step_complete',
         'job_start',
         'job_complete',
