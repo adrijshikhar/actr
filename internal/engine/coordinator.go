@@ -1236,7 +1236,9 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 				stepScript = evaluateExpression(stepScript, parsedContext)
 			}
 			if stepScript == "" && isCheckoutStep(step) {
-				stepScript = generateCheckoutScript(step, stepEnv)
+				checkout := step
+				checkout.Inputs = evaluatedInputs
+				stepScript = generateCheckoutScript(checkout, stepEnv)
 			}
 
 			spec := &driver.StepSpec{

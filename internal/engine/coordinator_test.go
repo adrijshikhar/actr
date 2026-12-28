@@ -1259,6 +1259,48 @@ func TestCoordinator_GitHubVariablesAndCheckoutSynthesis(t *testing.T) {
 	}
 }
 
+func TestCoordinator_CheckoutInputsAreEvaluated(t *testing.T) {
+	d := &mockDriver{}
+	coord := NewCoordinator(d, nil, t.TempDir())
+	job := &protocol.JobSpecification{
+		JobID:     "job-checkout-inputs",
+		Variables: map[string]string{"system.github.repository": "owner/repo"},
+		ContextData: map[string]any{
+			"inputs": map[string]any{"tag": "v0.1.0", "repo": "owner/other", "dir": "sub"},
+		},
+		Steps: []protocol.JobStep{
+			{
+				ID:        "filled",
+				Reference: &protocol.StepReference{Name: "actions/checkout", Version: "v4"},
+				Inputs: map[string]string{
+					"ref":        "${{ inputs.tag }}",
+					"repository": "${{ inputs.repo }}",
+					"path":       "${{ inputs.dir }}",
+				},
+			},
+			{
+				// An empty value means the default, as in actions/checkout.
+				ID:        "empty",
+				Reference: &protocol.StepReference{Name: "actions/checkout", Version: "v4"},
+				Inputs:    map[string]string{"ref": "${{ inputs.missing }}", "repository": "${{ inputs.missing }}"},
+			},
+		},
+	}
+
+	_, err := coord.ExecuteJob(context.Background(), job, "", "token")
+	require.NoError(t, err)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	require.Len(t, d.stepsRun, 2)
+	filled, empty := d.stepsRun[0].Environment, d.stepsRun[1].Environment
+	assert.Equal(t, "v0.1.0", filled["ACTR_CHECKOUT_REF"])
+	assert.Equal(t, "owner/other", filled["ACTR_CHECKOUT_REPO"])
+	assert.Equal(t, "sub", filled["ACTR_CHECKOUT_PATH"])
+	assert.Empty(t, empty["ACTR_CHECKOUT_REF"])
+	assert.Equal(t, "owner/repo", empty["ACTR_CHECKOUT_REPO"])
+}
+
 func TestCoordinator_CheckoutScriptParameterization_SafeInputs(t *testing.T) {
 	step := protocol.JobStep{
 		ID:   "checkout",
