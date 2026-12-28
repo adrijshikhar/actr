@@ -1937,15 +1937,22 @@ fi
 
 if [ ! -d ".git" ]; then
     git clone "$CLONE_URL" .
-    git remote set-url origin "https://github.com/${REPO_NAME}.git" 2>/dev/null || true
 fi
+# The folder may have been used for another repository before.
+git remote set-url origin "$CLONE_URL" 2>/dev/null || git remote add origin "$CLONE_URL"
 
 TARGET_REF="$ACTR_CHECKOUT_REF"
+ON_BRANCH=""
 if [ -z "$TARGET_REF" ]; then
-    TARGET_REF="${GITHUB_SHA}"
-fi
-if [ -z "$TARGET_REF" ]; then
-    TARGET_REF="${GITHUB_REF}"
+    # The job's own commit exists only in the job's own repository.
+    if [ "$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')" = "$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" ]; then
+        TARGET_REF="${GITHUB_SHA:-$GITHUB_REF}"
+    else
+        DEFAULT_BRANCH="$(git ls-remote --symref "$CLONE_URL" HEAD)"
+        TARGET_REF="$(echo "$DEFAULT_BRANCH" | sed -n 's/^ref: \([^[:space:]]*\).*/\1/p')"
+        ON_BRANCH="${TARGET_REF#refs/heads/}"
+        TARGET_REF="${TARGET_REF:-HEAD}"
+    fi
 fi
 
 if [ -n "$TARGET_REF" ]; then
@@ -1955,21 +1962,14 @@ if [ -n "$TARGET_REF" ]; then
             exit 1
             ;;
     esac
-    CLEAN_REF="${TARGET_REF#refs/heads/}"
-    git checkout -f -- "$CLEAN_REF" 2>/dev/null || \
-    git checkout -f -- "$TARGET_REF" 2>/dev/null || (
-        if git fetch --depth=1 "$CLONE_URL" "$TARGET_REF" 2>/dev/null; then
-            git checkout -f FETCH_HEAD 2>/dev/null || \
-            git checkout -f -- "$CLEAN_REF" 2>/dev/null || \
-            git checkout -f -- "$TARGET_REF"
-        else
-            git fetch "$CLONE_URL"
-            git checkout -f -- "$CLEAN_REF" 2>/dev/null || \
-            git checkout -f -- "$TARGET_REF" 2>/dev/null || \
-            git checkout -f -B "$CLEAN_REF" "origin/$CLEAN_REF" 2>/dev/null || \
-            git checkout -f -- "$TARGET_REF"
-        fi
-    )
+    # Only what the server has now counts: an older copy in this folder may be a branch that is gone.
+    git fetch --depth=1 "$CLONE_URL" "$TARGET_REF"
+    # "--" stands last: before a name it makes git take the name for a file.
+    if [ -n "$ON_BRANCH" ]; then
+        git checkout -f -B "$ON_BRANCH" FETCH_HEAD --
+    else
+        git checkout -f FETCH_HEAD --
+    fi
 fi
 `
 }

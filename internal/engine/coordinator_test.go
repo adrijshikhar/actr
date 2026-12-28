@@ -1349,12 +1349,10 @@ func TestCoordinator_CheckoutScriptParameterization_SafeInputs(t *testing.T) {
 		t.Errorf("expected script to fetch using $CLONE_URL for private repo auth, got: %s", script)
 	}
 
-	// Verify ref stripping and separator usage
-	if !strings.Contains(script, `CLEAN_REF="${TARGET_REF#refs/heads/}"`) {
-		t.Errorf("expected script to normalize refs/heads/, got: %s", script)
-	}
-	if !strings.Contains(script, `git checkout -f -- "$TARGET_REF"`) {
-		t.Errorf("expected script to use -- separator for checkout, got: %s", script)
+	// Verify separator usage
+	// A "--" before the name would make git take it for a file; checkout_test.go runs the script.
+	if strings.Contains(script, `checkout -f -- `) || !strings.Contains(script, `git checkout -f FETCH_HEAD --`) {
+		t.Errorf("expected script to end checkout with the -- separator, got: %s", script)
 	}
 }
 
