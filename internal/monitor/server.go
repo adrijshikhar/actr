@@ -28,22 +28,23 @@ type Server struct {
 	listener   net.Listener
 	httpServer *http.Server
 
-	mu                sync.RWMutex
-	jobs              map[string]*JobInfo
-	recentJobs        []*JobInfo
-	activeJobs        []*JobInfo
-	stepLogs          map[string]*RingBuffer
-	telemetry         *TelemetrySample
-	supervisorStatus  *SupervisorStatus
-	reloadFn          func() error
-	historyStore         HistoryStore
-	maxRuns              int
-	maxDiskBytes         int64
-	maxTelemetryRows     int
-	maxTelemetryAge      time.Duration
-	peakMetrics          map[string]*RunMetricsSummary
-	lastTelemetryTime    map[string]time.Time
-	lastTelemetryPersist map[string]time.Time
+	mu                    sync.RWMutex
+	jobs                  map[string]*JobInfo
+	recentJobs            []*JobInfo
+	activeJobs            []*JobInfo
+	stepLogs              map[string]*RingBuffer
+	telemetry             *TelemetrySample
+	supervisorStatus      *SupervisorStatus
+	reloadFn              func() error
+	historyStore          HistoryStore
+	maxRuns               int
+	maxDiskBytes          int64
+	maxTelemetryRows      int
+	maxTelemetryAge       time.Duration
+	peakMetrics           map[string]*RunMetricsSummary
+	lastTelemetryTime     map[string]time.Time
+	lastTelemetryPersist  map[string]time.Time
+	telemetryPersistCount int
 
 	persistMu     sync.Mutex
 	persistCond   *sync.Cond
@@ -59,13 +60,13 @@ type Server struct {
 // NewServer initializes a new Server.
 func NewServer(sockPath string, runnerName string) *Server {
 	return &Server{
-		sockPath:          sockPath,
-		runnerName:        runnerName,
-		jobs:              make(map[string]*JobInfo),
-		recentJobs:        make([]*JobInfo, 0),
-		activeJobs:        make([]*JobInfo, 0),
-		stepLogs:          make(map[string]*RingBuffer),
-		subscribers:       make(map[chan Event]struct{}),
+		sockPath:             sockPath,
+		runnerName:           runnerName,
+		jobs:                 make(map[string]*JobInfo),
+		recentJobs:           make([]*JobInfo, 0),
+		activeJobs:           make([]*JobInfo, 0),
+		stepLogs:             make(map[string]*RingBuffer),
+		subscribers:          make(map[chan Event]struct{}),
 		maxRuns:              50,
 		maxDiskBytes:         200 * 1024 * 1024,
 		maxTelemetryRows:     250_000,
@@ -1062,16 +1063,24 @@ func (s *Server) Publish(ev Event) {
 				}
 				// Throttle SQLite persistence to at most 1 Hz per run (live SSE/TUI stays full rate)
 				// to avoid saturating the single SQLite connection during verbose log bursts.
+				// Also reset if wall clock steps backward (e.g. NTP adjustment).
 				lastP := s.lastTelemetryPersist[runID]
-				if lastP.IsZero() || ts.Sub(lastP) >= time.Second {
+				if lastP.IsZero() || ts.Before(lastP) || ts.Sub(lastP) >= time.Second {
 					s.lastTelemetryPersist[runID] = ts
 					repoAlias := ev.RepoAlias
 					sampleCopy := cloneTelemetry(ev.Telemetry)
 					if sampleCopy.Timestamp.IsZero() {
 						sampleCopy.Timestamp = ts
 					}
+					s.telemetryPersistCount++
+					shouldPrune := s.telemetryPersistCount%300 == 0 && (s.maxTelemetryRows > 0 || s.maxTelemetryAge > 0)
+					pruneRows := s.maxTelemetryRows
+					pruneAge := s.maxTelemetryAge
 					s.enqueuePersist(func() {
 						_ = tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy)
+						if shouldPrune {
+							_, _ = tStore.PruneTelemetry(pruneRows, pruneAge)
+						}
 					}, false)
 				}
 			}

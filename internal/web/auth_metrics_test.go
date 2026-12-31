@@ -32,9 +32,15 @@ func TestServer_AuthTokenAndCookieExchange(t *testing.T) {
 		AuthToken: "super-secret-token",
 	})
 
-	// 1. Unauthenticated /api request returns 401
-	req := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/status", nil)
+	// 0. Minimal /api/health probe stays unauthenticated even with AuthToken set
+	req := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/health", nil)
 	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	// 1. Unauthenticated /api request returns 401
+	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/status", nil)
+	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 

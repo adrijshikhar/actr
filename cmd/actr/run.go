@@ -157,13 +157,13 @@ func runnerArch() string {
 
 func newRunCmd() *cobra.Command {
 	var (
-		onceFlag         bool
-		configDirFlag    string
-		runsDirFlag      string
-		traceFlag        bool
-		limitCPUFlag     string
-		limitMemoryFlag  string
-		limitPidsFlag    int
+		onceFlag                  bool
+		configDirFlag             string
+		runsDirFlag               string
+		traceFlag                 bool
+		limitCPUFlag              string
+		limitMemoryFlag           string
+		limitPidsFlag             int
 		driverFlag                string
 		otelEndpointFlag          string
 		otelProtocolFlag          string

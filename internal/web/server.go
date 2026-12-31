@@ -211,6 +211,11 @@ func NewServer(cfg ServerConfig) *Server {
 
 // routes sets up API endpoints and static SPA / dev proxy routing.
 func (s *Server) routes() {
+	// Minimal unauthenticated liveness probe (no sensitive data)
+	s.mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+
 	// Status API endpoint
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 
@@ -511,7 +516,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && !s.requestHasValidAuth(r) {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" && !s.requestHasValidAuth(r) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="actr"`)
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return

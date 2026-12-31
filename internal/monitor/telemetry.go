@@ -420,14 +420,14 @@ func computeIORates(prev *ioSnapshot, cur ioSnapshot) (rxRate, txRate, readRate,
 }
 
 func (s *TelemetrySampler) sampleHostIO(now time.Time, sample *RunnerMetrics) {
+	// Populate per-second rates only (not OS boot-cumulative totals) so monitor.Server
+	// integrates job-scoped NetRx/NetTx/DiskWritten totals accurately from rate deltas.
 	if netStats, err := gnet.IOCounters(false); err == nil && len(netStats) > 0 {
 		cur := ioSnapshot{
 			rxBytes: netStats[0].BytesRecv,
 			txBytes: netStats[0].BytesSent,
 			readAt:  now,
 		}
-		sample.NetRxBytes = cur.rxBytes
-		sample.NetTxBytes = cur.txBytes
 		rxRate, txRate, _, _ := computeIORates(s.prevNetIO, cur)
 		sample.NetRxRate = rxRate
 		sample.NetTxRate = txRate
@@ -445,7 +445,6 @@ func (s *TelemetrySampler) sampleHostIO(now time.Time, sample *RunnerMetrics) {
 			writeBytes: writeTotal,
 			readAt:     now,
 		}
-		sample.DiskWrittenBytes = writeTotal
 		_, _, readRate, writeRate := computeIORates(s.prevDiskIO, cur)
 		sample.StepDiskReadRate = readRate
 		sample.DiskWriteRate = writeRate

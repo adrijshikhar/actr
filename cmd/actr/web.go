@@ -135,24 +135,15 @@ func resolveWebAuthToken(host, token string) (resolved string, generated bool, e
 	return hex.EncodeToString(buf), true, nil
 }
 
-func webHealthCheckHost(host string) string {
-	if host == "" || host == "0.0.0.0" {
-		return "127.0.0.1"
-	}
-	if host == "::" {
-		return "::1"
-	}
-	return host
-}
-
 func webDisplayHost(host string) string {
-	if host == "" || host == "0.0.0.0" {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	if trimmed == "" || trimmed == "0.0.0.0" {
 		return "127.0.0.1"
 	}
-	if host == "::" {
+	if trimmed == "::" {
 		return "::1"
 	}
-	return host
+	return trimmed
 }
 
 func checkServerHealth(port int) bool {
@@ -162,8 +153,8 @@ func checkServerHealth(port int) bool {
 func checkServerHealthWithAuth(host string, port int, token string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	target := net.JoinHostPort(webHealthCheckHost(host), strconv.Itoa(port))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s/api/status", target), nil)
+	target := net.JoinHostPort(webDisplayHost(host), strconv.Itoa(port))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s/api/health", target), nil)
 	if err != nil {
 		return false
 	}
@@ -177,6 +168,17 @@ func checkServerHealthWithAuth(host string, port int, token string) bool {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode == http.StatusOK
+}
+
+func withEnvVar(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, prefix) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, prefix+value)
 }
 
 type webStartOptions struct {
@@ -385,15 +387,10 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	token, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
-	if err != nil {
-		return err
-	}
-
-	// 1. Check if already running
+	// 1. Check if already running (before generating a new random token)
 	if info, err := readWebPID(cfgDir); err == nil {
 		if isProcessAlive(info.PID) {
-			if checkServerHealthWithAuth(host, info.Port, token) {
+			if checkServerHealthWithAuth(host, info.Port, opts.authToken) {
 				serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(info.Port)))
 				fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard is already running at %s (PID %d)\n", serverURL, info.PID)
 				if !noOpen {
@@ -405,6 +402,11 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 		}
 		// Stale PID file: process is dead
 		_ = removeWebPID(cfgDir)
+	}
+
+	token, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
+	if err != nil {
+		return err
 	}
 
 	// 2. Resolve executable
@@ -430,7 +432,7 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	child := execCommand(exe, args...)
 	// Pass auth token via environment variable rather than argv so it is not exposed in process listings.
 	if token != "" {
-		child.Env = append(os.Environ(), "ACTR_WEB_TOKEN="+token)
+		child.Env = withEnvVar(os.Environ(), "ACTR_WEB_TOKEN", token)
 	}
 	setSysProcAttr(child)
 

@@ -163,9 +163,9 @@ func TestWebCmd_PIDLifecycle(t *testing.T) {
 func TestWebCmd_HealthCheck(t *testing.T) {
 	// Server responding with 200 OK
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/status" {
+		if r.URL.Path == "/api/health" {
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"version":"v0.2.0"}`))
+			_, _ = w.Write([]byte(`{"ok":true}`))
 			return
 		}
 		http.NotFound(w, r)

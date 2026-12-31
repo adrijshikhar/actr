@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
@@ -74,10 +76,11 @@ func startIdleHostTelemetry(ctx context.Context, srv *monitor.Server, otelMgr *t
 }
 
 func isLoopbackHost(host string) bool {
-	if host == "" || host == "localhost" {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	if trimmed == "" || trimmed == "localhost" {
 		return true
 	}
-	ip := net.ParseIP(host)
+	ip := net.ParseIP(trimmed)
 	return ip != nil && ip.IsLoopback()
 }
 
@@ -116,16 +119,19 @@ func startPprofServer(ctx context.Context, addr string) (string, func(), error) 
 		}
 	}()
 
+	var stopOnce sync.Once
+	var stopAfter func() bool
 	stop := func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		stopOnce.Do(func() {
+			if stopAfter != nil {
+				stopAfter()
+			}
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(shutdownCtx)
+		})
 	}
-
-	go func() {
-		<-ctx.Done()
-		stop()
-	}()
+	stopAfter = context.AfterFunc(ctx, stop)
 
 	return l.Addr().String(), stop, nil
 }
