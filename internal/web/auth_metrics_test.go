@@ -64,7 +64,14 @@ func TestServer_AuthTokenAndCookieExchange(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 
-	// 5. Wrong token still returns 401
+	// 5. Protocol-relative path cannot trigger an open redirect
+	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490//evil.com/?token=super-secret-token", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusFound, rec.Code)
+	assert.Equal(t, "/evil.com", rec.Header().Get("Location"))
+
+	// 6. Wrong token still returns 401
 	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/status", nil)
 	req.Header.Set("Authorization", "Bearer wrong-token")
 	rec = httptest.NewRecorder()

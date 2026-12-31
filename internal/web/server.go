@@ -489,7 +489,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// and redirect to strip the secret from browser history and Referer headers.
 		if !strings.HasPrefix(r.URL.Path, "/api/") && r.Method == http.MethodGet {
 			if qToken := r.URL.Query().Get("token"); qToken != "" && s.isTokenValid(qToken) {
-				http.SetCookie(w, &http.Cookie{
+				http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is set when TLS is active; plain HTTP localhost/tunnel requires non-Secure cookie
 					Name:     authCookieName,
 					Value:    s.cfg.AuthToken,
 					Path:     "/",
@@ -499,14 +499,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				})
 				q := r.URL.Query()
 				q.Del("token")
-				target := r.URL.Path
-				if target == "" {
+				// Prevent protocol-relative open redirects (e.g. //evil.com/).
+				target := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
+				if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
 					target = "/"
 				}
 				if encoded := q.Encode(); encoded != "" {
 					target += "?" + encoded
 				}
-				http.Redirect(w, r, target, http.StatusFound)
+				http.Redirect(w, r, target, http.StatusFound) // #nosec G710 -- target is restricted to a single-slash same-origin path above
 				return
 			}
 		}

@@ -13,8 +13,8 @@ import (
 
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
 func makeFakeProcStat(pid int, comm string, pgid int, utime, stime uint64, threads int, rssPages uint64) string {
