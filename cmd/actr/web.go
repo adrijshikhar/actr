@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,12 +108,67 @@ func removeWebPID(cfgDir string) error {
 	return err
 }
 
+func resolveDefaultHost() string {
+	if envHost := strings.TrimSpace(os.Getenv("ACTR_WEB_HOST")); envHost != "" {
+		return envHost
+	}
+	return "127.0.0.1"
+}
+
+func resolveDefaultWebToken() string {
+	return strings.TrimSpace(os.Getenv("ACTR_WEB_TOKEN"))
+}
+
+// resolveWebAuthToken returns the configured token, or generates a 32-byte random hex token
+// when binding to a non-loopback address so an unauthenticated dashboard is never exposed.
+func resolveWebAuthToken(host, token string) (resolved string, generated bool, err error) {
+	if strings.TrimSpace(token) != "" {
+		return strings.TrimSpace(token), false, nil
+	}
+	if isLoopbackHost(host) {
+		return "", false, nil
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", false, fmt.Errorf("generate web auth token: %w", err)
+	}
+	return hex.EncodeToString(buf), true, nil
+}
+
+func webHealthCheckHost(host string) string {
+	if host == "" || host == "0.0.0.0" {
+		return "127.0.0.1"
+	}
+	if host == "::" {
+		return "::1"
+	}
+	return host
+}
+
+func webDisplayHost(host string) string {
+	if host == "" || host == "0.0.0.0" {
+		return "127.0.0.1"
+	}
+	if host == "::" {
+		return "::1"
+	}
+	return host
+}
+
 func checkServerHealth(port int) bool {
+	return checkServerHealthWithAuth("127.0.0.1", port, "")
+}
+
+func checkServerHealthWithAuth(host string, port int, token string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/status", port), nil)
+	target := net.JoinHostPort(webHealthCheckHost(host), strconv.Itoa(port))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s/api/status", target), nil)
 	if err != nil {
 		return false
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := http.Client{}
 	resp, err := client.Do(req)
@@ -122,9 +179,22 @@ func checkServerHealth(port int) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
+type webStartOptions struct {
+	port      int
+	host      string
+	authToken string
+	devMode   bool
+	noOpen    bool
+	demoMode  bool
+	cfgDir    string
+	sockPath  string
+}
+
 func newWebCmd() *cobra.Command {
 	var (
 		port          int
+		host          string
+		authToken     string
 		devMode       bool
 		noOpen        bool
 		foreground    bool
@@ -148,20 +218,33 @@ Examples:
   actr web --demo
   actr web --no-open
   actr web --port 18490
+  actr web --host 0.0.0.0 --no-open
   actr web --foreground`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if port < 0 || port > 65535 {
 				return fmt.Errorf("invalid port %d: port must be between 0 and 65535", port)
 			}
 			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
-			if foreground {
-				return runWebForeground(cmd, port, devMode, noOpen, demoMode, cfgDir, sockPath)
+			opts := webStartOptions{
+				port:      port,
+				host:      host,
+				authToken: authToken,
+				devMode:   devMode,
+				noOpen:    noOpen,
+				demoMode:  demoMode,
+				cfgDir:    cfgDir,
+				sockPath:  sockPath,
 			}
-			return startWebBackground(cmd, port, devMode, noOpen, demoMode, cfgDir, sockPath)
+			if foreground {
+				return runWebForeground(cmd, opts)
+			}
+			return startWebBackground(cmd, opts)
 		},
 	}
 
 	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), "port to listen on (default 18490 or ACTR_WEB_PORT)")
+	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), "host/interface to bind on (default 127.0.0.1 or ACTR_WEB_HOST)")
+	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "bearer token for API authentication (env ACTR_WEB_TOKEN; auto-generated for non-loopback --host)")
 	cmd.Flags().BoolVar(&devMode, "dev", false, "run in development proxy mode")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open browser automatically")
 	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "run in foreground attached to terminal")
@@ -184,6 +267,8 @@ Examples:
 func newWebStartCmd() *cobra.Command {
 	var (
 		port          int
+		host          string
+		authToken     string
 		devMode       bool
 		noOpen        bool
 		foreground    bool
@@ -200,14 +285,26 @@ func newWebStartCmd() *cobra.Command {
 				return fmt.Errorf("invalid port %d: port must be between 0 and 65535", port)
 			}
 			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
-			if foreground {
-				return runWebForeground(cmd, port, devMode, noOpen, demoMode, cfgDir, sockPath)
+			opts := webStartOptions{
+				port:      port,
+				host:      host,
+				authToken: authToken,
+				devMode:   devMode,
+				noOpen:    noOpen,
+				demoMode:  demoMode,
+				cfgDir:    cfgDir,
+				sockPath:  sockPath,
 			}
-			return startWebBackground(cmd, port, devMode, noOpen, demoMode, cfgDir, sockPath)
+			if foreground {
+				return runWebForeground(cmd, opts)
+			}
+			return startWebBackground(cmd, opts)
 		},
 	}
 
 	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), "port to listen on (default 18490 or ACTR_WEB_PORT)")
+	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), "host/interface to bind on (default 127.0.0.1 or ACTR_WEB_HOST)")
+	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "bearer token for API authentication (env ACTR_WEB_TOKEN; auto-generated for non-loopback --host)")
 	cmd.Flags().BoolVar(&devMode, "dev", false, "run in development proxy mode")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open browser automatically")
 	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "run in foreground attached to terminal")
@@ -283,12 +380,21 @@ func newWebStatusCmd() *cobra.Command {
 	return cmd
 }
 
-func startWebBackground(cmd *cobra.Command, port int, devMode, noOpen, demoMode bool, cfgDir, sockPath string) error {
+func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
+	port, host, devMode, noOpen, demoMode, cfgDir, sockPath := opts.port, opts.host, opts.devMode, opts.noOpen, opts.demoMode, opts.cfgDir, opts.sockPath
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	token, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
+	if err != nil {
+		return err
+	}
+
 	// 1. Check if already running
 	if info, err := readWebPID(cfgDir); err == nil {
 		if isProcessAlive(info.PID) {
-			if checkServerHealth(info.Port) {
-				serverURL := fmt.Sprintf("http://127.0.0.1:%d", info.Port)
+			if checkServerHealthWithAuth(host, info.Port, token) {
+				serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(info.Port)))
 				fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard is already running at %s (PID %d)\n", serverURL, info.PID)
 				if !noOpen {
 					_ = openBrowserFunc(serverURL)
@@ -307,7 +413,7 @@ func startWebBackground(cmd *cobra.Command, port int, devMode, noOpen, demoMode 
 		return fmt.Errorf("failed to determine executable path: %w", err)
 	}
 
-	args := []string{"web", "--foreground", "--port", strconv.Itoa(port), "--no-open"}
+	args := []string{"web", "--foreground", "--port", strconv.Itoa(port), "--host", host, "--no-open"}
 	if devMode {
 		args = append(args, "--dev")
 	}
@@ -322,6 +428,10 @@ func startWebBackground(cmd *cobra.Command, port int, devMode, noOpen, demoMode 
 	}
 
 	child := execCommand(exe, args...)
+	// Pass auth token via environment variable rather than argv so it is not exposed in process listings.
+	if token != "" {
+		child.Env = append(os.Environ(), "ACTR_WEB_TOKEN="+token)
+	}
 	setSysProcAttr(child)
 
 	if err := os.MkdirAll(cfgDir, 0700); err != nil {
@@ -348,7 +458,7 @@ func startWebBackground(cmd *cobra.Command, port int, devMode, noOpen, demoMode 
 	}()
 
 	// 3. Poll checkServerHealth until server is ready (up to 4 seconds)
-	serverURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(port)))
 	deadline := time.Now().Add(4 * time.Second)
 	ready := false
 
@@ -359,9 +469,9 @@ func startWebBackground(cmd *cobra.Command, port int, devMode, noOpen, demoMode 
 				effectivePort = pidInfo.Port
 			}
 		}
-		if effectivePort > 0 && checkServerHealth(effectivePort) {
+		if effectivePort > 0 && checkServerHealthWithAuth(host, effectivePort, token) {
 			ready = true
-			serverURL = fmt.Sprintf("http://127.0.0.1:%d", effectivePort)
+			serverURL = fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(effectivePort)))
 			break
 		}
 		select {
@@ -381,16 +491,36 @@ func startWebBackground(cmd *cobra.Command, port int, devMode, noOpen, demoMode 
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard started in background at %s (PID %d)\n", serverURL, child.Process.Pid)
+	if !isLoopbackHost(host) {
+		fmt.Fprintln(cmd.OutOrStdout(), "⚠️  Bound to a non-loopback address over plain HTTP; use SSH tunneling, a private VPN, or a TLS reverse proxy.")
+	}
+	if generatedToken {
+		fmt.Fprintf(cmd.OutOrStdout(), "🔑 Generated auth token: %s\n", token)
+		fmt.Fprintf(cmd.OutOrStdout(), "   Open %s/?token=%s (or pass Authorization: Bearer <token>)\n", serverURL, token)
+	}
 	fmt.Fprintln(cmd.OutOrStdout(), "To stop: actr web stop | Status: actr web status")
 
 	if !noOpen {
-		_ = openBrowserFunc(serverURL)
+		openURL := serverURL
+		if generatedToken {
+			openURL = serverURL + "/?token=" + token
+		}
+		_ = openBrowserFunc(openURL)
 	}
 
 	return nil
 }
 
-func runWebForeground(cmd *cobra.Command, port int, devMode, noOpen, demoMode bool, cfgDir, sockPath string) error {
+func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
+	port, host, devMode, noOpen, demoMode, cfgDir, sockPath := opts.port, opts.host, opts.devMode, opts.noOpen, opts.demoMode, opts.cfgDir, opts.sockPath
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	token, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
+	if err != nil {
+		return err
+	}
+
 	if info, err := readWebPID(cfgDir); err == nil && isProcessAlive(info.PID) {
 		return fmt.Errorf("actr web dashboard is already running at http://127.0.0.1:%d (PID %d)", info.Port, info.PID)
 	}
@@ -408,7 +538,8 @@ func runWebForeground(cmd *cobra.Command, port int, devMode, noOpen, demoMode bo
 
 	serverCfg := web.ServerConfig{
 		Port:      port,
-		Host:      "127.0.0.1",
+		Host:      host,
+		AuthToken: token,
 		ConfigDir: cfgDir,
 		DevMode:   devMode,
 		Version:   GetVersion(),
@@ -532,18 +663,29 @@ func runWebForeground(cmd *cobra.Command, port int, devMode, noOpen, demoMode bo
 	}
 	defer func() { _ = removeOwnWebPID(cfgDir) }()
 
-	serverURL := fmt.Sprintf("http://127.0.0.1:%d", actualPort)
+	serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(actualPort)))
 	fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard running at %s (PID %d)\n", serverURL, os.Getpid())
+	if !isLoopbackHost(host) {
+		fmt.Fprintln(cmd.OutOrStdout(), "⚠️  Bound to a non-loopback address over plain HTTP; use SSH tunneling, a private VPN, or a TLS reverse proxy.")
+	}
+	if generatedToken {
+		fmt.Fprintf(cmd.OutOrStdout(), "🔑 Generated auth token: %s\n", token)
+		fmt.Fprintf(cmd.OutOrStdout(), "   Open %s/?token=%s (or pass Authorization: Bearer <token>)\n", serverURL, token)
+	}
 	if devMode {
 		fmt.Fprintln(cmd.OutOrStdout(), "🛠️  Development mode enabled (proxy ready)")
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "Press Ctrl+C to stop")
 
 	if !noOpen {
+		openURL := serverURL
+		if generatedToken {
+			openURL = serverURL + "/?token=" + token
+		}
 		go func() {
 			select {
 			case <-time.After(100 * time.Millisecond):
-				_ = openBrowserFunc(serverURL)
+				_ = openBrowserFunc(openURL)
 			case <-ctx.Done():
 			}
 		}()
@@ -583,6 +725,17 @@ type historyRunStoreAdapter struct {
 }
 
 var _ web.RunStore = (*historyRunStoreAdapter)(nil)
+var _ web.TelemetryHistoryStore = (*historyRunStoreAdapter)(nil)
+
+func (a *historyRunStoreAdapter) GetTelemetryHistory(ctx context.Context, runID string, limit int) ([]*monitor.TelemetrySample, error) {
+	if a.store == nil {
+		return []*monitor.TelemetrySample{}, nil
+	}
+	if runID != "" {
+		return a.store.GetRunTelemetry(runID, limit)
+	}
+	return a.store.GetRecentTelemetry(limit)
+}
 
 func newHistoryRunStoreAdapter(store *history.SQLiteStore, client *monitor.Client) *historyRunStoreAdapter {
 	return &historyRunStoreAdapter{
@@ -685,6 +838,13 @@ func (a *historyRunStoreAdapter) GetRunMetrics(ctx context.Context, runID string
 			})
 		}
 		return samples, nil
+	}
+
+	// Prefer real persisted telemetry samples from SQLite when available.
+	if a.store != nil {
+		if persisted, err := a.store.GetRunTelemetry(runID, 0); err == nil && len(persisted) > 0 {
+			return persisted, nil
+		}
 	}
 
 	// If live daemon client is connected, try to sample live telemetry OUTSIDE mutex lock

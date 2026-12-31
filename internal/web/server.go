@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -75,10 +76,16 @@ type MetricsProvider interface {
 	GetCurrentMetrics(ctx context.Context) (*monitor.RunnerMetrics, error)
 }
 
+// Optional RunStore extension for persisted telemetry time-series queries.
+type TelemetryHistoryStore interface {
+	GetTelemetryHistory(ctx context.Context, runID string, limit int) ([]*monitor.TelemetrySample, error)
+}
+
 // ServerConfig configures the Web Dashboard HTTP server.
 type ServerConfig struct {
 	Port             int
 	Host             string
+	AuthToken        string
 	DevMode          bool
 	DevProxyURL      string
 	Version          string
@@ -218,6 +225,7 @@ func (s *Server) routes() {
 	// Live Metrics API endpoints
 	s.mux.HandleFunc("GET /api/metrics/current", s.handleMetricsCurrent)
 	s.mux.HandleFunc("GET /api/metrics/stream", s.handleMetricsStream)
+	s.mux.HandleFunc("GET /api/metrics/history", s.handleMetricsHistory)
 
 	// Secrets Vault API endpoints
 	s.mux.HandleFunc("GET /api/secrets", s.handleSecretsList)
@@ -432,7 +440,28 @@ func (s *Server) routes() {
 	})
 }
 
-// ServeHTTP implements http.Handler with host validation and security headers.
+const authCookieName = "actr_token"
+
+func (s *Server) isTokenValid(candidate string) bool {
+	if s.cfg.AuthToken == "" || candidate == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.cfg.AuthToken)) == 1
+}
+
+func (s *Server) requestHasValidAuth(r *http.Request) bool {
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		if token, ok := strings.CutPrefix(auth, "Bearer "); ok && s.isTokenValid(strings.TrimSpace(token)) {
+			return true
+		}
+	}
+	if c, err := r.Cookie(authCookieName); err == nil && s.isTokenValid(c.Value) {
+		return true
+	}
+	return false
+}
+
+// ServeHTTP implements http.Handler with host validation, optional bearer/cookie auth, and security headers.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
@@ -452,6 +481,39 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeJSONError(w, http.StatusForbidden, "invalid host header")
 				return
 			}
+		}
+	}
+
+	if s.cfg.AuthToken != "" {
+		// Exchange ?token=... on browser GET navigations for an HttpOnly SameSite=Strict cookie
+		// and redirect to strip the secret from browser history and Referer headers.
+		if !strings.HasPrefix(r.URL.Path, "/api/") && r.Method == http.MethodGet {
+			if qToken := r.URL.Query().Get("token"); qToken != "" && s.isTokenValid(qToken) {
+				http.SetCookie(w, &http.Cookie{
+					Name:     authCookieName,
+					Value:    s.cfg.AuthToken,
+					Path:     "/",
+					HttpOnly: true,
+					SameSite: http.SameSiteStrictMode,
+					Secure:   r.TLS != nil,
+				})
+				q := r.URL.Query()
+				q.Del("token")
+				target := r.URL.Path
+				if target == "" {
+					target = "/"
+				}
+				if encoded := q.Encode(); encoded != "" {
+					target += "?" + encoded
+				}
+				http.Redirect(w, r, target, http.StatusFound)
+				return
+			}
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && !s.requestHasValidAuth(r) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="actr"`)
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
 		}
 	}
 

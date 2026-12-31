@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/monitor"
@@ -124,5 +125,38 @@ func (s *Server) handleRunMetrics(w http.ResponseWriter, r *http.Request) {
 		samples = []*monitor.TelemetrySample{}
 	}
 
+	writeJSON(w, http.StatusOK, samples)
+}
+
+// handleMetricsHistory returns persisted telemetry samples across runs (or filtered by run_id).
+func (s *Server) handleMetricsHistory(w http.ResponseWriter, r *http.Request) {
+	thStore, ok := s.cfg.RunStore.(TelemetryHistoryStore)
+	if !ok || thStore == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "telemetry history store not configured")
+		return
+	}
+
+	limit := 500
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "invalid limit parameter")
+			return
+		}
+		if parsed > 10000 {
+			parsed = 10000
+		}
+		limit = parsed
+	}
+
+	runID := r.URL.Query().Get("run_id")
+	samples, err := thStore.GetTelemetryHistory(r.Context(), runID, limit)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if samples == nil {
+		samples = []*monitor.TelemetrySample{}
+	}
 	writeJSON(w, http.StatusOK, samples)
 }
