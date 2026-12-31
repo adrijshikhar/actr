@@ -3769,3 +3769,95 @@ func TestCoordinator_RenewJobConsecutiveUnauthorizedCancels(t *testing.T) {
 		t.Fatal("expected 3 consecutive 401 RenewJob responses to cancel active step")
 	}
 }
+
+func TestCoordinator_ExecuteJob_SecretsFromTheJobMessage(t *testing.T) {
+	var out bytes.Buffer
+	d := &mockDriver{
+		executeFunc: func(_ context.Context, step *driver.StepSpec, stdout, _ io.Writer) (*driver.StepResult, error) {
+			_, _ = fmt.Fprintf(stdout, "token=%s\n", step.Environment["RELEASE_TOKEN"])
+			return &driver.StepResult{ExitCode: 0}, nil
+		},
+	}
+	coord := NewCoordinator(d, nil, t.TempDir()).WithOutput(&out, &out).WithStepLogger(false)
+
+	var job protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"jobId": "job-secrets",
+		"variables": {"github_token": {"value": "secret-job-token", "isSecret": true}},
+		"steps": [{
+			"id": "s1",
+			"name": "Release",
+			"script": "release",
+			"environment": {"RELEASE_TOKEN": {"expr": "secrets.OWN_TOKEN || secrets.GITHUB_TOKEN"}}
+		}]
+	}`), &job))
+
+	res, err := coord.ExecuteJob(context.Background(), &job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Conclusion)
+	require.Len(t, d.stepsRun, 1)
+	assert.Equal(t, "secret-job-token", d.stepsRun[0].Environment["RELEASE_TOKEN"])
+	assert.NotContains(t, out.String(), "secret-job-token")
+	assert.Contains(t, out.String(), "token=***")
+}
+
+func TestCoordinator_ExecuteJob_SecretsStayOutOfJobOutputs(t *testing.T) {
+	d := &mockDriver{
+		executeFunc: func(_ context.Context, step *driver.StepSpec, _, _ io.Writer) (*driver.StepResult, error) {
+			if step.ID == "s1" {
+				err := os.WriteFile(step.Environment["GITHUB_OUTPUT"], []byte("token=secret-job-token\ntag=v1.2.3\n"), 0o600)
+				return &driver.StepResult{ExitCode: 0}, err
+			}
+			return &driver.StepResult{ExitCode: 0}, nil
+		},
+	}
+	coord := NewCoordinator(d, nil, t.TempDir()).WithOutput(io.Discard, io.Discard).WithStepLogger(false)
+
+	var job protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"jobId": "job-secret-output",
+		"variables": {"github_token": {"value": "secret-job-token", "isSecret": true}},
+		"steps": [
+			{"id": "s1", "name": "Write", "script": "write"},
+			{"id": "s2", "name": "Read", "script": "read", "environment": {"FROM_S1": {"expr": "steps.s1.outputs.token"}}}
+		]
+	}`), &job))
+
+	res, err := coord.ExecuteJob(context.Background(), &job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"tag": "v1.2.3"}, res.Outputs)
+	require.Len(t, d.stepsRun, 2)
+	assert.Equal(t, "secret-job-token", d.stepsRun[1].Environment["FROM_S1"], "later steps of the job still get it")
+}
+
+func TestCoordinator_ExecuteJob_ActionGetsItsScriptInput(t *testing.T) {
+	if _, err := action.NewHostNodeDetector("").Detect(context.Background()); err != nil {
+		t.Skipf("Node.js runtime not found on host, skipping: %v", err)
+	}
+	actionDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "action.yml"),
+		[]byte("name: Script\nruns:\n  using: node20\n  main: index.js\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "index.js"),
+		[]byte(`require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'got=' + process.env.INPUT_SCRIPT + '\n');`), 0o600))
+
+	d := &mockDriver{}
+	coord := NewCoordinator(d, nil, t.TempDir()).WithActionResolver(&mockActionResolver{
+		resolveFn: func(context.Context, *protocol.StepReference) (string, error) { return actionDir, nil },
+	})
+
+	var job protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"jobId": "job-script-input",
+		"steps": [{
+			"id": "s1",
+			"reference": {"type": "repository", "name": "actions/github-script", "ref": "v8"},
+			"inputs": {"script": "return context.repo"}
+		}]
+	}`), &job))
+
+	res, err := coord.ExecuteJob(context.Background(), &job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Conclusion)
+	assert.Equal(t, "return context.repo", res.Outputs["got"])
+	assert.Empty(t, d.stepsRun, "nothing is run as a shell script")
+}

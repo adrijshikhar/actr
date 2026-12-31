@@ -615,13 +615,25 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 	}
 
 	vars := make(map[string]string)
+	secrets := make(map[string]any)
 	if len(raw.Variables) > 0 {
 		for k, v := range raw.Variables {
 			if v == nil {
 				continue
 			}
 			vars[k] = extractASTString(v)
+			if m, ok := v.(map[string]any); ok && m["isSecret"] == true && !strings.HasPrefix(strings.ToLower(k), "system.") {
+				secrets[k] = vars[k]
+			}
 		}
+	}
+	// The job message has no secrets context. As in GitHub's own runner, it is made of the
+	// variables that are marked as secret, github_token among them.
+	if len(secrets) > 0 {
+		if j.ContextData == nil {
+			j.ContextData = make(map[string]any)
+		}
+		j.ContextData["secrets"] = secrets
 	}
 	if raw.Resources != nil && len(raw.Resources.Repositories) > 0 {
 		for _, repo := range raw.Resources.Repositories {
@@ -672,8 +684,11 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 				}
 			}
 
+			// The inputs of an action belong to the action, also when one is named script or run.
+			usesAction := s.Reference != nil && (s.Reference.Type == "repository" || (s.Reference.Type != "script" && s.Reference.Name != ""))
+
 			script := extractASTString(s.Script)
-			if script == "" && stepInputs != nil {
+			if script == "" && stepInputs != nil && !usesAction {
 				if v, ok := stepInputs["script"]; ok && v != "" {
 					script = v
 				} else if v, ok := stepInputs["run"]; ok && v != "" {
@@ -682,7 +697,7 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 			}
 
 			workDir := extractASTString(s.WorkingDirectory)
-			if workDir == "" && stepInputs != nil {
+			if workDir == "" && stepInputs != nil && !usesAction {
 				if v, ok := stepInputs["workingDirectory"]; ok && v != "" {
 					workDir = v
 				} else if v, ok := stepInputs["working-directory"]; ok && v != "" {
@@ -701,7 +716,7 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 			}
 
 			var ref *StepReference
-			if s.Reference != nil && (s.Reference.Type == "repository" || (s.Reference.Type != "script" && s.Reference.Name != "")) {
+			if usesAction {
 				refVersion := s.Reference.Version
 				refValue := s.Reference.Ref
 				if refValue == "" && refVersion != "" {

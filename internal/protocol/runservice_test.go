@@ -1382,3 +1382,44 @@ func TestRunServiceClient_RejectsInsecureRemoteURL(t *testing.T) {
 	})
 	require.Error(t, err)
 }
+
+func TestJobSpecification_UnmarshalJSON_SecretsContext(t *testing.T) {
+	raw := `{
+		"jobId": "job-secrets",
+		"variables": {
+			"github_token": {"value": "job-token", "isSecret": true},
+			"DEPLOY_KEY": {"value": "deploy-key", "isSecret": true},
+			"system.github.token": {"value": "job-token", "isSecret": true},
+			"system.phaseDisplayName": {"value": "Release"},
+			"RUNNER_TRACK": "v2"
+		}
+	}`
+
+	var spec protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(raw), &spec))
+	assert.Equal(t, map[string]any{"github_token": "job-token", "DEPLOY_KEY": "deploy-key"}, spec.ContextData["secrets"])
+}
+
+func TestJobSpecification_UnmarshalJSON_ActionInputsAreNotAScript(t *testing.T) {
+	raw := `{
+		"jobId": "job-action-inputs",
+		"steps": [{
+			"id": "step-1",
+			"reference": {"type": "repository", "name": "actions/github-script", "ref": "v8"},
+			"inputs": {"script": "await github.rest.repos.get(context.repo)", "run": "tests", "working-directory": "web"}
+		}]
+	}`
+
+	var spec protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(raw), &spec))
+	require.Len(t, spec.Steps, 1)
+	step := spec.Steps[0]
+	assert.Equal(t, "uses", step.Type)
+	assert.Empty(t, step.Script)
+	assert.Empty(t, step.WorkingDirectory)
+	assert.Equal(t, map[string]string{
+		"script":            "await github.rest.repos.get(context.repo)",
+		"run":               "tests",
+		"working-directory": "web",
+	}, step.Inputs)
+}
