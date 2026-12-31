@@ -1315,8 +1315,13 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		}
 		stepOutputsMap := make(map[string]any)
 		for k, v := range newOutputs {
-			outputs[k] = v
 			stepOutputsMap[k] = v
+			// Outputs are sent to GitHub. Its own runner leaves out what contains a secret, too.
+			if jobMasker.Mask(v) != v {
+				c.logSecurityNotice(jobID, stepID, "Skip output '"+k+"' since it may contain a secret.")
+				continue
+			}
+			outputs[k] = v
 		}
 		stepsMap, ok := parsedContext["steps"].(map[string]any)
 		if !ok {
