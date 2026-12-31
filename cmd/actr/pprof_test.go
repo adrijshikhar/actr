@@ -24,7 +24,10 @@ func TestStartPprofServer_ServesAndStops(t *testing.T) {
 
 	cancel()
 	time.Sleep(50 * time.Millisecond)
-	_, err = client.Get("http://" + addr + "/debug/pprof/")
+	resp, err = client.Get("http://" + addr + "/debug/pprof/")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	assert.Error(t, err)
 }
 
