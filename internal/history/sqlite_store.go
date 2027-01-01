@@ -39,6 +39,15 @@ type SQLiteStore struct {
 	mu sync.RWMutex
 }
 
+const defaultQueryTimeout = 15 * time.Second
+
+func withQueryTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(ctx, defaultQueryTimeout)
+}
+
 // NewSQLiteStore initializes a pure-Go SQLite storage engine at dbPath.
 // Parent directories are created automatically if they do not exist.
 func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
@@ -333,7 +342,7 @@ func (s *SQLiteStore) RecordRun(meta *monitor.RunMetadata) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(context.Background())
 	defer cancel()
 
 	var endedAt sql.NullTime
@@ -443,13 +452,19 @@ func (s *SQLiteStore) UpdateRun(meta *monitor.RunMetadata) error {
 
 // GetRun reads and returns the full RunMetadata and StepMetadata for the given jobID.
 func (s *SQLiteStore) GetRun(jobID string) (*monitor.RunMetadata, error) {
+	return s.GetRunContext(context.Background(), jobID)
+}
+
+// GetRunContext reads and returns the full RunMetadata and StepMetadata for the given jobID,
+// honoring caller context cancellation with a 15-second query timeout.
+func (s *SQLiteStore) GetRunContext(ctx context.Context, jobID string) (*monitor.RunMetadata, error) {
 	if jobID == "" {
 		return nil, errors.New("empty job ID")
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
 	var (
@@ -556,10 +571,17 @@ func (s *SQLiteStore) GetRun(jobID string) (*monitor.RunMetadata, error) {
 // ListRuns returns run summaries sorted descending by started_at.
 // If limit <= 0, all recorded runs are returned.
 func (s *SQLiteStore) ListRuns(limit int) ([]*monitor.RunSummary, error) {
+	return s.ListRunsContext(context.Background(), limit)
+}
+
+// ListRunsContext returns run summaries sorted descending by started_at,
+// honoring caller context cancellation with a 15-second query timeout.
+// If limit <= 0, all recorded runs are returned.
+func (s *SQLiteStore) ListRunsContext(ctx context.Context, limit int) ([]*monitor.RunSummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 	query := `
 		SELECT id, repo_alias, repo_url, name, workflow, owner, repo, status,
@@ -620,13 +642,20 @@ func (s *SQLiteStore) ListRuns(limit int) ([]*monitor.RunSummary, error) {
 // QueryRuns filters, counts, and paginates run summaries entirely in SQL without calling GetRun.
 // When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
 func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error) {
+	return s.QueryRunsContext(context.Background(), limit, offset, repo, status)
+}
+
+// QueryRunsContext filters, counts, and paginates run summaries entirely in SQL without calling GetRun,
+// honoring caller context cancellation with a 15-second query timeout.
+// When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
+func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error) {
 	if offset < 0 {
 		offset = 0
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
 	var conditions []string
@@ -711,10 +740,16 @@ func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string) ([]*moni
 
 // CountRunsByStatus returns counts of queued and running runs via a single grouped query.
 func (s *SQLiteStore) CountRunsByStatus() (queued, running int, err error) {
+	return s.CountRunsByStatusContext(context.Background())
+}
+
+// CountRunsByStatusContext returns counts of queued and running runs via a single grouped query,
+// honoring caller context cancellation with a 15-second query timeout.
+func (s *SQLiteStore) CountRunsByStatusContext(ctx context.Context) (queued, running int, err error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
 	rows, err := s.db.QueryContext(ctx, `
@@ -758,7 +793,7 @@ func (s *SQLiteStore) AppendStepLogs(jobID, stepID string, lines []string) error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(context.Background())
 	defer cancel()
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -828,16 +863,28 @@ func (s *SQLiteStore) AppendStepLogs(jobID, stepID string, lines []string) error
 
 // GetStepLogs returns all lines recorded for the given step in ascending order.
 func (s *SQLiteStore) GetStepLogs(jobID, stepID string) ([]string, error) {
-	return s.GetStepLogsTail(jobID, stepID, 0)
+	return s.GetStepLogsContext(context.Background(), jobID, stepID)
+}
+
+// GetStepLogsContext returns all lines recorded for the given step in ascending order,
+// honoring caller context cancellation with a 15-second query timeout.
+func (s *SQLiteStore) GetStepLogsContext(ctx context.Context, jobID, stepID string) ([]string, error) {
+	return s.GetStepLogsTailContext(ctx, jobID, stepID, 0)
 }
 
 // GetStepLogsTail returns up to the last maxLines lines recorded for the given step in ascending order.
 // When maxLines <= 0, all lines are returned.
 func (s *SQLiteStore) GetStepLogsTail(jobID, stepID string, maxLines int) ([]string, error) {
+	return s.GetStepLogsTailContext(context.Background(), jobID, stepID, maxLines)
+}
+
+// GetStepLogsTailContext returns up to the last maxLines lines recorded for the given step in ascending order,
+// honoring caller context cancellation with a 15-second query timeout. When maxLines <= 0, all lines are returned.
+func (s *SQLiteStore) GetStepLogsTailContext(ctx context.Context, jobID, stepID string, maxLines int) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
 	var (
@@ -881,13 +928,20 @@ func (s *SQLiteStore) GetStepLogsTail(jobID, stepID string, maxLines int) ([]str
 // GetStepLogsRange returns a bounded slice of step log lines starting at offset (0-indexed)
 // along with the total line count for that step. When limit <= 0, all remaining lines are returned.
 func (s *SQLiteStore) GetStepLogsRange(jobID, stepID string, offset, limit int) ([]string, int, error) {
+	return s.GetStepLogsRangeContext(context.Background(), jobID, stepID, offset, limit)
+}
+
+// GetStepLogsRangeContext returns a bounded slice of step log lines starting at offset (0-indexed)
+// along with the total line count for that step, honoring caller context cancellation with a 15-second query timeout.
+// When limit <= 0, all remaining lines are returned.
+func (s *SQLiteStore) GetStepLogsRangeContext(ctx context.Context, jobID, stepID string, offset, limit int) ([]string, int, error) {
 	if offset < 0 {
 		offset = 0
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
 	var total int
@@ -962,7 +1016,7 @@ func (r *sqliteStepLogReader) Read(p []byte) (int, error) {
 		}
 		const batchSize = 512
 		r.store.mu.RLock()
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := withQueryTimeout(context.Background())
 		rows, err := r.store.db.QueryContext(ctx, `
 			SELECT line_num, log_line
 			FROM step_logs
@@ -1108,7 +1162,7 @@ func (s *SQLiteStore) FinishStep(jobID, stepID, conclusion string, exitCode int,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(context.Background())
 	defer cancel()
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1186,7 +1240,7 @@ func (s *SQLiteStore) FinishRun(jobID string, status monitor.StepStatus, metrics
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(context.Background())
 	defer cancel()
 	now := time.Now().UTC()
 
@@ -1260,7 +1314,7 @@ func (s *SQLiteStore) RecoverInterruptedRuns() (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(context.Background())
 	defer cancel()
 	now := time.Now().UTC()
 
@@ -1386,7 +1440,7 @@ func (s *SQLiteStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(context.Background())
 	defer cancel()
 
 	tx, err := s.db.BeginTx(ctx, nil)

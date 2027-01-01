@@ -574,55 +574,23 @@ func (s *DiskStore) sortRuns(runs []*RunSummary) {
 	})
 }
 
-// writeJSONAtomic marshals v as indented JSON and writes it to a temporary file
-// in the target directory before atomically renaming it to targetPath.
+// writeJSONAtomic marshals v as indented JSON and writes it atomically to targetPath
+// with 0600 permissions, creating the parent directory if needed.
 func writeJSONAtomic(targetPath string, v any) error {
 	dir := filepath.Dir(targetPath)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
-	tmpFile, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("failed to create temporary file in %s: %w", dir, err)
-	}
-	tmpPath := tmpFile.Name()
-
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		_ = tmpFile.Close()
 		return fmt.Errorf("failed to marshal JSON: %w", err)
 	}
 	data = append(data, '\n')
 
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("failed to write data to temp file: %w", err)
+	if err := config.WriteFileAtomic(targetPath, data, 0o600); err != nil {
+		return fmt.Errorf("failed to write %s atomically: %w", targetPath, err)
 	}
-
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("failed to sync temp file: %w", err)
-	}
-
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("failed to close temp file: %w", err)
-	}
-
-	_ = os.Chmod(tmpPath, 0600)
-
-	if err := os.Rename(tmpPath, targetPath); err != nil {
-		return fmt.Errorf("failed to rename temp file to %s: %w", targetPath, err)
-	}
-
-	cleanup = false
 	return nil
 }
 

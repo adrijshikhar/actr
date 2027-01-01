@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/adrijshikhar/actr/internal/config"
@@ -149,4 +150,53 @@ func SanitizeHostEnvironment(environ []string) []string {
 		sanitized = append(sanitized, envVar)
 	}
 	return sanitized
+}
+
+// RunnerOS returns the GitHub Actions runner OS name for the current runtime.
+func RunnerOS() string {
+	return runnerOSFor(runtime.GOOS)
+}
+
+func runnerOSFor(goos string) string {
+	switch goos {
+	case "darwin":
+		return "macOS"
+	case "linux":
+		return "Linux"
+	case "windows":
+		return "Windows"
+	default:
+		return goos
+	}
+}
+
+// RunnerArch returns the GitHub Actions runner architecture name for the current runtime.
+func RunnerArch() string {
+	return runnerArchFor(runtime.GOARCH)
+}
+
+func runnerArchFor(goarch string) string {
+	switch goarch {
+	case "arm64":
+		return "ARM64"
+	case "amd64":
+		return "X64"
+	case "386":
+		return "X86"
+	case "arm":
+		return "ARM"
+	default:
+		return strings.ToUpper(goarch)
+	}
+}
+
+// HasPathPrefix reports whether p is equal to prefix or lies beneath prefix on a path boundary.
+func HasPathPrefix(p, prefix string) bool {
+	cp := filepath.Clean(p)
+	cpref := filepath.Clean(prefix)
+	if cp == cpref {
+		return true
+	}
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(cp, strings.TrimSuffix(cpref, sep)+sep)
 }

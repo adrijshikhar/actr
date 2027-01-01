@@ -678,394 +678,17 @@ func (s *Server) Publish(ev Event) {
 
 	switch ev.Type {
 	case EventJobStart:
-		jobID := ev.JobID
-		if jobID == "" && ev.Job != nil {
-			jobID = ev.Job.ID
-		}
-		if jobID != "" {
-			job := &JobInfo{
-				ID:        jobID,
-				Name:      jobID,
-				Status:    StatusRunning,
-				StartedAt: time.Now(),
-				Steps:     make([]*StepInfo, 0),
-			}
-			if ev.Job != nil {
-				job.Name = ev.Job.Name
-				job.Workflow = ev.Job.Workflow
-				job.Repo = ev.Job.Repo
-				job.RepoAlias = ev.Job.RepoAlias
-				job.RepoURL = ev.Job.RepoURL
-				job.Owner = ev.Job.Owner
-				job.Driver = ev.Job.Driver
-				if ev.Job.Status != "" {
-					job.Status = ev.Job.Status
-				}
-				if !ev.Job.StartedAt.IsZero() {
-					job.StartedAt = ev.Job.StartedAt
-				}
-				job.EndedAt = ev.Job.EndedAt
-				job.Steps = make([]*StepInfo, len(ev.Job.Steps))
-				for i, st := range ev.Job.Steps {
-					job.Steps[i] = cloneStepInfo(st)
-				}
-			}
-			if ev.RepoAlias != "" {
-				job.RepoAlias = ev.RepoAlias
-			}
-			prefix := jobID + "/"
-			for k := range s.stepLogs {
-				if strings.HasPrefix(k, prefix) {
-					delete(s.stepLogs, k)
-				}
-			}
-			s.jobs[jobID] = job
-			found := false
-			for i, j := range s.activeJobs {
-				if j.ID == jobID {
-					s.activeJobs[i] = job
-					found = true
-					break
-				}
-			}
-			if !found {
-				s.activeJobs = append(s.activeJobs, job)
-			}
-			s.peakMetrics[jobID] = &RunMetricsSummary{}
-			s.enforceRetentionBoundsLocked()
-			if store != nil {
-				driver := ev.Driver
-				if driver == "" {
-					driver = "docker"
-				}
-				startJob := cloneJobInfo(job)
-				startLimits := ev.Limits
-				if startLimits != nil {
-					lc := *startLimits
-					startLimits = &lc
-				}
-				pending = append(pending, persistTask{
-					fn: func() {
-						if err := store.StartRun(startJob, startLimits, driver); err != nil {
-							s.logPersistError("StartRun", err)
-						}
-					},
-				})
-			}
-		}
+		pending = s.applyJobStartLocked(ev, store)
 	case EventJobFinish:
-		jobID := ev.JobID
-		if jobID == "" && ev.Job != nil {
-			jobID = ev.Job.ID
-		}
-		updatedActive := make([]*JobInfo, 0)
-		var jobToSave *JobInfo
-		for _, j := range s.activeJobs {
-			if j.ID == jobID {
-				jobToSave = j
-				if ev.Job != nil {
-					if ev.Job.Status != "" {
-						j.Status = ev.Job.Status
-					}
-					if !ev.Job.EndedAt.IsZero() {
-						j.EndedAt = ev.Job.EndedAt
-					} else {
-						j.EndedAt = time.Now()
-					}
-					if ev.Job.Name != "" {
-						j.Name = ev.Job.Name
-					}
-					if ev.Job.RepoAlias != "" {
-						j.RepoAlias = ev.Job.RepoAlias
-					}
-				} else {
-					j.Status = StatusSuccess
-					j.EndedAt = time.Now()
-				}
-			} else {
-				updatedActive = append(updatedActive, j)
-			}
-		}
-		if jobToSave == nil {
-			if ev.Job != nil {
-				jobToSave = cloneJobInfo(ev.Job)
-			} else if jobID != "" {
-				if existing, ok := s.jobs[jobID]; ok {
-					jobToSave = existing
-					jobToSave.Status = StatusSuccess
-					jobToSave.EndedAt = time.Now()
-				}
-			}
-		}
-		var peakMetrics *RunMetricsSummary
-		if metrics, ok := s.peakMetrics[jobID]; ok {
-			peakMetrics = metrics
-			delete(s.peakMetrics, jobID)
-		}
-		if jobToSave != nil && peakMetrics != nil {
-			mCopy := *peakMetrics
-			jobToSave.MetricsSummary = &mCopy
-		}
-		delete(s.lastTelemetryTime, jobID)
-		delete(s.lastTelemetryPersist, jobID)
-
-		if jobToSave != nil {
-			s.jobs[jobID] = jobToSave
-			found := false
-			for idx, rj := range s.recentJobs {
-				if rj.ID == jobID {
-					s.recentJobs[idx] = jobToSave
-					found = true
-					break
-				}
-			}
-			if !found {
-				s.recentJobs = append(s.recentJobs, jobToSave)
-			}
-		}
-		s.activeJobs = updatedActive
-		if len(s.activeJobs) == 0 {
-			s.telemetry = nil
-		}
-		if jobToSave != nil {
-			s.sortRecentJobsLocked()
-		}
-
-		if store != nil && jobID != "" {
-			fStatus := StatusSuccess
-			if jobToSave != nil && jobToSave.Status != "" {
-				fStatus = jobToSave.Status
-			} else if ev.Job != nil && ev.Job.Status != "" {
-				fStatus = ev.Job.Status
-			}
-			finishJobID := jobID
-			finishStatus := fStatus
-			var finishMetrics *RunMetricsSummary
-			if peakMetrics != nil {
-				mCopy := *peakMetrics
-				finishMetrics = &mCopy
-			}
-			finishMaxRuns := s.maxRuns
-			if finishMaxRuns <= 0 {
-				finishMaxRuns = 50
-			}
-			finishMaxDisk := s.maxDiskBytes
-			if finishMaxDisk <= 0 {
-				finishMaxDisk = 200 * 1024 * 1024
-			}
-			pending = append(pending, persistTask{
-				wait: true,
-				fn: func() {
-					if err := store.FinishRun(finishJobID, finishStatus, finishMetrics); err != nil {
-						s.logPersistError("FinishRun", err)
-					}
-				},
-			})
-			finishMaxTelemetryRows := s.maxTelemetryRows
-			finishMaxTelemetryAge := s.maxTelemetryAge
-			pending = append(pending, persistTask{
-				fn: func() {
-					if _, err := store.Prune(finishMaxRuns, finishMaxDisk); err != nil {
-						s.logPersistError("Prune", err)
-					}
-					if tStore, ok := store.(TelemetryStore); ok && (finishMaxTelemetryRows > 0 || finishMaxTelemetryAge > 0) {
-						if _, err := tStore.PruneTelemetry(finishMaxTelemetryRows, finishMaxTelemetryAge); err != nil {
-							s.logPersistError("PruneTelemetry", err)
-						}
-					}
-				},
-			})
-		}
+		pending = s.applyJobFinishLocked(ev, store)
 	case EventStepStart, EventStepFinish:
-		if ev.Step != nil && ev.JobID != "" {
-			job, ok := s.jobs[ev.JobID]
-			if !ok {
-				job = &JobInfo{
-					ID:        ev.JobID,
-					Name:      ev.JobID,
-					Status:    StatusRunning,
-					StartedAt: time.Now(),
-					Steps:     make([]*StepInfo, 0),
-				}
-				s.jobs[ev.JobID] = job
-				s.activeJobs = append(s.activeJobs, job)
-			}
-			if ev.RepoAlias != "" && job.RepoAlias == "" {
-				job.RepoAlias = ev.RepoAlias
-			}
-			stepClone := *ev.Step
-			found := false
-			for i, st := range job.Steps {
-				if st.ID == ev.Step.ID {
-					if stepClone.Name == "" {
-						stepClone.Name = st.Name
-					}
-					if stepClone.StartedAt.IsZero() {
-						stepClone.StartedAt = st.StartedAt
-					}
-					job.Steps[i] = &stepClone
-					found = true
-					break
-				}
-			}
-			if !found {
-				job.Steps = append(job.Steps, &stepClone)
-			}
-
-			if ev.Type == EventStepFinish && store != nil {
-				stepJobID := ev.JobID
-				stepFinishID := ev.Step.ID
-				stepConclusion := string(ev.Step.Status)
-				stepFinishedAt := ev.Step.EndedAt
-				stepStartedAt := stepClone.StartedAt
-				stepExitCode := ev.Step.ExitCode
-				if stepExitCode == 0 && ev.Step.Status == StatusFailed {
-					stepExitCode = 1
-				}
-				pending = append(pending, persistTask{
-					fn: func() {
-						if err := store.FinishStep(stepJobID, stepFinishID, stepConclusion, stepExitCode, stepFinishedAt, stepStartedAt); err != nil {
-							s.logPersistError("FinishStep", err)
-						}
-					},
-				})
-			}
-		}
+		pending = s.applyStepEventLocked(ev, store)
 	case EventStepLog:
-		if ev.StepID != "" {
-			key := stepLogKey(ev.JobID, ev.StepID)
-			rb, ok := s.stepLogs[key]
-			if !ok {
-				rb = NewRingBuffer(5000)
-				s.stepLogs[key] = rb
-			}
-			rb.Append(ev.LogLine)
-			s.enforceRetentionBoundsLocked()
-
-			if store != nil {
-				targetJobID := ev.JobID
-				if targetJobID == "" && len(s.activeJobs) == 1 {
-					targetJobID = s.activeJobs[0].ID
-				}
-				if targetJobID != "" {
-					pending = append(pending, persistTask{
-						logStore:  store,
-						logJobID:  targetJobID,
-						logStepID: ev.StepID,
-						logLine:   ev.LogLine,
-					})
-				}
-			}
-		}
+		pending = s.applyStepLogLocked(ev, store)
 	case EventTelemetry:
-		s.telemetry = cloneTelemetry(ev.Telemetry)
-		if ev.Telemetry != nil {
-			if ev.RepoAlias != "" {
-				if ev.JobID != "" {
-					if j, ok := s.jobs[ev.JobID]; ok && j.RepoAlias == "" {
-						j.RepoAlias = ev.RepoAlias
-					}
-				} else if len(s.activeJobs) == 1 && s.activeJobs[0].RepoAlias == "" {
-					s.activeJobs[0].RepoAlias = ev.RepoAlias
-				}
-			}
-			targetJobIDs := make([]string, 0, 1)
-			if ev.JobID != "" {
-				targetJobIDs = append(targetJobIDs, ev.JobID)
-			} else if len(s.activeJobs) == 1 {
-				targetJobIDs = append(targetJobIDs, s.activeJobs[0].ID)
-			}
-			for _, jID := range targetJobIDs {
-				peak := s.peakMetrics[jID]
-				if peak == nil {
-					peak = &RunMetricsSummary{}
-					s.peakMetrics[jID] = peak
-				}
-				if ev.Telemetry.StepCPU > peak.PeakCPUPercent {
-					peak.PeakCPUPercent = ev.Telemetry.StepCPU
-				}
-				if ev.Telemetry.StepRSSBytes > peak.PeakRSSBytes {
-					peak.PeakRSSBytes = ev.Telemetry.StepRSSBytes
-				}
-
-				// Calculate elapsed delta time in seconds
-				deltaSeconds := 1.0
-				if !ev.Telemetry.Timestamp.IsZero() {
-					deltaSeconds = 0.5 // default 500ms sampling interval
-					if lastTime, ok := s.lastTelemetryTime[jID]; ok && !lastTime.IsZero() {
-						diff := ev.Telemetry.Timestamp.Sub(lastTime).Seconds()
-						if diff > 0 && diff < 60 {
-							deltaSeconds = diff
-						} else if diff <= 0 {
-							deltaSeconds = 0.0
-						}
-					}
-					s.lastTelemetryTime[jID] = ev.Telemetry.Timestamp
-				}
-
-				if ev.Telemetry.NetRxBytes > 0 {
-					if ev.Telemetry.NetRxBytes > peak.TotalNetRxBytes {
-						peak.TotalNetRxBytes = ev.Telemetry.NetRxBytes
-					}
-				} else if ev.Telemetry.NetRxRate > 0 {
-					peak.TotalNetRxBytes += uint64(math.Round(float64(ev.Telemetry.NetRxRate) * deltaSeconds))
-				}
-				if ev.Telemetry.NetTxBytes > 0 {
-					if ev.Telemetry.NetTxBytes > peak.TotalNetTxBytes {
-						peak.TotalNetTxBytes = ev.Telemetry.NetTxBytes
-					}
-				} else if ev.Telemetry.NetTxRate > 0 {
-					peak.TotalNetTxBytes += uint64(math.Round(float64(ev.Telemetry.NetTxRate) * deltaSeconds))
-				}
-				if ev.Telemetry.DiskWrittenBytes > 0 {
-					if ev.Telemetry.DiskWrittenBytes > peak.TotalDiskWrittenBytes {
-						peak.TotalDiskWrittenBytes = ev.Telemetry.DiskWrittenBytes
-					}
-				} else if ev.Telemetry.DiskWriteRate > 0 {
-					peak.TotalDiskWrittenBytes += uint64(math.Round(float64(ev.Telemetry.DiskWriteRate) * deltaSeconds))
-				}
-			}
-			if tStore, ok := store.(TelemetryStore); ok {
-				runID := ev.JobID
-				if runID == "" && len(targetJobIDs) > 0 {
-					runID = targetJobIDs[0]
-				}
-				ts := ev.Telemetry.Timestamp
-				if ts.IsZero() {
-					ts = time.Now().UTC()
-				}
-				// Throttle SQLite persistence to at most 1 Hz per run (live SSE/TUI stays full rate)
-				// to avoid saturating the single SQLite connection during verbose log bursts.
-				// Also reset if wall clock steps backward (e.g. NTP adjustment).
-				lastP := s.lastTelemetryPersist[runID]
-				if lastP.IsZero() || ts.Before(lastP) || ts.Sub(lastP) >= time.Second {
-					s.lastTelemetryPersist[runID] = ts
-					repoAlias := ev.RepoAlias
-					sampleCopy := cloneTelemetry(ev.Telemetry)
-					if sampleCopy.Timestamp.IsZero() {
-						sampleCopy.Timestamp = ts
-					}
-					s.telemetryPersistCount++
-					shouldPrune := s.telemetryPersistCount%300 == 0 && (s.maxTelemetryRows > 0 || s.maxTelemetryAge > 0)
-					pruneRows := s.maxTelemetryRows
-					pruneAge := s.maxTelemetryAge
-					pending = append(pending, persistTask{
-						fn: func() {
-							if err := tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy); err != nil {
-								s.logPersistError("RecordTelemetrySample", err)
-							}
-							if shouldPrune {
-								if _, err := tStore.PruneTelemetry(pruneRows, pruneAge); err != nil {
-									s.logPersistError("PruneTelemetry", err)
-								}
-							}
-						},
-					})
-				}
-			}
-			s.enforceRetentionBoundsLocked()
-		}
+		pending = s.applyTelemetryEventLocked(ev, store)
 	}
+
 	var persistSeq uint64
 	if len(pending) > 0 {
 		s.persistSeq++
@@ -1094,6 +717,418 @@ func (s *Server) Publish(ev Event) {
 			// disconnecting clients. Subscribers are cleaned up via context cancellation when closed.
 		}
 	}
+}
+
+func (s *Server) applyJobStartLocked(ev Event, store HistoryStore) []persistTask {
+	jobID := ev.JobID
+	if jobID == "" && ev.Job != nil {
+		jobID = ev.Job.ID
+	}
+	if jobID == "" {
+		return nil
+	}
+
+	job := &JobInfo{
+		ID:        jobID,
+		Name:      jobID,
+		Status:    StatusRunning,
+		StartedAt: time.Now(),
+		Steps:     make([]*StepInfo, 0),
+	}
+	if ev.Job != nil {
+		job.Name = ev.Job.Name
+		job.Workflow = ev.Job.Workflow
+		job.Repo = ev.Job.Repo
+		job.RepoAlias = ev.Job.RepoAlias
+		job.RepoURL = ev.Job.RepoURL
+		job.Owner = ev.Job.Owner
+		job.Driver = ev.Job.Driver
+		if ev.Job.Status != "" {
+			job.Status = ev.Job.Status
+		}
+		if !ev.Job.StartedAt.IsZero() {
+			job.StartedAt = ev.Job.StartedAt
+		}
+		job.EndedAt = ev.Job.EndedAt
+		job.Steps = make([]*StepInfo, len(ev.Job.Steps))
+		for i, st := range ev.Job.Steps {
+			job.Steps[i] = cloneStepInfo(st)
+		}
+	}
+	if ev.RepoAlias != "" {
+		job.RepoAlias = ev.RepoAlias
+	}
+	prefix := jobID + "/"
+	for k := range s.stepLogs {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.stepLogs, k)
+		}
+	}
+	s.jobs[jobID] = job
+	found := false
+	for i, j := range s.activeJobs {
+		if j.ID == jobID {
+			s.activeJobs[i] = job
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.activeJobs = append(s.activeJobs, job)
+	}
+	s.peakMetrics[jobID] = &RunMetricsSummary{}
+	s.enforceRetentionBoundsLocked()
+
+	if store == nil {
+		return nil
+	}
+	driver := ev.Driver
+	if driver == "" {
+		driver = "docker"
+	}
+	startJob := cloneJobInfo(job)
+	startLimits := ev.Limits
+	if startLimits != nil {
+		lc := *startLimits
+		startLimits = &lc
+	}
+	return []persistTask{{
+		fn: func() {
+			if err := store.StartRun(startJob, startLimits, driver); err != nil {
+				s.logPersistError("StartRun", err)
+			}
+		},
+	}}
+}
+
+func (s *Server) applyJobFinishLocked(ev Event, store HistoryStore) []persistTask {
+	jobID := ev.JobID
+	if jobID == "" && ev.Job != nil {
+		jobID = ev.Job.ID
+	}
+	updatedActive := make([]*JobInfo, 0)
+	var jobToSave *JobInfo
+	for _, j := range s.activeJobs {
+		if j.ID == jobID {
+			jobToSave = j
+			if ev.Job != nil {
+				if ev.Job.Status != "" {
+					j.Status = ev.Job.Status
+				}
+				if !ev.Job.EndedAt.IsZero() {
+					j.EndedAt = ev.Job.EndedAt
+				} else {
+					j.EndedAt = time.Now()
+				}
+				if ev.Job.Name != "" {
+					j.Name = ev.Job.Name
+				}
+				if ev.Job.RepoAlias != "" {
+					j.RepoAlias = ev.Job.RepoAlias
+				}
+			} else {
+				j.Status = StatusSuccess
+				j.EndedAt = time.Now()
+			}
+		} else {
+			updatedActive = append(updatedActive, j)
+		}
+	}
+	if jobToSave == nil {
+		if ev.Job != nil {
+			jobToSave = cloneJobInfo(ev.Job)
+		} else if jobID != "" {
+			if existing, ok := s.jobs[jobID]; ok {
+				jobToSave = existing
+				jobToSave.Status = StatusSuccess
+				jobToSave.EndedAt = time.Now()
+			}
+		}
+	}
+	var peakMetrics *RunMetricsSummary
+	if metrics, ok := s.peakMetrics[jobID]; ok {
+		peakMetrics = metrics
+		delete(s.peakMetrics, jobID)
+	}
+	if jobToSave != nil && peakMetrics != nil {
+		mCopy := *peakMetrics
+		jobToSave.MetricsSummary = &mCopy
+	}
+	delete(s.lastTelemetryTime, jobID)
+	delete(s.lastTelemetryPersist, jobID)
+
+	if jobToSave != nil {
+		s.jobs[jobID] = jobToSave
+		found := false
+		for idx, rj := range s.recentJobs {
+			if rj.ID == jobID {
+				s.recentJobs[idx] = jobToSave
+				found = true
+				break
+			}
+		}
+		if !found {
+			s.recentJobs = append(s.recentJobs, jobToSave)
+		}
+	}
+	s.activeJobs = updatedActive
+	if len(s.activeJobs) == 0 {
+		s.telemetry = nil
+	}
+	if jobToSave != nil {
+		s.sortRecentJobsLocked()
+	}
+
+	if store == nil || jobID == "" {
+		return nil
+	}
+	fStatus := StatusSuccess
+	if jobToSave != nil && jobToSave.Status != "" {
+		fStatus = jobToSave.Status
+	} else if ev.Job != nil && ev.Job.Status != "" {
+		fStatus = ev.Job.Status
+	}
+	finishJobID := jobID
+	finishStatus := fStatus
+	var finishMetrics *RunMetricsSummary
+	if peakMetrics != nil {
+		mCopy := *peakMetrics
+		finishMetrics = &mCopy
+	}
+	finishMaxRuns := s.maxRuns
+	if finishMaxRuns <= 0 {
+		finishMaxRuns = 50
+	}
+	finishMaxDisk := s.maxDiskBytes
+	if finishMaxDisk <= 0 {
+		finishMaxDisk = 200 * 1024 * 1024
+	}
+	finishMaxTelemetryRows := s.maxTelemetryRows
+	finishMaxTelemetryAge := s.maxTelemetryAge
+	return []persistTask{
+		{
+			wait: true,
+			fn: func() {
+				if err := store.FinishRun(finishJobID, finishStatus, finishMetrics); err != nil {
+					s.logPersistError("FinishRun", err)
+				}
+			},
+		},
+		{
+			fn: func() {
+				if _, err := store.Prune(finishMaxRuns, finishMaxDisk); err != nil {
+					s.logPersistError("Prune", err)
+				}
+				if tStore, ok := store.(TelemetryStore); ok && (finishMaxTelemetryRows > 0 || finishMaxTelemetryAge > 0) {
+					if _, err := tStore.PruneTelemetry(finishMaxTelemetryRows, finishMaxTelemetryAge); err != nil {
+						s.logPersistError("PruneTelemetry", err)
+					}
+				}
+			},
+		},
+	}
+}
+
+func (s *Server) applyStepEventLocked(ev Event, store HistoryStore) []persistTask {
+	if ev.Step == nil || ev.JobID == "" {
+		return nil
+	}
+	job, ok := s.jobs[ev.JobID]
+	if !ok {
+		job = &JobInfo{
+			ID:        ev.JobID,
+			Name:      ev.JobID,
+			Status:    StatusRunning,
+			StartedAt: time.Now(),
+			Steps:     make([]*StepInfo, 0),
+		}
+		s.jobs[ev.JobID] = job
+		s.activeJobs = append(s.activeJobs, job)
+	}
+	if ev.RepoAlias != "" && job.RepoAlias == "" {
+		job.RepoAlias = ev.RepoAlias
+	}
+	stepClone := *ev.Step
+	found := false
+	for i, st := range job.Steps {
+		if st.ID == ev.Step.ID {
+			if stepClone.Name == "" {
+				stepClone.Name = st.Name
+			}
+			if stepClone.StartedAt.IsZero() {
+				stepClone.StartedAt = st.StartedAt
+			}
+			job.Steps[i] = &stepClone
+			found = true
+			break
+		}
+	}
+	if !found {
+		job.Steps = append(job.Steps, &stepClone)
+	}
+
+	if ev.Type != EventStepFinish || store == nil {
+		return nil
+	}
+	stepJobID := ev.JobID
+	stepFinishID := ev.Step.ID
+	stepConclusion := string(ev.Step.Status)
+	stepFinishedAt := ev.Step.EndedAt
+	stepStartedAt := stepClone.StartedAt
+	stepExitCode := ev.Step.ExitCode
+	if stepExitCode == 0 && ev.Step.Status == StatusFailed {
+		stepExitCode = 1
+	}
+	return []persistTask{{
+		fn: func() {
+			if err := store.FinishStep(stepJobID, stepFinishID, stepConclusion, stepExitCode, stepFinishedAt, stepStartedAt); err != nil {
+				s.logPersistError("FinishStep", err)
+			}
+		},
+	}}
+}
+
+func (s *Server) applyStepLogLocked(ev Event, store HistoryStore) []persistTask {
+	if ev.StepID == "" {
+		return nil
+	}
+	key := stepLogKey(ev.JobID, ev.StepID)
+	rb, ok := s.stepLogs[key]
+	if !ok {
+		rb = NewRingBuffer(5000)
+		s.stepLogs[key] = rb
+	}
+	rb.Append(ev.LogLine)
+	s.enforceRetentionBoundsLocked()
+
+	if store == nil {
+		return nil
+	}
+	targetJobID := ev.JobID
+	if targetJobID == "" && len(s.activeJobs) == 1 {
+		targetJobID = s.activeJobs[0].ID
+	}
+	if targetJobID == "" {
+		return nil
+	}
+	return []persistTask{{
+		logStore:  store,
+		logJobID:  targetJobID,
+		logStepID: ev.StepID,
+		logLine:   ev.LogLine,
+	}}
+}
+
+func (s *Server) applyTelemetryEventLocked(ev Event, store HistoryStore) []persistTask {
+	s.telemetry = cloneTelemetry(ev.Telemetry)
+	var pending []persistTask
+	if ev.Telemetry != nil {
+		if ev.RepoAlias != "" {
+			if ev.JobID != "" {
+				if j, ok := s.jobs[ev.JobID]; ok && j.RepoAlias == "" {
+					j.RepoAlias = ev.RepoAlias
+				}
+			} else if len(s.activeJobs) == 1 && s.activeJobs[0].RepoAlias == "" {
+				s.activeJobs[0].RepoAlias = ev.RepoAlias
+			}
+		}
+		targetJobIDs := make([]string, 0, 1)
+		if ev.JobID != "" {
+			targetJobIDs = append(targetJobIDs, ev.JobID)
+		} else if len(s.activeJobs) == 1 {
+			targetJobIDs = append(targetJobIDs, s.activeJobs[0].ID)
+		}
+		for _, jID := range targetJobIDs {
+			peak := s.peakMetrics[jID]
+			if peak == nil {
+				peak = &RunMetricsSummary{}
+				s.peakMetrics[jID] = peak
+			}
+			if ev.Telemetry.StepCPU > peak.PeakCPUPercent {
+				peak.PeakCPUPercent = ev.Telemetry.StepCPU
+			}
+			if ev.Telemetry.StepRSSBytes > peak.PeakRSSBytes {
+				peak.PeakRSSBytes = ev.Telemetry.StepRSSBytes
+			}
+
+			// Calculate elapsed delta time in seconds
+			deltaSeconds := 1.0
+			if !ev.Telemetry.Timestamp.IsZero() {
+				deltaSeconds = 0.5 // default 500ms sampling interval
+				if lastTime, ok := s.lastTelemetryTime[jID]; ok && !lastTime.IsZero() {
+					diff := ev.Telemetry.Timestamp.Sub(lastTime).Seconds()
+					if diff > 0 && diff < 60 {
+						deltaSeconds = diff
+					} else if diff <= 0 {
+						deltaSeconds = 0.0
+					}
+				}
+				s.lastTelemetryTime[jID] = ev.Telemetry.Timestamp
+			}
+
+			if ev.Telemetry.NetRxBytes > 0 {
+				if ev.Telemetry.NetRxBytes > peak.TotalNetRxBytes {
+					peak.TotalNetRxBytes = ev.Telemetry.NetRxBytes
+				}
+			} else if ev.Telemetry.NetRxRate > 0 {
+				peak.TotalNetRxBytes += uint64(math.Round(float64(ev.Telemetry.NetRxRate) * deltaSeconds))
+			}
+			if ev.Telemetry.NetTxBytes > 0 {
+				if ev.Telemetry.NetTxBytes > peak.TotalNetTxBytes {
+					peak.TotalNetTxBytes = ev.Telemetry.NetTxBytes
+				}
+			} else if ev.Telemetry.NetTxRate > 0 {
+				peak.TotalNetTxBytes += uint64(math.Round(float64(ev.Telemetry.NetTxRate) * deltaSeconds))
+			}
+			if ev.Telemetry.DiskWrittenBytes > 0 {
+				if ev.Telemetry.DiskWrittenBytes > peak.TotalDiskWrittenBytes {
+					peak.TotalDiskWrittenBytes = ev.Telemetry.DiskWrittenBytes
+				}
+			} else if ev.Telemetry.DiskWriteRate > 0 {
+				peak.TotalDiskWrittenBytes += uint64(math.Round(float64(ev.Telemetry.DiskWriteRate) * deltaSeconds))
+			}
+		}
+		if tStore, ok := store.(TelemetryStore); ok {
+			runID := ev.JobID
+			if runID == "" && len(targetJobIDs) > 0 {
+				runID = targetJobIDs[0]
+			}
+			ts := ev.Telemetry.Timestamp
+			if ts.IsZero() {
+				ts = time.Now().UTC()
+			}
+			// Throttle SQLite persistence to at most 1 Hz per run (live SSE/TUI stays full rate)
+			// to avoid saturating the single SQLite connection during verbose log bursts.
+			// Also reset if wall clock steps backward (e.g. NTP adjustment).
+			lastP := s.lastTelemetryPersist[runID]
+			if lastP.IsZero() || ts.Before(lastP) || ts.Sub(lastP) >= time.Second {
+				s.lastTelemetryPersist[runID] = ts
+				repoAlias := ev.RepoAlias
+				sampleCopy := cloneTelemetry(ev.Telemetry)
+				if sampleCopy.Timestamp.IsZero() {
+					sampleCopy.Timestamp = ts
+				}
+				s.telemetryPersistCount++
+				shouldPrune := s.telemetryPersistCount%300 == 0 && (s.maxTelemetryRows > 0 || s.maxTelemetryAge > 0)
+				pruneRows := s.maxTelemetryRows
+				pruneAge := s.maxTelemetryAge
+				pending = append(pending, persistTask{
+					fn: func() {
+						if err := tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy); err != nil {
+							s.logPersistError("RecordTelemetrySample", err)
+						}
+						if shouldPrune {
+							if _, err := tStore.PruneTelemetry(pruneRows, pruneAge); err != nil {
+								s.logPersistError("PruneTelemetry", err)
+							}
+						}
+					},
+				})
+			}
+		}
+		s.enforceRetentionBoundsLocked()
+	}
+	return pending
 }
 
 func stepLogKey(jobID, stepID string) string {

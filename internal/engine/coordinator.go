@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -389,58 +388,87 @@ func newFailedCompleteJobRequest(job *protocol.JobSpecification) *protocol.Compl
 	}
 }
 
-// ExecuteJob runs all steps of the given JobSpecification sequentially, maintaining cumulative
-// environment updates, aggregating step outputs, managing background lease renewal, and returning
-// the CompleteJobRequest summary. The token argument is the control-plane credential used for
-// lease renewal and log masking; it is never injected into workflow step environments (which only
-// read credentials directly from job).
-func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecification, runServiceURL, token string) (resp *protocol.CompleteJobRequest, err error) {
-	if job == nil {
-		return nil, errors.New("nil job specification")
-	}
+type jobExecutionConfig struct {
+	limits            *config.LimitsConfig
+	tracer            *telemetry.Manager
+	repoAlias         string
+	repoURL           string
+	defaultRepo       string
+	monSrv            *monitor.Server
+	stdout            io.Writer
+	stepLoggerEnabled bool
+	colorEnabled      bool
+	runnerName        string
+	renewInterval     time.Duration
+	powerMgr          *power.Manager
+}
 
+type jobMetadata struct {
+	jobID          string
+	jobDisplayName string
+	workflowName   string
+	repo           string
+	owner          string
+	driverName     string
+}
+
+type preparedJobWorkspace struct {
+	baseWorkDir     string
+	jobWorkspace    string
+	runnerTemp      string
+	runnerToolCache string
+	cumulativeEnv   map[string]string
+	parsedContext   map[string]any
+	workflowName    string
+}
+
+type jobRunState struct {
+	job          *protocol.JobSpecification
+	driver       driver.Driver
+	jobID        string
+	ws           *preparedJobWorkspace
+	jobMasker    *SecretMasker
+	stepLogger   *StepLogger
+	jobSampler   *monitor.TelemetrySampler
+	outputs      map[string]string
+	stepResults  []protocol.StepResult
+	postHooks    []PostStepHook
+	jobFailed    bool
+	jobCancelled bool
+	conclusion   string
+}
+
+func (c *Coordinator) snapshotExecutionConfig() jobExecutionConfig {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return jobExecutionConfig{
+		limits:            c.limits,
+		tracer:            c.tracer,
+		repoAlias:         c.repoAlias,
+		repoURL:           c.repoURL,
+		defaultRepo:       c.defaultRepo,
+		monSrv:            c.monServer,
+		stdout:            c.stdout,
+		stepLoggerEnabled: c.stepLoggerEnabled,
+		colorEnabled:      c.colorEnabled,
+		runnerName:        c.runnerName,
+		renewInterval:     c.renewInterval,
+		powerMgr:          c.powerMgr,
+	}
+}
+
+func (c *Coordinator) resolveJobDriver(job *protocol.JobSpecification) (driver.Driver, error) {
 	d, err := c.resolveDriver(job)
 	if err != nil {
-		return newFailedCompleteJobRequest(job), err
+		return nil, err
 	}
 	if cloneable, ok := d.(driver.Cloneable); ok {
 		d = cloneable.Clone()
 	}
+	return d, nil
+}
 
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	c.mu.RLock()
-	limits := c.limits
-	tracer := c.tracer
-	repoAlias := c.repoAlias
-	repoURL := c.repoURL
-	defaultRepo := c.defaultRepo
-	monSrv := c.monServer
-	jobStdout := c.stdout
-	stepLoggerEnabled := c.stepLoggerEnabled
-	colorEnabled := c.colorEnabled
-	runnerName := c.runnerName
-	renewInterval := c.renewInterval
-	powerMgr := c.powerMgr
-	c.mu.RUnlock()
-
-	if powerMgr != nil {
-		releaseSleep := powerMgr.Acquire()
-		defer releaseSleep()
-	}
-
-	var cancelExec context.CancelFunc
-	ctx, cancelExec = context.WithCancel(ctx)
-	defer cancelExec()
-
-	if limits != nil && limits.Timeout > 0 {
-		var timeoutCancel context.CancelFunc
-		ctx, timeoutCancel = context.WithTimeout(ctx, limits.Timeout)
-		defer timeoutCancel()
-	}
-
+func extractJobMetadata(job *protocol.JobSpecification, defaultRepo, repoAlias string) jobMetadata {
 	jobID := job.JobID
 	if jobID == "" {
 		jobID = job.ID
@@ -480,118 +508,125 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 	if repo == "" {
 		repo = repoAlias
 	}
-
-	jobStartTime := time.Now()
-	var jobSpan trace.Span
-	if tracer != nil {
-		ctx, jobSpan = tracer.StartJobSpan(ctx, jobID, workflowName, repo, owner)
-		defer jobSpan.End()
+	driverName := "host"
+	if job.Container != nil {
+		driverName = "docker"
 	}
+	return jobMetadata{
+		jobID:          jobID,
+		jobDisplayName: jobDisplayName,
+		workflowName:   workflowName,
+		repo:           repo,
+		owner:          owner,
+		driverName:     driverName,
+	}
+}
 
-	if monSrv != nil {
-		jobInfo := &monitor.JobInfo{
-			ID:        jobID,
-			Name:      jobDisplayName,
-			Workflow:  workflowName,
-			Repo:      repo,
-			RepoAlias: repoAlias,
-			RepoURL:   repoURL,
-			Owner:     owner,
-			Status:    monitor.StatusRunning,
-			StartedAt: time.Now(),
-			Steps:     make([]*monitor.StepInfo, 0, len(job.Steps)),
-		}
-		for i, st := range job.Steps {
-			jobInfo.Steps = append(jobInfo.Steps, &monitor.StepInfo{
-				ID:     st.ID,
-				Name:   st.Name,
-				Number: i + 1,
-				Status: monitor.StatusQueued,
-			})
-		}
-		driverName := "host"
-		if job.Container != nil {
-			driverName = "docker"
-		}
-		monSrv.Publish(monitor.Event{
-			Type:      monitor.EventJobStart,
-			JobID:     jobID,
-			RepoAlias: repoAlias,
-			Job:       jobInfo,
-			Driver:    driverName,
+func publishJobStart(monSrv *monitor.Server, job *protocol.JobSpecification, meta jobMetadata, repoAlias, repoURL string) {
+	if monSrv == nil {
+		return
+	}
+	jobInfo := &monitor.JobInfo{
+		ID:        meta.jobID,
+		Name:      meta.jobDisplayName,
+		Workflow:  meta.workflowName,
+		Repo:      meta.repo,
+		RepoAlias: repoAlias,
+		RepoURL:   repoURL,
+		Owner:     meta.owner,
+		Status:    monitor.StatusRunning,
+		StartedAt: time.Now(),
+		Steps:     make([]*monitor.StepInfo, 0, len(job.Steps)),
+	}
+	for i, st := range job.Steps {
+		jobInfo.Steps = append(jobInfo.Steps, &monitor.StepInfo{
+			ID:     st.ID,
+			Name:   st.Name,
+			Number: i + 1,
+			Status: monitor.StatusQueued,
 		})
 	}
+	monSrv.Publish(monitor.Event{
+		Type:      monitor.EventJobStart,
+		JobID:     meta.jobID,
+		RepoAlias: repoAlias,
+		Job:       jobInfo,
+		Driver:    meta.driverName,
+	})
+}
 
-	conclusion := "success"
-	defer func() {
-		jobDuration := time.Since(jobStartTime)
-		if tracer != nil {
-			if jobSpan != nil {
-				if conclusion != "success" {
-					tracer.RecordSpanError(jobSpan, fmt.Errorf("job failed with status %s", conclusion))
-				} else {
-					jobSpan.SetStatus(codes.Ok, "")
-				}
-			}
-			tracer.RecordJobCompletion(ctx, jobID, workflowName, repo, owner, conclusion, jobDuration.Seconds())
-		}
-
-		c.mu.RLock()
-		s := c.monServer
-		c.mu.RUnlock()
-		if s != nil {
-			finalStatus := monitor.StatusSuccess
+func (c *Coordinator) finishJobMonitoring(
+	ctx context.Context,
+	tracer *telemetry.Manager,
+	jobSpan trace.Span,
+	meta jobMetadata,
+	repoAlias, repoURL string,
+	conclusion string,
+	startTime time.Time,
+) {
+	jobDuration := time.Since(startTime)
+	if tracer != nil {
+		if jobSpan != nil {
 			if conclusion != "success" {
-				finalStatus = monitor.StatusFailed
+				tracer.RecordSpanError(jobSpan, fmt.Errorf("job failed with status %s", conclusion))
+			} else {
+				jobSpan.SetStatus(codes.Ok, "")
 			}
-			driverName := "host"
-			if job.Container != nil {
-				driverName = "docker"
-			}
-			s.Publish(monitor.Event{
-				Type:      monitor.EventJobFinish,
-				JobID:     jobID,
-				RepoAlias: repoAlias,
-				Driver:    driverName,
-				Job: &monitor.JobInfo{
-					ID:        jobID,
-					Name:      jobDisplayName,
-					Workflow:  workflowName,
-					Repo:      repo,
-					RepoAlias: repoAlias,
-					RepoURL:   repoURL,
-					Owner:     owner,
-					Status:    finalStatus,
-					EndedAt:   time.Now(),
-				},
-			})
 		}
-	}()
+		tracer.RecordJobCompletion(ctx, meta.jobID, meta.workflowName, meta.repo, meta.owner, conclusion, jobDuration.Seconds())
+	}
 
-	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = d.CleanupJob(cleanupCtx)
-	}()
+	c.mu.RLock()
+	srv := c.monServer
+	c.mu.RUnlock()
+	if srv == nil {
+		return
+	}
+	finalStatus := monitor.StatusSuccess
+	if conclusion != "success" {
+		finalStatus = monitor.StatusFailed
+	}
+	srv.Publish(monitor.Event{
+		Type:      monitor.EventJobFinish,
+		JobID:     meta.jobID,
+		RepoAlias: repoAlias,
+		Driver:    meta.driverName,
+		Job: &monitor.JobInfo{
+			ID:        meta.jobID,
+			Name:      meta.jobDisplayName,
+			Workflow:  meta.workflowName,
+			Repo:      meta.repo,
+			RepoAlias: repoAlias,
+			RepoURL:   repoURL,
+			Owner:     meta.owner,
+			Status:    finalStatus,
+			EndedAt:   time.Now(),
+		},
+	})
+}
 
+func (c *Coordinator) prepareJobWorkspace(
+	ctx context.Context,
+	d driver.Driver,
+	job *protocol.JobSpecification,
+	meta jobMetadata,
+	runServiceURL, defaultRepo, runnerName string,
+	limits *config.LimitsConfig,
+) (*preparedJobWorkspace, error) {
 	baseWorkDir, err := filepath.Abs(c.workDir)
 	if err != nil {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("resolve base work directory: %w", err)
+		return nil, fmt.Errorf("resolve base work directory: %w", err)
 	}
 	if err := os.MkdirAll(baseWorkDir, 0o755); err != nil {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("create base work directory: %w", err)
+		return nil, fmt.Errorf("create base work directory: %w", err)
 	}
 
-	runnerTemp := filepath.Join(baseWorkDir, "_temp", sanitizeJobDirComponent(jobID))
+	runnerTemp := filepath.Join(baseWorkDir, "_temp", sanitizeJobDirComponent(meta.jobID))
 	if err := os.MkdirAll(runnerTemp, 0o700); err != nil {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("create runner temp directory: %w", err)
+		return nil, fmt.Errorf("create runner temp directory: %w", err)
 	}
 	if err := os.Chmod(runnerTemp, 0o700); err != nil {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("chmod runner temp directory: %w", err)
+		return nil, fmt.Errorf("chmod runner temp directory: %w", err)
 	}
 
 	runnerToolCache := os.Getenv("RUNNER_TOOL_CACHE")
@@ -602,8 +637,7 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		runnerToolCache = absToolCache
 	}
 	if err := os.MkdirAll(runnerToolCache, 0o755); err != nil {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("create runner tool cache directory: %w", err)
+		return nil, fmt.Errorf("create runner tool cache directory: %w", err)
 	}
 
 	rawDirName := job.JobName
@@ -614,10 +648,10 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		rawDirName = "workspace"
 	}
 	sanitizedName := sanitizeJobDirComponent(rawDirName)
-	sanitizedID := sanitizeJobDirComponent(jobID)
+	sanitizedID := sanitizeJobDirComponent(meta.jobID)
 	shortSuffix := sanitizedID
 	if len(shortSuffix) > 16 {
-		sum := sha256.Sum256([]byte(jobID))
+		sum := sha256.Sum256([]byte(meta.jobID))
 		shortSuffix = hex.EncodeToString(sum[:4])
 	}
 	jobDirName := sanitizedName
@@ -626,14 +660,12 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 	}
 
 	jobWorkspace := filepath.Join(baseWorkDir, jobDirName)
-	if !hasPathPrefix(jobWorkspace, baseWorkDir) || filepath.Clean(jobWorkspace) == filepath.Clean(baseWorkDir) {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("invalid job workspace %q: must be contained within %q", jobWorkspace, baseWorkDir)
+	if !driver.HasPathPrefix(jobWorkspace, baseWorkDir) || filepath.Clean(jobWorkspace) == filepath.Clean(baseWorkDir) {
+		return nil, fmt.Errorf("invalid job workspace %q: must be contained within %q", jobWorkspace, baseWorkDir)
 	}
 	_ = os.RemoveAll(jobWorkspace)
 	if err := os.MkdirAll(jobWorkspace, 0o755); err != nil {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("create job workspace: %w", err)
+		return nil, fmt.Errorf("create job workspace: %w", err)
 	}
 
 	// Hydrate cumulative job environment and expression context without exposing the broker auth token.
@@ -646,13 +678,13 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		runServiceURL,
 		defaultRepo,
 		runnerName,
-		workflowName,
+		meta.workflowName,
 	)
 
 	jobCtx := &driver.JobContext{
-		JobID:          jobID,
+		JobID:          meta.jobID,
 		WorkflowName:   workflowName,
-		JobDisplayName: jobDisplayName,
+		JobDisplayName: meta.jobDisplayName,
 		WorkspaceDir:   jobWorkspace,
 		TempDir:        runnerTemp,
 		Container:      job.Container,
@@ -661,31 +693,21 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 	}
 
 	if err := d.PrepareJob(ctx, jobCtx); err != nil {
-		conclusion = "failure"
-		return newFailedCompleteJobRequest(job), fmt.Errorf("prepare job: %w", err)
+		return nil, fmt.Errorf("prepare job: %w", err)
 	}
 
-	// Start background lease renew ticker if RunService is configured
-	if renewInterval <= 0 {
-		renewInterval = 50 * time.Second
-	}
-	renewalToken := token
-	if renewalToken == "" {
-		renewalToken = resolveJobEnvToken(job)
-	}
-	stopRenew := c.startLeaseRenewal(ctx, job, jobID, runServiceURL, renewalToken, renewInterval, cancelExec)
-	defer stopRenew()
+	return &preparedJobWorkspace{
+		baseWorkDir:     baseWorkDir,
+		jobWorkspace:    jobWorkspace,
+		runnerTemp:      runnerTemp,
+		runnerToolCache: runnerToolCache,
+		cumulativeEnv:   cumulativeEnv,
+		parsedContext:   parsedContext,
+		workflowName:    workflowName,
+	}, nil
+}
 
-	stepResults := make([]protocol.StepResult, 0, len(job.Steps))
-	outputs := make(map[string]string)
-	conclusion = "success"
-	var postHooks []PostStepHook
-
-	stdout := jobStdout
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-
+func buildJobMasker(job *protocol.JobSpecification, token string, cumulativeEnv map[string]string, parsedContext map[string]any) *SecretMasker {
 	jobMasker := NewSecretMasker()
 	if job.JobToken != "" {
 		jobMasker.AddMask(job.JobToken)
@@ -709,6 +731,356 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 			}
 		}
 	}
+	return jobMasker
+}
+
+func prepareCheckoutScript(step protocol.JobStep, evaluatedInputs, stepEnv map[string]string, jobWorkspace string) (string, error) {
+	checkout := step
+	checkout.Inputs = evaluatedInputs
+	checkoutRepo := ""
+	checkoutRef := ""
+	checkoutPath := ""
+	if checkout.Inputs != nil {
+		checkoutRepo = checkout.Inputs["repository"]
+		checkoutRef = checkout.Inputs["ref"]
+		checkoutPath = checkout.Inputs["path"]
+	}
+	if checkoutRepo == "" {
+		checkoutRepo = stepEnv["GITHUB_REPOSITORY"]
+	}
+	if err := validateCheckoutInputs(checkoutRepo, checkoutRef, checkoutPath); err != nil {
+		return "", err
+	}
+	if checkoutPath != "" {
+		if err := verifyContainedPath(jobWorkspace, filepath.Join(jobWorkspace, checkoutPath)); err != nil {
+			return "", fmt.Errorf("checkout path %q escapes job workspace: %w", checkoutPath, err)
+		}
+	}
+	return generateCheckoutScript(checkout, stepEnv), nil
+}
+
+func (c *Coordinator) runJobSteps(ctx context.Context, state *jobRunState) error {
+	for i, step := range state.job.Steps {
+		if err := c.executeJobStep(ctx, state, i, step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, stepIdx int, step protocol.JobStep) error {
+	if ctx.Err() != nil {
+		state.jobCancelled = true
+		state.conclusion = "cancelled"
+	}
+
+	stepID := step.ID
+	if stepID == "" {
+		stepID = fmt.Sprintf("step_%d", stepIdx+1)
+	}
+	stepDisplayName := step.Name
+	if stepDisplayName == "" {
+		stepDisplayName = stepID
+	}
+
+	if !shouldExecuteStep(step.Condition, state.ws.parsedContext, state.jobFailed, state.jobCancelled) {
+		logMsg := fmt.Sprintf("::debug::Skipping step %s (condition %q evaluated to false)", stepDisplayName, step.Condition)
+		if state.jobMasker != nil {
+			logMsg = state.jobMasker.Mask(logMsg)
+		}
+		c.NotifyJobStepLog(state.jobID, stepID, logMsg)
+		c.NotifyStepFinish(state.jobID, stepID, stepDisplayName, monitor.StatusSkipped, 0)
+		return nil
+	}
+
+	cmdFiles, err := createStepCommandFiles(state.ws.runnerTemp, stepID)
+	if err != nil {
+		state.conclusion = "failure"
+		return err
+	}
+
+	stepCtx := ctx
+	var stepCancel context.CancelFunc
+	if state.jobCancelled || ctx.Err() != nil {
+		stepCtx, stepCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	}
+	defer func() {
+		cmdFiles.cleanup()
+		if stepCancel != nil {
+			stepCancel()
+		}
+		state.ws.parsedContext["env"] = state.ws.cumulativeEnv
+	}()
+
+	// Build step environment: cumulative environment + step-specific overrides + command files
+	stepEnv := c.prepareStepEnvironment(stepCtx, state.job, step, state.ws.cumulativeEnv, state.ws.parsedContext, state.jobMasker)
+	stepEnv["GITHUB_ENV"] = cmdFiles.envPath
+	stepEnv["GITHUB_OUTPUT"] = cmdFiles.outputPath
+	stepEnv["GITHUB_PATH"] = cmdFiles.pathFilePath
+	stepEnv["GITHUB_STATE"] = cmdFiles.statePath
+	stepEnv["GITHUB_WORKSPACE"] = state.ws.jobWorkspace
+
+	// Build step-scoped expression env map combining cumulativeEnv + stepEnv
+	stepExprEnv := make(map[string]string, len(state.ws.cumulativeEnv)+len(stepEnv))
+	for k, v := range state.ws.cumulativeEnv {
+		stepExprEnv[k] = v
+	}
+	for k, v := range stepEnv {
+		stepExprEnv[k] = v
+	}
+	state.ws.parsedContext["env"] = stepExprEnv
+
+	stepWorkDir := step.WorkingDirectory
+	if stepWorkDir == "" {
+		stepWorkDir = state.ws.jobWorkspace
+	} else if !filepath.IsAbs(stepWorkDir) {
+		stepWorkDir = filepath.Join(state.ws.jobWorkspace, stepWorkDir)
+	}
+
+	if state.job.Container == nil || !filepath.IsAbs(step.WorkingDirectory) {
+		if !driver.HasPathPrefix(stepWorkDir, state.ws.jobWorkspace) {
+			state.conclusion = "failure"
+			return fmt.Errorf("step working directory %q outside job workspace", stepWorkDir)
+		}
+		if err := os.MkdirAll(stepWorkDir, 0o755); err != nil {
+			state.conclusion = "failure"
+			return fmt.Errorf("create step working directory: %w", err)
+		}
+	}
+
+	var evaluatedInputs map[string]string
+	if step.Inputs != nil {
+		evaluatedInputs = make(map[string]string, len(step.Inputs))
+		for k, v := range step.Inputs {
+			evaluatedInputs[k] = evaluateValue(v, state.ws.parsedContext)
+		}
+	}
+
+	var res *driver.StepResult
+	var stepErr error
+	if isActionStep(step) {
+		res, stepErr = c.runActionStepAndQueuePostHook(stepCtx, state, step, stepID, stepDisplayName, stepWorkDir, stepEnv, evaluatedInputs, cmdFiles)
+	} else {
+		res, stepErr = c.runScriptOrCheckoutStep(stepCtx, state, step, stepID, stepDisplayName, stepWorkDir, stepEnv, evaluatedInputs)
+	}
+
+	if stepCtx.Err() != nil {
+		exitCode := 1
+		if res != nil && res.ExitCode != 0 {
+			exitCode = res.ExitCode
+		}
+		state.stepResults = append(state.stepResults, protocol.StepResult{
+			ID:         stepID,
+			Conclusion: "failure",
+			ExitCode:   exitCode,
+		})
+		state.jobCancelled = true
+		state.conclusion = "cancelled"
+		return nil
+	}
+
+	if (res != nil && res.ExitCode != 0) || stepErr != nil {
+		exitCode := 1
+		if res != nil && res.ExitCode != 0 {
+			exitCode = res.ExitCode
+		}
+		state.stepResults = append(state.stepResults, protocol.StepResult{
+			ID:         stepID,
+			Conclusion: "failure",
+			ExitCode:   exitCode,
+		})
+		state.jobFailed = true
+		if state.conclusion == "success" {
+			state.conclusion = "failure"
+		}
+		return nil
+	}
+
+	// Step succeeded: parse environment, output, and path files
+	if err := c.ingestStepCommandFiles(cmdFiles, state.jobID, stepID, step.Name, state.ws.cumulativeEnv, state.outputs, state.ws.parsedContext, state.jobMasker); err != nil {
+		state.stepResults = append(state.stepResults, protocol.StepResult{
+			ID:         stepID,
+			Conclusion: "failure",
+			ExitCode:   1,
+		})
+		state.jobFailed = true
+		if state.conclusion == "success" {
+			state.conclusion = "failure"
+		}
+		return nil
+	}
+
+	state.stepResults = append(state.stepResults, protocol.StepResult{
+		ID:         stepID,
+		Conclusion: "success",
+		ExitCode:   0,
+	})
+	return nil
+}
+
+func (c *Coordinator) runActionStepAndQueuePostHook(
+	stepCtx context.Context,
+	state *jobRunState,
+	step protocol.JobStep,
+	stepID, stepDisplayName, stepWorkDir string,
+	stepEnv, evaluatedInputs map[string]string,
+	cmdFiles stepCommandFiles,
+) (*driver.StepResult, error) {
+	ref := getStepReference(step)
+	actCtx := &action.ActionContext{
+		StepID:         stepID,
+		Inputs:         evaluatedInputs,
+		Env:            stepEnv,
+		WorkspaceDir:   stepWorkDir,
+		TempDir:        state.ws.runnerTemp,
+		ToolCacheDir:   state.ws.runnerToolCache,
+		StatePath:      cmdFiles.statePath,
+		PathFilePath:   cmdFiles.pathFilePath,
+		EnvFilePath:    cmdFiles.envPath,
+		OutputFilePath: cmdFiles.outputPath,
+		Context:        state.ws.parsedContext,
+	}
+	res, _, stepErr := c.executeActionStep(stepCtx, state.jobID, stepID, stepDisplayName, ref, actCtx, state.job.Container != nil, state.stepLogger, state.jobMasker, state.jobSampler)
+
+	// Ingest state file and queue post-step hook if manifest defines runs.post
+	stepState, stateErr := IngestStateFile(cmdFiles.statePath)
+	if stateErr != nil {
+		c.NotifyJobStepLog(state.jobID, stepID, fmt.Sprintf("::warning::Failed to ingest state file for step %s: %v", stepID, stateErr))
+		stepState = make(map[string]string)
+	}
+	if state.job.Container == nil && actCtx.Manifest != nil && strings.TrimSpace(actCtx.Manifest.Runs.Post) != "" {
+		hookEnv := make(map[string]string, len(stepEnv))
+		for k, v := range stepEnv {
+			hookEnv[k] = v
+		}
+		var hookInputs map[string]string
+		if evaluatedInputs != nil {
+			hookInputs = make(map[string]string, len(evaluatedInputs))
+			for k, v := range evaluatedInputs {
+				hookInputs[k] = v
+			}
+		}
+		state.postHooks = append(state.postHooks, PostStepHook{
+			StepID:       stepID,
+			StepName:     stepDisplayName,
+			ActionDir:    actCtx.ActionDir,
+			PostScript:   actCtx.Manifest.Runs.Post,
+			PostIf:       strings.TrimSpace(actCtx.Manifest.Runs.PostIf),
+			StepFailed:   stepErr != nil || (res != nil && res.ExitCode != 0),
+			ContainerJob: state.job.Container != nil,
+			Env:          hookEnv,
+			State:        stepState,
+			Inputs:       hookInputs,
+			Context:      snapshotPostHookContext(state.ws.parsedContext),
+		})
+	}
+	return res, stepErr
+}
+
+func (c *Coordinator) runScriptOrCheckoutStep(
+	stepCtx context.Context,
+	state *jobRunState,
+	step protocol.JobStep,
+	stepID, stepDisplayName, stepWorkDir string,
+	stepEnv, evaluatedInputs map[string]string,
+) (*driver.StepResult, error) {
+	stepScript := step.Script
+	if strings.HasPrefix(strings.TrimSpace(stepScript), "format(") || strings.Contains(stepScript, "${{") {
+		stepScript = evaluateExpression(stepScript, state.ws.parsedContext)
+	}
+	if stepScript == "" && isCheckoutStep(step) {
+		var err error
+		stepScript, err = prepareCheckoutScript(step, evaluatedInputs, stepEnv, state.ws.jobWorkspace)
+		if err != nil {
+			return &driver.StepResult{ExitCode: 1, Error: err}, err
+		}
+	}
+	spec := &driver.StepSpec{
+		ID:               stepID,
+		Name:             step.Name,
+		WorkingDirectory: stepWorkDir,
+		Environment:      stepEnv,
+		Script:           stepScript,
+	}
+	res, _, stepErr := c.executeStep(stepCtx, state.driver, state.jobID, spec, state.stepLogger, stepDisplayName, state.jobMasker, state.jobSampler)
+	return res, stepErr
+}
+
+// ExecuteJob runs all steps of the given JobSpecification sequentially, maintaining cumulative
+// environment updates, aggregating step outputs, managing background lease renewal, and returning
+// the CompleteJobRequest summary. The token argument is the control-plane credential used for
+// lease renewal and log masking; it is never injected into workflow step environments (which only
+// read credentials directly from job).
+func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecification, runServiceURL, token string) (resp *protocol.CompleteJobRequest, err error) {
+	if job == nil {
+		return nil, errors.New("nil job specification")
+	}
+
+	d, err := c.resolveJobDriver(job)
+	if err != nil {
+		return newFailedCompleteJobRequest(job), err
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	cfg := c.snapshotExecutionConfig()
+	if cfg.powerMgr != nil {
+		releaseSleep := cfg.powerMgr.Acquire()
+		defer releaseSleep()
+	}
+
+	var cancelExec context.CancelFunc
+	ctx, cancelExec = context.WithCancel(ctx)
+	defer cancelExec()
+
+	if cfg.limits != nil && cfg.limits.Timeout > 0 {
+		var timeoutCancel context.CancelFunc
+		ctx, timeoutCancel = context.WithTimeout(ctx, cfg.limits.Timeout)
+		defer timeoutCancel()
+	}
+
+	meta := extractJobMetadata(job, cfg.defaultRepo, cfg.repoAlias)
+	jobStartTime := time.Now()
+	var jobSpan trace.Span
+	if cfg.tracer != nil {
+		ctx, jobSpan = cfg.tracer.StartJobSpan(ctx, meta.jobID, meta.workflowName, meta.repo, meta.owner)
+		defer jobSpan.End()
+	}
+
+	publishJobStart(cfg.monSrv, job, meta, cfg.repoAlias, cfg.repoURL)
+
+	conclusion := "success"
+	defer func() {
+		c.finishJobMonitoring(ctx, cfg.tracer, jobSpan, meta, cfg.repoAlias, cfg.repoURL, conclusion, jobStartTime)
+	}()
+
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = d.CleanupJob(cleanupCtx)
+	}()
+
+	ws, err := c.prepareJobWorkspace(ctx, d, job, meta, runServiceURL, cfg.defaultRepo, cfg.runnerName, cfg.limits)
+	if err != nil {
+		conclusion = "failure"
+		return newFailedCompleteJobRequest(job), err
+	}
+
+	// Start background lease renew ticker if RunService is configured
+	renewInterval := cfg.renewInterval
+	if renewInterval <= 0 {
+		renewInterval = 50 * time.Second
+	}
+	renewalToken := token
+	if renewalToken == "" {
+		renewalToken = resolveJobEnvToken(job)
+	}
+	stopRenew := c.startLeaseRenewal(ctx, job, meta.jobID, runServiceURL, renewalToken, renewInterval, cancelExec)
+	defer stopRenew()
+
+	jobMasker := buildJobMasker(job, token, ws.cumulativeEnv, ws.parsedContext)
 
 	c.mu.RLock()
 	monActive := c.monServer != nil
@@ -716,20 +1088,37 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 	var jobSampler *monitor.TelemetrySampler
 	if monActive {
 		jobSampler = monitor.NewTelemetrySampler()
-		jobSampler.SetWorkspaceDir(jobWorkspace)
+		jobSampler.SetWorkspaceDir(ws.jobWorkspace)
 		defer jobSampler.Close()
 	}
 
+	stdout := cfg.stdout
+	if stdout == nil {
+		stdout = os.Stdout
+	}
 	var stepLogger *StepLogger
-	if stepLoggerEnabled {
-		stepLogger = NewStepLogger(jobDisplayName, stdout, colorEnabled).WithMasker(jobMasker)
+	if cfg.stepLoggerEnabled {
+		stepLogger = NewStepLogger(meta.jobDisplayName, stdout, cfg.colorEnabled).WithMasker(jobMasker)
+	}
+
+	state := &jobRunState{
+		job:         job,
+		driver:      d,
+		jobID:       meta.jobID,
+		ws:          ws,
+		jobMasker:   jobMasker,
+		stepLogger:  stepLogger,
+		jobSampler:  jobSampler,
+		outputs:     make(map[string]string),
+		stepResults: make([]protocol.StepResult, 0, len(job.Steps)),
+		conclusion:  "success",
 	}
 
 	// Defer post-hooks teardown (LIFO) so that action cleanups run even on step setup failure or cancel
 	defer func() {
-		if len(postHooks) > 0 {
+		if len(state.postHooks) > 0 {
 			jobFailed := conclusion != "success"
-			if postErr := c.executePostHooks(ctx, jobID, postHooks, stepLogger, jobMasker, jobFailed); postErr != nil {
+			if postErr := c.executePostHooks(ctx, meta.jobID, state.postHooks, stepLogger, jobMasker, jobFailed); postErr != nil {
 				if conclusion == "success" {
 					conclusion = "failure"
 				}
@@ -740,290 +1129,19 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		}
 	}()
 
-	jobFailed := false
-	jobCancelled := false
-
-	for i, step := range job.Steps {
-		if ctx.Err() != nil {
-			jobCancelled = true
-			conclusion = "cancelled"
-		}
-
-		stepID := step.ID
-		if stepID == "" {
-			stepID = fmt.Sprintf("step_%d", i+1)
-		}
-
-		stepDisplayName := step.Name
-		if stepDisplayName == "" {
-			stepDisplayName = stepID
-		}
-
-		if !shouldExecuteStep(step.Condition, parsedContext, jobFailed, jobCancelled) {
-			logMsg := fmt.Sprintf("::debug::Skipping step %s (condition %q evaluated to false)", stepDisplayName, step.Condition)
-			if jobMasker != nil {
-				logMsg = jobMasker.Mask(logMsg)
-			}
-			c.NotifyJobStepLog(jobID, stepID, logMsg)
-			c.NotifyStepFinish(jobID, stepID, stepDisplayName, monitor.StatusSkipped, 0)
-			continue
-		}
-
-		cmdFiles, err := createStepCommandFiles(runnerTemp, stepID)
-		if err != nil {
-			conclusion = "failure"
-			return &protocol.CompleteJobRequest{
-				PlanID:      job.PlanID,
-				JobID:       jobID,
-				Conclusion:  "failure",
-				Outputs:     outputs,
-				StepResults: stepResults,
-			}, err
-		}
-		envPath := cmdFiles.envPath
-		outputPath := cmdFiles.outputPath
-		pathFilePath := cmdFiles.pathFilePath
-		statePath := cmdFiles.statePath
-
-		stepCtx := ctx
-		var stepCancel context.CancelFunc
-		if jobCancelled || ctx.Err() != nil {
-			stepCtx, stepCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-		}
-
-		cleanupStepFiles := func() {
-			cmdFiles.cleanup()
-			if stepCancel != nil {
-				stepCancel()
-			}
-			parsedContext["env"] = cumulativeEnv
-		}
-
-		// Build step environment: cumulative environment + step-specific overrides + command files
-		stepEnv := c.prepareStepEnvironment(stepCtx, job, step, cumulativeEnv, parsedContext, jobMasker)
-		stepEnv["GITHUB_ENV"] = envPath
-		stepEnv["GITHUB_OUTPUT"] = outputPath
-		stepEnv["GITHUB_PATH"] = pathFilePath
-		stepEnv["GITHUB_STATE"] = statePath
-		stepEnv["GITHUB_WORKSPACE"] = jobWorkspace
-
-		// Build step-scoped expression env map combining cumulativeEnv + stepEnv
-		stepExprEnv := make(map[string]string, len(cumulativeEnv)+len(stepEnv))
-		for k, v := range cumulativeEnv {
-			stepExprEnv[k] = v
-		}
-		for k, v := range stepEnv {
-			stepExprEnv[k] = v
-		}
-		parsedContext["env"] = stepExprEnv
-
-		stepWorkDir := step.WorkingDirectory
-		if stepWorkDir == "" {
-			stepWorkDir = jobWorkspace
-		} else if !filepath.IsAbs(stepWorkDir) {
-			stepWorkDir = filepath.Join(jobWorkspace, stepWorkDir)
-		}
-
-		if job.Container == nil || !filepath.IsAbs(step.WorkingDirectory) {
-			if !hasPathPrefix(stepWorkDir, jobWorkspace) {
-				conclusion = "failure"
-				cleanupStepFiles()
-				return &protocol.CompleteJobRequest{
-					PlanID:      job.PlanID,
-					JobID:       jobID,
-					Conclusion:  "failure",
-					Outputs:     outputs,
-					StepResults: stepResults,
-				}, fmt.Errorf("step working directory %q outside job workspace", stepWorkDir)
-			}
-			if err := os.MkdirAll(stepWorkDir, 0o755); err != nil {
-				conclusion = "failure"
-				cleanupStepFiles()
-				return &protocol.CompleteJobRequest{
-					PlanID:      job.PlanID,
-					JobID:       jobID,
-					Conclusion:  "failure",
-					Outputs:     outputs,
-					StepResults: stepResults,
-				}, fmt.Errorf("create step working directory: %w", err)
-			}
-		}
-
-		var res *driver.StepResult
-		var stepErr error
-		var actCtx *action.ActionContext
-
-		var evaluatedInputs map[string]string
-		if step.Inputs != nil {
-			evaluatedInputs = make(map[string]string, len(step.Inputs))
-			for k, v := range step.Inputs {
-				evaluatedInputs[k] = evaluateValue(v, parsedContext)
-			}
-		}
-
-		if isActionStep(step) {
-			ref := getStepReference(step)
-			actCtx = &action.ActionContext{
-				StepID:         stepID,
-				Inputs:         evaluatedInputs,
-				Env:            stepEnv,
-				WorkspaceDir:   stepWorkDir,
-				TempDir:        runnerTemp,
-				ToolCacheDir:   runnerToolCache,
-				StatePath:      statePath,
-				PathFilePath:   pathFilePath,
-				EnvFilePath:    envPath,
-				OutputFilePath: outputPath,
-				Context:        parsedContext,
-			}
-			res, _, stepErr = c.executeActionStep(stepCtx, jobID, stepID, stepDisplayName, ref, actCtx, job.Container != nil, stepLogger, jobMasker, jobSampler)
-
-			// Ingest state file and queue post-step hook if manifest defines runs.post
-			stepState, stateErr := IngestStateFile(statePath)
-			if stateErr != nil {
-				c.NotifyJobStepLog(jobID, stepID, fmt.Sprintf("::warning::Failed to ingest state file for step %s: %v", stepID, stateErr))
-				stepState = make(map[string]string)
-			}
-			if job.Container == nil && actCtx != nil && actCtx.Manifest != nil && strings.TrimSpace(actCtx.Manifest.Runs.Post) != "" {
-				postScript := actCtx.Manifest.Runs.Post
-				postIf := strings.TrimSpace(actCtx.Manifest.Runs.PostIf)
-				stepFailed := stepErr != nil || (res != nil && res.ExitCode != 0)
-				hookEnv := make(map[string]string, len(stepEnv))
-				for k, v := range stepEnv {
-					hookEnv[k] = v
-				}
-				var hookInputs map[string]string
-				if evaluatedInputs != nil {
-					hookInputs = make(map[string]string, len(evaluatedInputs))
-					for k, v := range evaluatedInputs {
-						hookInputs[k] = v
-					}
-				}
-				postHooks = append(postHooks, PostStepHook{
-					StepID:       stepID,
-					StepName:     stepDisplayName,
-					ActionDir:    actCtx.ActionDir,
-					PostScript:   postScript,
-					PostIf:       postIf,
-					StepFailed:   stepFailed,
-					ContainerJob: job.Container != nil,
-					Env:          hookEnv,
-					State:        stepState,
-					Inputs:       hookInputs,
-					Context:      snapshotPostHookContext(parsedContext),
-				})
-			}
-		} else {
-			stepScript := step.Script
-			if strings.HasPrefix(strings.TrimSpace(stepScript), "format(") || strings.Contains(stepScript, "${{") {
-				stepScript = evaluateExpression(stepScript, parsedContext)
-			}
-			if stepScript == "" && isCheckoutStep(step) {
-				checkout := step
-				checkout.Inputs = evaluatedInputs
-				checkoutRepo := ""
-				checkoutRef := ""
-				checkoutPath := ""
-				if checkout.Inputs != nil {
-					checkoutRepo = checkout.Inputs["repository"]
-					checkoutRef = checkout.Inputs["ref"]
-					checkoutPath = checkout.Inputs["path"]
-				}
-				if checkoutRepo == "" {
-					checkoutRepo = stepEnv["GITHUB_REPOSITORY"]
-				}
-				if err := validateCheckoutInputs(checkoutRepo, checkoutRef, checkoutPath); err != nil {
-					stepErr = err
-					res = &driver.StepResult{ExitCode: 1, Error: err}
-				} else if checkoutPath != "" {
-					if err := verifyContainedPath(jobWorkspace, filepath.Join(jobWorkspace, checkoutPath)); err != nil {
-						stepErr = fmt.Errorf("checkout path %q escapes job workspace: %w", checkoutPath, err)
-						res = &driver.StepResult{ExitCode: 1, Error: stepErr}
-					}
-				}
-				if stepErr == nil {
-					stepScript = generateCheckoutScript(checkout, stepEnv)
-				}
-			}
-
-			if stepErr == nil {
-				spec := &driver.StepSpec{
-					ID:               stepID,
-					Name:             step.Name,
-					WorkingDirectory: stepWorkDir,
-					Environment:      stepEnv,
-					Script:           stepScript,
-				}
-
-				res, _, stepErr = c.executeStep(stepCtx, d, jobID, spec, stepLogger, stepDisplayName, jobMasker, jobSampler)
-			}
-		}
-
-		if stepCtx.Err() != nil {
-			exitCode := 1
-			if res != nil && res.ExitCode != 0 {
-				exitCode = res.ExitCode
-			}
-			stepResults = append(stepResults, protocol.StepResult{
-				ID:         stepID,
-				Conclusion: "failure",
-				ExitCode:   exitCode,
-			})
-			cleanupStepFiles()
-			jobCancelled = true
-			conclusion = "cancelled"
-			continue
-		}
-
-		if (res != nil && res.ExitCode != 0) || stepErr != nil {
-			exitCode := 1
-			if res != nil && res.ExitCode != 0 {
-				exitCode = res.ExitCode
-			}
-			stepResults = append(stepResults, protocol.StepResult{
-				ID:         stepID,
-				Conclusion: "failure",
-				ExitCode:   exitCode,
-			})
-			cleanupStepFiles()
-			jobFailed = true
-			if conclusion == "success" {
-				conclusion = "failure"
-			}
-			continue
-		}
-
-		// Step succeeded: parse environment, output, and path files
-		if err := c.ingestStepCommandFiles(cmdFiles, jobID, stepID, step.Name, cumulativeEnv, outputs, parsedContext, jobMasker); err != nil {
-			stepResults = append(stepResults, protocol.StepResult{
-				ID:         stepID,
-				Conclusion: "failure",
-				ExitCode:   1,
-			})
-			cleanupStepFiles()
-			jobFailed = true
-			if conclusion == "success" {
-				conclusion = "failure"
-			}
-			continue
-		}
-
-		stepResults = append(stepResults, protocol.StepResult{
-			ID:         stepID,
-			Conclusion: "success",
-			ExitCode:   0,
-		})
-
-		cleanupStepFiles()
-	}
-
-	return &protocol.CompleteJobRequest{
+	stepErr := c.runJobSteps(ctx, state)
+	conclusion = state.conclusion
+	resp = &protocol.CompleteJobRequest{
 		PlanID:      job.PlanID,
-		JobID:       jobID,
+		JobID:       meta.jobID,
 		Conclusion:  conclusion,
-		Outputs:     outputs,
-		StepResults: stepResults,
-	}, nil
+		Outputs:     state.outputs,
+		StepResults: state.stepResults,
+	}
+	if stepErr != nil {
+		return resp, stepErr
+	}
+	return resp, nil
 }
 
 // executeStep executes a single step, publishing step start/finish events, streaming logs,
@@ -1381,7 +1499,7 @@ func (c *Coordinator) logSecurityNotice(jobID, stepID, msg string) {
 	}
 }
 
-// prepareStepEnvironment resolves environment variables for a step, inheriting cumulative variables
+// prepareStepEnvironment resolves environment variables for a step, inheriting baseEnv
 // and evaluating step-specific environment values. If a secret vault provider is configured, empty
 // environment variables (v == "") are looked up in the vault. If found in a trusted context (push,
 // workflow_dispatch, local run, same-repo PR), the secret is injected and registered with jobMasker.
@@ -1390,32 +1508,19 @@ func (c *Coordinator) prepareStepEnvironment(
 	ctx context.Context,
 	job *protocol.JobSpecification,
 	step protocol.JobStep,
-	extra ...any,
+	baseEnv map[string]string,
+	parsedCtx map[string]any,
+	jobMasker *SecretMasker,
 ) map[string]string {
-	var cumulativeEnv map[string]string
-	var parsedContext map[string]any
-	var jobMasker *SecretMasker
-
-	for _, arg := range extra {
-		switch v := arg.(type) {
-		case map[string]string:
-			cumulativeEnv = v
-		case map[string]any:
-			parsedContext = v
-		case *SecretMasker:
-			jobMasker = v
-		}
-	}
-
-	stepEnv := make(map[string]string, len(cumulativeEnv)+len(step.Environment)+5)
-	for k, v := range cumulativeEnv {
+	stepEnv := make(map[string]string, len(baseEnv)+len(step.Environment)+5)
+	for k, v := range baseEnv {
 		stepEnv[k] = v
 	}
 	for k, v := range step.Environment {
 		if isForbiddenEnvKey(k) {
 			continue
 		}
-		stepEnv[k] = evaluateValue(v, parsedContext)
+		stepEnv[k] = evaluateValue(v, parsedCtx)
 	}
 
 	v := c.getVault()
@@ -1478,34 +1583,6 @@ func getStepReference(step protocol.JobStep) *protocol.StepReference {
 		ref.Ref = parts[1]
 	}
 	return ref
-}
-
-func runnerOS() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macOS"
-	case "linux":
-		return "Linux"
-	case "windows":
-		return "Windows"
-	default:
-		return runtime.GOOS
-	}
-}
-
-func runnerArch() string {
-	switch runtime.GOARCH {
-	case "arm64":
-		return "ARM64"
-	case "amd64":
-		return "X64"
-	case "386":
-		return "X86"
-	case "arm":
-		return "ARM"
-	default:
-		return strings.ToUpper(runtime.GOARCH)
-	}
 }
 
 func isCheckoutStep(step protocol.JobStep) bool {
@@ -1590,7 +1667,7 @@ func verifyContainedPath(root, target string) error {
 				resolved = filepath.Join(resolved, tail[i])
 			}
 			resolved = filepath.Clean(resolved)
-			if !hasPathPrefix(resolved, evalRoot) {
+			if !driver.HasPathPrefix(resolved, evalRoot) {
 				return fmt.Errorf("resolved path %q escapes root %q", resolved, evalRoot)
 			}
 			return nil
@@ -2212,16 +2289,6 @@ func sanitizeJobDirComponent(s string) string {
 	return res
 }
 
-func hasPathPrefix(p, prefix string) bool {
-	cp := filepath.Clean(p)
-	cpref := filepath.Clean(prefix)
-	if cp == cpref {
-		return true
-	}
-	sep := string(filepath.Separator)
-	return strings.HasPrefix(cp, strings.TrimSuffix(cpref, sep)+sep)
-}
-
 type stepCommandFiles struct {
 	envPath      string
 	outputPath   string
@@ -2311,6 +2378,15 @@ func snapshotPostHookContext(src map[string]any) map[string]any {
 		dst[k] = v
 	}
 	return dst
+}
+
+// ResolveControlToken returns the job-scoped control-plane token from job if present,
+// falling back to brokerToken when the job specification carries no token.
+func ResolveControlToken(job *protocol.JobSpecification, brokerToken string) string {
+	if tok := resolveJobEnvToken(job); tok != "" {
+		return tok
+	}
+	return brokerToken
 }
 
 func resolveJobEnvToken(job *protocol.JobSpecification) string {
@@ -2537,8 +2613,8 @@ func hydrateJobEnvironment(
 	}
 
 	cumulativeEnv["RUNNER_NAME"] = runnerName
-	cumulativeEnv["RUNNER_OS"] = runnerOS()
-	cumulativeEnv["RUNNER_ARCH"] = runnerArch()
+	cumulativeEnv["RUNNER_OS"] = driver.RunnerOS()
+	cumulativeEnv["RUNNER_ARCH"] = driver.RunnerArch()
 	cumulativeEnv["RUNNER_WORKSPACE"] = baseWorkDir
 	cumulativeEnv["RUNNER_TEMP"] = runnerTemp
 	cumulativeEnv["RUNNER_TOOL_CACHE"] = runnerToolCache
@@ -2571,8 +2647,8 @@ func hydrateJobEnvironment(
 		parsedContext["runner"] = runnerCtx
 	}
 	runnerCtx["name"] = runnerName
-	runnerCtx["os"] = runnerOS()
-	runnerCtx["arch"] = runnerArch()
+	runnerCtx["os"] = driver.RunnerOS()
+	runnerCtx["arch"] = driver.RunnerArch()
 	runnerCtx["temp"] = runnerTemp
 	runnerCtx["workspace"] = baseWorkDir
 	runnerCtx["tool_cache"] = runnerToolCache

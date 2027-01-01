@@ -3018,7 +3018,7 @@ func TestCoordinator_VaultFulfillment_TrustedContext(t *testing.T) {
 	}
 
 	jobMasker := NewSecretMasker()
-	fulfilledEnv := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], jobMasker)
+	fulfilledEnv := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, jobMasker)
 	assert.Equal(t, "runner-vault-secret-value", fulfilledEnv["SECRET_TOKEN"])
 	assert.Equal(t, "another-secret-val", fulfilledEnv["OTHER_SECRET"])
 
@@ -3054,7 +3054,7 @@ func TestCoordinator_VaultFulfillment_ForkGuardBlocksUntrusted(t *testing.T) {
 		},
 	}
 
-	fulfilledEnv := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0])
+	fulfilledEnv := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, nil)
 	// Must stay empty!
 	assert.Equal(t, "", fulfilledEnv["SECRET_TOKEN"])
 
@@ -3083,7 +3083,7 @@ func TestCoordinator_VaultFulfillment_EdgeCases(t *testing.T) {
 				},
 			},
 		}
-		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0])
+		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, nil)
 		assert.Equal(t, "", env["SECRET_TOKEN"])
 	})
 
@@ -3100,7 +3100,7 @@ func TestCoordinator_VaultFulfillment_EdgeCases(t *testing.T) {
 				},
 			},
 		}
-		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0])
+		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, nil)
 		assert.Equal(t, "already-provided-by-user", env["SECRET_TOKEN"])
 	})
 
@@ -3122,7 +3122,7 @@ func TestCoordinator_VaultFulfillment_EdgeCases(t *testing.T) {
 				},
 			},
 		}
-		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0])
+		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, nil)
 		assert.Equal(t, "runner-vault-secret-value", env["SECRET_TOKEN"])
 	})
 
@@ -3143,7 +3143,7 @@ func TestCoordinator_VaultFulfillment_EdgeCases(t *testing.T) {
 				},
 			},
 		}
-		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0])
+		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, nil)
 		assert.Equal(t, "runner-vault-secret-value", env["SECRET_TOKEN"])
 	})
 
@@ -3160,7 +3160,7 @@ func TestCoordinator_VaultFulfillment_EdgeCases(t *testing.T) {
 				},
 			},
 		}
-		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0])
+		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, nil)
 		assert.Equal(t, "runner-vault-secret-value", env["SECRET_TOKEN"])
 	})
 
@@ -3177,7 +3177,7 @@ func TestCoordinator_VaultFulfillment_EdgeCases(t *testing.T) {
 				},
 			},
 		}
-		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0])
+		env := coord.prepareStepEnvironment(context.Background(), job, job.Steps[0], nil, nil, nil)
 		assert.Equal(t, "", env["EMPTY_SECRET"])
 	})
 }
@@ -3517,10 +3517,10 @@ func TestExecuteJob_FallbackStreamConcurrentWriteRace(t *testing.T) {
 
 func TestHasPathPrefix(t *testing.T) {
 	sep := string(filepath.Separator)
-	assert.True(t, hasPathPrefix(sep+"tmp", sep))
-	assert.True(t, hasPathPrefix(filepath.Join(sep+"work", "job"), filepath.Join(sep+"work", "job")))
-	assert.True(t, hasPathPrefix(filepath.Join(sep+"work", "job", "sub"), filepath.Join(sep+"work", "job")))
-	assert.False(t, hasPathPrefix(filepath.Join(sep+"work", "job2"), filepath.Join(sep+"work", "job")))
+	assert.True(t, driver.HasPathPrefix(sep+"tmp", sep))
+	assert.True(t, driver.HasPathPrefix(filepath.Join(sep+"work", "job"), filepath.Join(sep+"work", "job")))
+	assert.True(t, driver.HasPathPrefix(filepath.Join(sep+"work", "job", "sub"), filepath.Join(sep+"work", "job")))
+	assert.False(t, driver.HasPathPrefix(filepath.Join(sep+"work", "job2"), filepath.Join(sep+"work", "job")))
 }
 
 func TestExecuteJob_ConcurrentJobsIsolateDriverAndMonitor(t *testing.T) {

@@ -749,7 +749,7 @@ func (a *historyRunStoreAdapter) CountRunsByStatus(ctx context.Context) (queued,
 	if a.store == nil {
 		return 0, 0, nil
 	}
-	return a.store.CountRunsByStatus()
+	return a.store.CountRunsByStatusContext(ctx)
 }
 
 func (a *historyRunStoreAdapter) GetTelemetryHistory(ctx context.Context, runID string, limit int) ([]*monitor.TelemetrySample, error) {
@@ -757,9 +757,9 @@ func (a *historyRunStoreAdapter) GetTelemetryHistory(ctx context.Context, runID 
 		return []*monitor.TelemetrySample{}, nil
 	}
 	if runID != "" {
-		return a.store.GetRunTelemetry(runID, limit)
+		return a.store.GetRunTelemetryContext(ctx, runID, limit)
 	}
-	return a.store.GetRecentTelemetry(limit)
+	return a.store.GetRecentTelemetryContext(ctx, limit)
 }
 
 func newHistoryRunStoreAdapter(store *history.SQLiteStore, client *monitor.Client) *historyRunStoreAdapter {
@@ -772,7 +772,7 @@ func newHistoryRunStoreAdapter(store *history.SQLiteStore, client *monitor.Clien
 
 func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int, repo, status, q string) ([]*history.RunRecord, int, error) {
 	if q == "" {
-		slice, total, err := a.store.QueryRuns(limit, offset, repo, status)
+		slice, total, err := a.store.QueryRunsContext(ctx, limit, offset, repo, status)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -783,7 +783,7 @@ func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int,
 		return records, total, nil
 	}
 
-	summaries, err := a.store.ListRuns(0)
+	summaries, err := a.store.ListRunsContext(ctx, 0)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -817,11 +817,11 @@ func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int,
 }
 
 func (a *historyRunStoreAdapter) GetRun(ctx context.Context, id string) (*history.RunRecord, error) {
-	return a.store.GetRun(id)
+	return a.store.GetRunContext(ctx, id)
 }
 
 func (a *historyRunStoreAdapter) GetRunSteps(ctx context.Context, runID string) ([]*history.StepRecord, error) {
-	run, err := a.store.GetRun(runID)
+	run, err := a.store.GetRunContext(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -832,15 +832,15 @@ func (a *historyRunStoreAdapter) GetRunSteps(ctx context.Context, runID string) 
 }
 
 func (a *historyRunStoreAdapter) GetStepLogs(ctx context.Context, runID, stepID string) ([]string, error) {
-	return a.store.GetStepLogs(runID, stepID)
+	return a.store.GetStepLogsContext(ctx, runID, stepID)
 }
 
 func (a *historyRunStoreAdapter) GetStepLogsTail(ctx context.Context, runID, stepID string, maxLines int) ([]string, error) {
-	return a.store.GetStepLogsTail(runID, stepID, maxLines)
+	return a.store.GetStepLogsTailContext(ctx, runID, stepID, maxLines)
 }
 
 func (a *historyRunStoreAdapter) GetStepLogsRange(ctx context.Context, runID, stepID string, offset, limit int) ([]string, int, error) {
-	return a.store.GetStepLogsRange(runID, stepID, offset, limit)
+	return a.store.GetStepLogsRangeContext(ctx, runID, stepID, offset, limit)
 }
 
 func (a *historyRunStoreAdapter) GetRunMetrics(ctx context.Context, runID string) ([]*monitor.TelemetrySample, error) {
@@ -871,7 +871,7 @@ func (a *historyRunStoreAdapter) GetRunMetrics(ctx context.Context, runID string
 
 	// Prefer real persisted telemetry samples from SQLite when available.
 	if a.store != nil {
-		if persisted, err := a.store.GetRunTelemetry(runID, 0); err == nil && len(persisted) > 0 {
+		if persisted, err := a.store.GetRunTelemetryContext(ctx, runID, 0); err == nil && len(persisted) > 0 {
 			return persisted, nil
 		}
 	}
@@ -926,7 +926,7 @@ func (a *historyRunStoreAdapter) GetRunMetrics(ctx context.Context, runID string
 
 	// For completed/historical runs, synthesize samples from RunMetricsSummary if available
 	if a.store != nil {
-		run, err := a.store.GetRun(runID)
+		run, err := a.store.GetRunContext(ctx, runID)
 		if err == nil && run != nil && (run.MetricsSummary.PeakCPUPercent > 0 || run.MetricsSummary.PeakRSSBytes > 0) {
 			startTime := run.StartedAt
 			if startTime.IsZero() {

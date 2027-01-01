@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,34 +124,6 @@ func purgeLegacyJSONRuns(runsDir string) error {
 	}
 
 	return nil
-}
-
-func runnerOS() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macOS"
-	case "linux":
-		return "Linux"
-	case "windows":
-		return "Windows"
-	default:
-		return runtime.GOOS
-	}
-}
-
-func runnerArch() string {
-	switch runtime.GOARCH {
-	case "arm64":
-		return "ARM64"
-	case "amd64":
-		return "X64"
-	case "386":
-		return "X86"
-	case "arm":
-		return "ARM"
-	default:
-		return strings.ToUpper(runtime.GOARCH)
-	}
 }
 
 func newRunCmd() *cobra.Command {
@@ -533,8 +504,8 @@ func newRunCmd() *cobra.Command {
 			// GitHub Actions broker requires runner protocol compatibility version (3.0.0),
 			// not the internal application semver.
 			runnerVersion := "3.0.0"
-			osName := runnerOS()
-			archName := runnerArch()
+			osName := driver.RunnerOS()
+			archName := driver.RunnerArch()
 
 			token := creds.IDToken
 			if bt, ok := brokerClient.(interface{ Token() string }); ok {
@@ -691,18 +662,7 @@ func executeSingleTenantJob(
 	// Never fall back to the runner's broker auth token for job step execution.
 	// Coordinator keeps the passed token strictly on the control plane (lease renewal
 	// and log masking) while reading step env credentials solely from jobSpec.
-	jobToken := ""
-	if jobSpec.JobToken != "" {
-		jobToken = jobSpec.JobToken
-	} else if jt, ok := jobSpec.Variables["system.accessToken"]; ok && jt != "" {
-		jobToken = jt
-	} else if jt, ok := jobSpec.Variables["ACTIONS_RUNTIME_TOKEN"]; ok && jt != "" {
-		jobToken = jt
-	}
-	controlToken := jobToken
-	if controlToken == "" {
-		controlToken = token
-	}
+	controlToken := engine.ResolveControlToken(jobSpec, token)
 
 	completeReq, execErr := coord.ExecuteJob(ctx, jobSpec, runServiceURL, controlToken)
 	if execErr != nil {

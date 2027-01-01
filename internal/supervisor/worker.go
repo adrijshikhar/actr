@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -398,8 +397,8 @@ func (w *RepoWorker) executeWithPermit(permit Permit, fn func() error) (err erro
 // and background job dispatching.
 func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 	runnerVersion := "3.0.0"
-	osName := runnerOS()
-	archName := runnerArch()
+	osName := driver.RunnerOS()
+	archName := driver.RunnerArch()
 
 	_, _, agentName, agentID, poolID := w.getConnectionInfo()
 	if broker := w.getBrokerClient(); broker != nil && agentName != "" {
@@ -569,10 +568,7 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 		return fmt.Errorf("acquire job returned nil specification")
 	}
 
-	jobToken := token
-	if jobSpec.JobToken != "" {
-		jobToken = jobSpec.JobToken
-	}
+	jobToken := engine.ResolveControlToken(jobSpec, token)
 
 	var completeReq *protocol.CompleteJobRequest
 	defer func() {
@@ -595,32 +591,4 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 		completeReq, execErr = coord.ExecuteJob(ctx, jobSpec, runServiceURL, jobToken)
 	}
 	return execErr
-}
-
-func runnerOS() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macOS"
-	case "linux":
-		return "Linux"
-	case "windows":
-		return "Windows"
-	default:
-		return runtime.GOOS
-	}
-}
-
-func runnerArch() string {
-	switch runtime.GOARCH {
-	case "arm64":
-		return "ARM64"
-	case "amd64":
-		return "X64"
-	case "386":
-		return "X86"
-	case "arm":
-		return "ARM"
-	default:
-		return strings.ToUpper(runtime.GOARCH)
-	}
 }

@@ -324,9 +324,9 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		case "RUNNER_WORKSPACE":
 			containerEnv[k] = "/github"
 		default:
-			if hostWorkspace != "" && hasPathPrefix(v, hostWorkspace) {
+			if hostWorkspace != "" && driver.HasPathPrefix(v, hostWorkspace) {
 				containerEnv[k] = translateWorkspacePath(v, hostWorkspace)
-			} else if hostTemp != "" && hasPathPrefix(v, hostTemp) {
+			} else if hostTemp != "" && driver.HasPathPrefix(v, hostTemp) {
 				containerEnv[k] = translateTempPath(v, hostTemp)
 			}
 		}
@@ -498,21 +498,11 @@ func sanitizeContainerName(s string) string {
 	return res
 }
 
-func hasPathPrefix(p, prefix string) bool {
-	cp := filepath.Clean(p)
-	cpref := filepath.Clean(prefix)
-	if cp == cpref {
-		return true
-	}
-	sep := string(filepath.Separator)
-	return strings.HasPrefix(cp, strings.TrimSuffix(cpref, sep)+sep)
-}
-
 func translateTempPath(hostPath, hostTemp string) string {
 	if hostPath == "" {
 		return ""
 	}
-	if hostTemp != "" && hasPathPrefix(hostPath, hostTemp) {
+	if hostTemp != "" && driver.HasPathPrefix(hostPath, hostTemp) {
 		rel, err := filepath.Rel(hostTemp, hostPath)
 		if err == nil {
 			return path.Join("/github/workflow", filepath.ToSlash(rel))
@@ -532,7 +522,7 @@ func translateWorkspacePath(hostPath, hostWorkspace string) string {
 		if hostPath == hostWorkspace {
 			return "/github/workspace"
 		}
-		if hasPathPrefix(hostPath, hostWorkspace) {
+		if driver.HasPathPrefix(hostPath, hostWorkspace) {
 			rel, err := filepath.Rel(hostWorkspace, hostPath)
 			if err == nil {
 				return path.Join("/github/workspace", filepath.ToSlash(rel))

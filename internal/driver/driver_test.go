@@ -1,6 +1,8 @@
 package driver
 
 import (
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -87,4 +89,54 @@ func TestSanitizeHostEnvironment(t *testing.T) {
 	got := SanitizeHostEnvironment(raw)
 	assert.Equal(t, []string{"PATH=/usr/bin:/bin", "SAFE=a=b"}, got)
 	assert.Empty(t, SanitizeHostEnvironment(nil))
+}
+
+func TestRunnerOS(t *testing.T) {
+	assert.Equal(t, runnerOSFor(runtime.GOOS), RunnerOS())
+
+	cases := []struct {
+		goos string
+		want string
+	}{
+		{goos: "darwin", want: "macOS"},
+		{goos: "linux", want: "Linux"},
+		{goos: "windows", want: "Windows"},
+		{goos: "freebsd", want: "freebsd"},
+		{goos: "", want: ""},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, runnerOSFor(tc.goos), "goos=%q", tc.goos)
+	}
+}
+
+func TestRunnerArch(t *testing.T) {
+	assert.Equal(t, runnerArchFor(runtime.GOARCH), RunnerArch())
+
+	cases := []struct {
+		goarch string
+		want   string
+	}{
+		{goarch: "amd64", want: "X64"},
+		{goarch: "arm64", want: "ARM64"},
+		{goarch: "386", want: "X86"},
+		{goarch: "arm", want: "ARM"},
+		{goarch: "riscv64", want: "RISCV64"},
+		{goarch: "ppc64le", want: "PPC64LE"},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, runnerArchFor(tc.goarch), "goarch=%q", tc.goarch)
+	}
+}
+
+func TestHasPathPrefix(t *testing.T) {
+	sep := string(filepath.Separator)
+	base := filepath.Join(sep+"work", "job")
+
+	assert.True(t, HasPathPrefix(sep+"tmp", sep))
+	assert.True(t, HasPathPrefix(base, base))
+	assert.True(t, HasPathPrefix(base+sep, base))
+	assert.True(t, HasPathPrefix(filepath.Join(base, "sub", "file.txt"), base))
+	assert.True(t, HasPathPrefix(filepath.Join(base, "sub", "..", "other"), base+sep))
+	assert.False(t, HasPathPrefix(filepath.Join(sep+"work", "job2"), base))
+	assert.False(t, HasPathPrefix(filepath.Join(base, "..", "job2"), base))
 }

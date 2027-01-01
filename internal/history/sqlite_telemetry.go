@@ -188,13 +188,20 @@ func scanTelemetryRows(rows *sql.Rows) ([]*monitor.TelemetrySample, error) {
 // GetRunTelemetry returns persisted telemetry samples for a run in chronological order.
 // When limit > 0, the most recent limit samples are returned in ascending timestamp order.
 func (s *SQLiteStore) GetRunTelemetry(runID string, limit int) ([]*monitor.TelemetrySample, error) {
+	return s.GetRunTelemetryContext(context.Background(), runID, limit)
+}
+
+// GetRunTelemetryContext returns persisted telemetry samples for a run in chronological order,
+// honoring caller context cancellation with a 15-second query timeout.
+// When limit > 0, the most recent limit samples are returned in ascending timestamp order.
+func (s *SQLiteStore) GetRunTelemetryContext(ctx context.Context, runID string, limit int) ([]*monitor.TelemetrySample, error) {
 	if runID == "" {
 		return nil, nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
 	var (
@@ -229,13 +236,19 @@ func (s *SQLiteStore) GetRunTelemetry(runID string, limit int) ([]*monitor.Telem
 
 // GetRecentTelemetry returns the most recent host/runner telemetry samples in chronological order.
 func (s *SQLiteStore) GetRecentTelemetry(limit int) ([]*monitor.TelemetrySample, error) {
+	return s.GetRecentTelemetryContext(context.Background(), limit)
+}
+
+// GetRecentTelemetryContext returns the most recent host/runner telemetry samples in chronological order,
+// honoring caller context cancellation with a 15-second query timeout.
+func (s *SQLiteStore) GetRecentTelemetryContext(ctx context.Context, limit int) ([]*monitor.TelemetrySample, error) {
 	if limit <= 0 {
 		limit = 200
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
 	rows, err := s.db.QueryContext(ctx, `
@@ -259,7 +272,7 @@ func (s *SQLiteStore) PruneTelemetry(maxRows int, maxAge time.Duration) (int, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := withQueryTimeout(context.Background())
 	defer cancel()
 
 	total := 0
