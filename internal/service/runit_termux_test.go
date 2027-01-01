@@ -53,8 +53,8 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 		`'0.0.0.0'`,
 		`'--port'`,
 		`'19090'`,
-		`'--no-open'`,
-		`'--secure-cookie'`,
+		`'--no-open=true'`,
+		`'--secure-cookie=true'`,
 		`'--config-dir'`,
 		`'/data/data/com.termux/files/home/my '\''work'\'' dir/.actr'`,
 	} {
@@ -70,6 +70,21 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 
 	if _, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{Port: -1}); err == nil {
 		t.Fatal("expected error for invalid port in GenerateTermuxWebRunScript")
+	}
+
+	falseScript, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{
+		Host:         "127.0.0.1",
+		Port:         18490,
+		SecureCookie: false,
+		NoOpen:       false,
+	})
+	if err != nil {
+		t.Fatalf("GenerateTermuxWebRunScript(false) failed: %v", err)
+	}
+	for _, want := range []string{`'--no-open=false'`, `'--secure-cookie=false'`} {
+		if !strings.Contains(falseScript, want) {
+			t.Errorf("expected %s in web run script, got:\n%s", want, falseScript)
+		}
 	}
 }
 
@@ -330,5 +345,83 @@ func TestTermuxServiceLifecycle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTermuxStatus_ErrorVsUnsupervised(t *testing.T) {
+	tmpRoot := t.TempDir()
+	svBase := filepath.Join(tmpRoot, "sv")
+	const svcName = TermuxWebServiceName
+	if err := termuxInstallService(svBase, "", svcName, "#!/bin/sh\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing supervise/ok is treated as installed/stopped.
+	unsupervisedExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "warning: actr-web: unable to open supervise/ok: file does not exist"; exit 1`)
+	}
+	status, err := termuxStatusService(svBase, unsupervisedExec, svcName)
+	if err != nil {
+		t.Fatalf("expected nil error for missing supervise/ok, got: %v", err)
+	}
+	if status != "installed/stopped" {
+		t.Fatalf("expected installed/stopped, got %q", status)
+	}
+
+	// Unexpected sv failure propagates error.
+	failingExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "fail: permission denied"; exit 1`)
+	}
+	if _, err := termuxStatusService(svBase, failingExec, svcName); err == nil {
+		t.Fatal("expected error on failing sv status")
+	}
+
+	// Missing sv binary propagates error.
+	missingBinExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "/nonexistent/sv-binary")
+	}
+	if _, err := termuxStatusService(svBase, missingBinExec, svcName); err == nil {
+		t.Fatal("expected error on missing sv binary")
+	}
+}
+
+func TestTermuxUninstall_FailurePreservesDirAndIdempotent(t *testing.T) {
+	tmpRoot := t.TempDir()
+	svBase := filepath.Join(tmpRoot, "sv")
+	const svcName = TermuxWebServiceName
+	if err := termuxInstallService(svBase, "", svcName, "#!/bin/sh\n"); err != nil {
+		t.Fatal(err)
+	}
+	svcDir := filepath.Join(svBase, svcName)
+
+	// 1. Genuine sv down failure (e.g. timeout) must NOT delete service directory.
+	timeoutExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "timeout: down: actr-web: 10s"; exit 1`)
+	}
+	if err := termuxUninstallService(svBase, timeoutExec, svcName); err == nil {
+		t.Fatal("expected error when sv down fails")
+	}
+	if _, err := os.Stat(filepath.Join(svcDir, "run")); err != nil {
+		t.Fatalf("expected run script to be preserved on sv down failure: %v", err)
+	}
+
+	// 2. Missing supervise/ok is treated as ok and removes service directory.
+	unsupervisedExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "warning: actr-web: unable to open supervise/ok: file does not exist"; exit 1`)
+	}
+	if err := termuxUninstallService(svBase, unsupervisedExec, svcName); err != nil {
+		t.Fatalf("expected uninstall to succeed without supervise/ok: %v", err)
+	}
+	if _, err := os.Stat(svcDir); !os.IsNotExist(err) {
+		t.Fatalf("expected service dir to be deleted, stat err=%v", err)
+	}
+
+	// 3. Repeated uninstall is idempotent without calling sv.
+	neverExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		t.Fatal("sv should not be called when service dir does not exist")
+		return nil
+	}
+	if err := termuxUninstallService(svBase, neverExec, svcName); err != nil {
+		t.Fatalf("expected repeated uninstall to succeed, got: %v", err)
 	}
 }

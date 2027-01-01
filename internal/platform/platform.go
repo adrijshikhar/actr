@@ -3,7 +3,7 @@
 //
 // Implementations are selected at compile time via Go build tags (keeping
 // Android/Termux code out of desktop builds and separating linux && !android
-// from android) while exposing small interfaces for callers and tests.
+// from android) while exposing the cohesive Platform interface and helpers.
 package platform
 
 import (
@@ -21,34 +21,18 @@ import (
 // available to open a browser on the current host.
 var ErrHeadlessEnvironment = errors.New("headless environment: no display server available")
 
-// ExecEnv provides OS-safe subprocess creation and host environment layering.
-type ExecEnv interface {
+// Platform groups the cohesive host OS capabilities provided by this package.
+type Platform interface {
 	CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd
 	SanitizeHostEnv(environ []string) []string
 	// ApplyCommandEnv replaces cmd.Env with baseEnv layered with extra while
 	// preserving any OS-required trampoline metadata previously attached by
 	// CommandContext (for example, TERMUX_EXEC__PROC_SELF_EXE on Android/Termux).
 	ApplyCommandEnv(cmd *exec.Cmd, baseEnv []string, extra map[string]string)
-}
-
-// Metadata describes the host operating system and CPU architecture for GitHub
-// Actions runner registration and diagnostics.
-type Metadata interface {
 	RunnerOS() string
 	RunnerArch() string
 	IsHeadless() bool
-}
-
-// BrowserOpener builds the OS command used to open an HTTP(S) URL.
-type BrowserOpener interface {
 	BrowserCommand(ctx context.Context, rawURL string) (*exec.Cmd, error)
-}
-
-// Platform groups the cohesive host OS capabilities provided by this package.
-type Platform interface {
-	ExecEnv
-	Metadata
-	BrowserOpener
 }
 
 // Current returns the compile-time Platform implementation for the host OS.

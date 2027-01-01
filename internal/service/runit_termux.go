@@ -112,19 +112,39 @@ func termuxSVCommand(svBase string, execFn termuxExecFunc, action, svcName strin
 	}
 	cmd.Env = platform.SetEnvValue(baseEnv, "SVDIR", svBase)
 	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
+	outStr := strings.TrimSpace(string(out))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if err != nil {
+			return outStr, fmt.Errorf("%w: %w", ctxErr, err)
+		}
+		return outStr, ctxErr
+	}
+	return outStr, err
 }
 
 func termuxStatusService(svBase string, execFn termuxExecFunc, svcName string) (string, error) {
 	runPath := filepath.Join(svBase, svcName, "run")
 	if _, err := os.Stat(runPath); errors.Is(err, os.ErrNotExist) {
 		return "not installed", nil
+	} else if err != nil {
+		return "", fmt.Errorf("stat service script %s: %w", runPath, err)
 	}
 	out, err := termuxSVCommand(svBase, execFn, "status", svcName)
 	if err == nil && strings.HasPrefix(out, "run:") {
 		return "running", nil
 	}
-	return "installed/stopped", nil
+	var exitErr *exec.ExitError
+	if (err == nil || errors.As(err, &exitErr)) &&
+		(strings.HasPrefix(out, "down:") || strings.Contains(out, "unable to open supervise/ok")) {
+		return "installed/stopped", nil
+	}
+	if err != nil {
+		if out != "" {
+			return "", fmt.Errorf("sv status %s failed: %s: %w", svcName, out, err)
+		}
+		return "", fmt.Errorf("sv status %s failed: %w", svcName, err)
+	}
+	return "", fmt.Errorf("unexpected sv status %s output: %q", svcName, out)
 }
 
 func termuxStartService(svBase string, execFn termuxExecFunc, svcName string) error {
@@ -143,9 +163,35 @@ func termuxStopService(svBase string, execFn termuxExecFunc, svcName string) err
 	return nil
 }
 
+func isRunitNotSupervised(err error, out string) bool {
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(out))
+	return strings.Contains(lower, "unable to open supervise/ok") ||
+		strings.HasPrefix(lower, "down:") ||
+		strings.Contains(lower, "\ndown:")
+}
+
 func termuxUninstallService(svBase string, execFn termuxExecFunc, svcName string) error {
-	_ = termuxStopService(svBase, execFn, svcName)
 	svcDir := filepath.Join(svBase, svcName)
+	if _, err := os.Stat(svcDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat service directory %s: %w", svcDir, err)
+	}
+	if _, err := os.Stat(filepath.Join(svcDir, "run")); err == nil {
+		if err := termuxStopService(svBase, execFn, svcName); err != nil {
+			rawOut := strings.TrimPrefix(err.Error(), fmt.Sprintf("sv down %s failed: ", svcName))
+			if !isRunitNotSupervised(err, rawOut) {
+				return err
+			}
+		}
+	}
 	if err := os.RemoveAll(svcDir); err != nil {
 		return fmt.Errorf("remove service directory %s: %w", svcDir, err)
 	}

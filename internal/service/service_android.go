@@ -3,6 +3,7 @@
 package service
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/adrijshikhar/actr/internal/platform"
@@ -74,9 +75,13 @@ func InstallWeb(binPath, configDir string, opts WebOptions) error {
 	if err != nil {
 		return err
 	}
-	script, err := GenerateTermuxWebRunScript(resolvedBin, resolveWorkDir(configDir), opts)
+	workDir := resolveWorkDir(configDir)
+	script, err := GenerateTermuxWebRunScript(resolvedBin, workDir, opts)
 	if err != nil {
 		return err
+	}
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return fmt.Errorf("create web working directory: %w", err)
 	}
 	return termuxInstallService(svBase, os.Getenv("PREFIX"), TermuxWebServiceName, script)
 }

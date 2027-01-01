@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -77,50 +78,116 @@ func statusLinux(unitName string, pathFn func() (string, error)) (string, error)
 	}
 	if _, err := os.Stat(unitPath); errors.Is(err, os.ErrNotExist) {
 		return "not installed", nil
+	} else if err != nil {
+		return "", fmt.Errorf("stat unit %s: %w", unitPath, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
-	out, err := execCommand(ctx, "systemctl", "--user", "is-active", unitName).Output()
-	if err == nil && strings.TrimSpace(string(out)) == "active" {
+	out, err := execCommand(ctx, "systemctl", "--user", "is-active", unitName).CombinedOutput()
+	state := strings.TrimSpace(string(out))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", fmt.Errorf("systemctl is-active %s failed: %w", unitName, ctxErr)
+	}
+	if err == nil && state == "active" {
 		return "running", nil
 	}
-	return "installed/stopped", nil
+	switch state {
+	case "inactive", "failed", "deactivating", "unknown":
+		var exitErr *exec.ExitError
+		if err == nil || errors.As(err, &exitErr) {
+			return "installed/stopped", nil
+		}
+	}
+	if err == nil {
+		return "", fmt.Errorf("unexpected systemctl is-active output for %s: %q", unitName, state)
+	}
+	if state != "" {
+		return "", fmt.Errorf("systemctl is-active %s failed: %s: %w", unitName, state, err)
+	}
+	return "", fmt.Errorf("systemctl is-active %s failed: %w", unitName, err)
 }
 
 func startLinux(unitName string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
-	if out, err := execCommand(ctx, "systemctl", "--user", "start", unitName).CombinedOutput(); err != nil {
+	out, err := execCommand(ctx, "systemctl", "--user", "start", unitName).CombinedOutput()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("systemctl start failed: %w", ctxErr)
+	}
+	if err != nil {
 		return fmt.Errorf("systemctl start failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }
 
+func isSystemdUnitNotLoaded(err error, out string) bool {
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	if exitErr.ExitCode() == 5 {
+		return true
+	}
+	lower := strings.ToLower(out)
+	return strings.Contains(lower, "not loaded") ||
+		strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "no such file or directory")
+}
+
 func stopLinux(unitName string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
-	if out, err := execCommand(ctx, "systemctl", "--user", "stop", unitName).CombinedOutput(); err != nil {
+	out, err := execCommand(ctx, "systemctl", "--user", "stop", unitName).CombinedOutput()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("systemctl stop failed: %w", ctxErr)
+	}
+	if err != nil {
 		return fmt.Errorf("systemctl stop failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }
 
 func uninstallLinux(unitName string, pathFn func() (string, error)) error {
-	_ = stopLinux(unitName)
-	ctxDisable, cancelDisable := context.WithTimeout(context.Background(), defaultCommandTimeout)
-	defer cancelDisable()
-	_ = execCommand(ctxDisable, "systemctl", "--user", "disable", unitName).Run()
-
 	unitPath, err := pathFn()
 	if err != nil {
 		return err
 	}
+	if _, err := os.Stat(unitPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat unit %s: %w", unitPath, err)
+	}
+
+	if err := stopLinux(unitName); err != nil && !isSystemdUnitNotLoaded(err, err.Error()) {
+		return err
+	}
+
+	ctxDisable, cancelDisable := context.WithTimeout(context.Background(), defaultCommandTimeout)
+	defer cancelDisable()
+	outDisable, errDisable := execCommand(ctxDisable, "systemctl", "--user", "disable", unitName).CombinedOutput()
+	if ctxErr := ctxDisable.Err(); ctxErr != nil {
+		return fmt.Errorf("systemctl disable %s failed: %w", unitName, ctxErr)
+	}
+	if errDisable != nil && !isSystemdUnitNotLoaded(errDisable, string(outDisable)) {
+		return fmt.Errorf("systemctl disable %s failed: %s: %w", unitName, strings.TrimSpace(string(outDisable)), errDisable)
+	}
+
 	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove unit file: %w", err)
 	}
+
 	ctxReload, cancelReload := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancelReload()
-	_ = execCommand(ctxReload, "systemctl", "--user", "daemon-reload").Run()
+	outReload, errReload := execCommand(ctxReload, "systemctl", "--user", "daemon-reload").CombinedOutput()
+	if ctxErr := ctxReload.Err(); ctxErr != nil {
+		return fmt.Errorf("systemctl daemon-reload failed after removing %s: %w", unitPath, ctxErr)
+	}
+	if errReload != nil {
+		return fmt.Errorf("systemctl daemon-reload failed after removing %s: %s: %w", unitPath, strings.TrimSpace(string(outReload)), errReload)
+	}
 	return nil
 }
 
@@ -159,9 +226,13 @@ func InstallWeb(binPath, configDir string, opts WebOptions) error {
 	if err != nil {
 		return err
 	}
-	content, err := GenerateLinuxWebUnit(resolvedBin, resolveWorkDir(configDir), opts)
+	workDir := resolveWorkDir(configDir)
+	content, err := GenerateLinuxWebUnit(resolvedBin, workDir, opts)
 	if err != nil {
 		return err
+	}
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return fmt.Errorf("create web working directory: %w", err)
 	}
 	return installLinux(WebServiceUnitName, webUnitPathFunc, content)
 }

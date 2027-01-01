@@ -209,11 +209,10 @@ func (r *RepoConfig) ParseLimits() (*LimitsConfig, error) {
 // WebYAMLConfig holds optional web dashboard settings for headless or managed
 // deployments across macOS, Linux, and Android/Termux.
 type WebYAMLConfig struct {
-	Enabled      bool   `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 	Host         string `json:"host,omitempty" yaml:"host,omitempty"`
 	Port         int    `json:"port,omitempty" yaml:"port,omitempty"`
-	SecureCookie bool   `json:"secure_cookie,omitempty" yaml:"secure_cookie,omitempty"`
-	NoOpen       bool   `json:"no_open,omitempty" yaml:"no_open,omitempty"`
+	SecureCookie *bool  `json:"secure_cookie,omitempty" yaml:"secure_cookie,omitempty"`
+	NoOpen       *bool  `json:"no_open,omitempty" yaml:"no_open,omitempty"`
 	AuthToken    string `json:"auth_token,omitempty" yaml:"auth_token,omitempty"`
 }
 
@@ -226,23 +225,28 @@ func (w WebYAMLConfig) Validate() error {
 }
 
 // LoadWebYAMLConfig reads global.web from config.yaml or config.yml inside
-// configDir. It returns a zero WebYAMLConfig when no config file is present.
-func LoadWebYAMLConfig(configDir string) WebYAMLConfig {
+// configDir. It returns a zero WebYAMLConfig and nil error when neither file exists.
+func LoadWebYAMLConfig(configDir string) (WebYAMLConfig, error) {
 	for _, name := range []string{"config.yaml", "config.yml"} {
-		data, err := os.ReadFile(filepath.Join(configDir, name))
+		path := filepath.Join(configDir, name)
+		data, err := os.ReadFile(path)
 		if err != nil {
-			continue
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return WebYAMLConfig{}, fmt.Errorf("read %s: %w", path, err)
 		}
 		var raw struct {
 			Global struct {
 				Web WebYAMLConfig `yaml:"web"`
 			} `yaml:"global"`
 		}
-		if err := yaml.Unmarshal(data, &raw); err == nil {
-			return raw.Global.Web
+		if err := yaml.Unmarshal(data, &raw); err != nil {
+			return WebYAMLConfig{}, fmt.Errorf("parse %s: %w", path, err)
 		}
+		return raw.Global.Web, nil
 	}
-	return WebYAMLConfig{}
+	return WebYAMLConfig{}, nil
 }
 
 type GlobalConfig struct {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/adrijshikhar/actr/internal/diagnostics"
 	"github.com/adrijshikhar/actr/internal/platform"
@@ -24,8 +25,8 @@ func newDoctorCmd() *cobra.Command {
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "[%s] %s: %s\n", status, res.Name, res.Message)
 			}
-			if isHeadlessFunc() {
-				fmt.Fprintln(cmd.OutOrStdout(), "Tip: Headless host detected; for remote web access run 'actr web --host 0.0.0.0 --no-open' or configure global.web in config.yaml")
+			if isHeadlessFunc() && isTerminalFunc(os.Stdout.Fd()) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Tip: Headless host detected; for remote web access run 'actr web --host 0.0.0.0 --no-open' or configure global.web in config.yaml")
 			}
 			return nil
 		},

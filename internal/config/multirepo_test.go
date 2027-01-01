@@ -388,3 +388,48 @@ func TestWriteFileAtomic(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
+
+func TestLoadWebYAMLConfig(t *testing.T) {
+	t.Run("missing file returns zero config without error", func(t *testing.T) {
+		dir := t.TempDir()
+		cfg, err := LoadWebYAMLConfig(dir)
+		require.NoError(t, err)
+		assert.Equal(t, WebYAMLConfig{}, cfg)
+	})
+
+	t.Run("loads config.yml fallback when config.yaml missing", func(t *testing.T) {
+		dir := t.TempDir()
+		content := "version: '1'\nglobal:\n  web:\n    host: 0.0.0.0\n    port: 19000\n    secure_cookie: false\n    no_open: true\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte(content), 0o600))
+
+		cfg, err := LoadWebYAMLConfig(dir)
+		require.NoError(t, err)
+		assert.Equal(t, "0.0.0.0", cfg.Host)
+		assert.Equal(t, 19000, cfg.Port)
+		require.NotNil(t, cfg.SecureCookie)
+		assert.False(t, *cfg.SecureCookie)
+		require.NotNil(t, cfg.NoOpen)
+		assert.True(t, *cfg.NoOpen)
+	})
+
+	t.Run("malformed YAML returns error mentioning filename", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("{invalid: ["), 0o600))
+		// Even if config.yml is valid, malformed config.yaml must fail rather than fall through.
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte("version: '1'\n"), 0o600))
+
+		_, err := LoadWebYAMLConfig(dir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "config.yaml")
+	})
+
+	t.Run("unreadable config path returns error mentioning filename", func(t *testing.T) {
+		dir := t.TempDir()
+		// A directory named config.yaml fails os.ReadFile with EISDIR (not os.ErrNotExist).
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "config.yaml"), 0o700))
+
+		_, err := LoadWebYAMLConfig(dir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "config.yaml")
+	})
+}

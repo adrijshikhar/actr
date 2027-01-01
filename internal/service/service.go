@@ -60,21 +60,26 @@ func resolveWorkDir(configDirs ...string) string {
 	return workDir
 }
 
+// WebCLIArgs returns the normalized CLI arguments used when launching the web
+// dashboard as a managed OS service.
+func WebCLIArgs(workDir string, opts WebOptions) ([]string, error) {
+	norm, err := opts.Normalize()
+	if err != nil {
+		return nil, err
+	}
+	return webCLIArgs(workDir, norm), nil
+}
+
 func webCLIArgs(workDir string, opts WebOptions) []string {
-	args := []string{
+	return []string{
 		"web",
 		"--foreground",
 		"--host", opts.Host,
 		"--port", strconv.Itoa(opts.Port),
+		fmt.Sprintf("--no-open=%t", opts.NoOpen),
+		fmt.Sprintf("--secure-cookie=%t", opts.SecureCookie),
+		"--config-dir", workDir,
 	}
-	if opts.NoOpen {
-		args = append(args, "--no-open")
-	}
-	if opts.SecureCookie {
-		args = append(args, "--secure-cookie")
-	}
-	args = append(args, "--config-dir", workDir)
-	return args
 }
 
 func xmlEscape(s string) string {

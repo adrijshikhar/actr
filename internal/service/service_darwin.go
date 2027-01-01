@@ -60,14 +60,30 @@ func statusLaunchd(label string, pathFn func() (string, error)) (string, error) 
 	}
 	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
 		return "not installed", nil
+	} else if err != nil {
+		return "", fmt.Errorf("stat plist %s: %w", plistPath, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
-	out, err := execCommand(ctx, "launchctl", "list", label).Output()
-	if err == nil && len(out) > 0 && strings.Contains(string(out), `"PID" =`) {
-		return "running", nil
+	out, err := execCommand(ctx, "launchctl", "list", label).CombinedOutput()
+	outStr := strings.TrimSpace(string(out))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", fmt.Errorf("launchctl list %s failed: %w", label, ctxErr)
 	}
-	return "installed/stopped", nil
+	if err == nil {
+		if len(out) > 0 && strings.Contains(outStr, `"PID" =`) {
+			return "running", nil
+		}
+		return "installed/stopped", nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && (exitErr.ExitCode() == 113 || strings.Contains(outStr, "Could not find service")) {
+		return "installed/stopped", nil
+	}
+	if outStr != "" {
+		return "", fmt.Errorf("launchctl list %s failed: %s: %w", label, outStr, err)
+	}
+	return "", fmt.Errorf("launchctl list %s failed: %w", label, err)
 }
 
 func startLaunchd(pathFn func() (string, error)) error {
@@ -92,27 +108,59 @@ func startLaunchd(pathFn func() (string, error)) error {
 	return nil
 }
 
+func isLaunchdNotLoaded(err error) bool {
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	if exitErr.ExitCode() == 113 {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "could not find specified service") ||
+		strings.Contains(lower, "could not find service") ||
+		strings.Contains(lower, "not loaded") ||
+		strings.Contains(lower, "no such process") ||
+		strings.Contains(lower, "unload failed: 5: input/output error")
+}
+
 func stopLaunchd(pathFn func() (string, error)) error {
 	plistPath, err := pathFn()
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("service plist not found at %s", plistPath)
+		return fmt.Errorf("service plist not found at %s: %w", plistPath, err)
+	} else if err != nil {
+		return fmt.Errorf("stat plist %s: %w", plistPath, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
 	cmd := execCommand(ctx, "launchctl", "unload", plistPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("launchctl unload failed: %w", ctxErr)
+	}
+	if err != nil {
 		return fmt.Errorf("launchctl unload failed: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }
 
 func uninstallLaunchd(pathFn func() (string, error)) error {
-	_ = stopLaunchd(pathFn)
 	plistPath, err := pathFn()
 	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat plist %s: %w", plistPath, err)
+	}
+	if err := stopLaunchd(pathFn); err != nil && !errors.Is(err, os.ErrNotExist) && !isLaunchdNotLoaded(err) {
 		return err
 	}
 	if err := os.Remove(plistPath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -160,9 +208,13 @@ func InstallWeb(binPath, configDir string, opts WebOptions) error {
 	if err != nil {
 		return err
 	}
-	content, err := GenerateDarwinWebPlist(resolvedBin, resolveWorkDir(configDir), opts)
+	workDir := resolveWorkDir(configDir)
+	content, err := GenerateDarwinWebPlist(resolvedBin, workDir, opts)
 	if err != nil {
 		return err
+	}
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return fmt.Errorf("create web working directory: %w", err)
 	}
 	plistPath, err := webPlistPathFunc()
 	if err != nil {
@@ -190,5 +242,3 @@ func StopWeb() error {
 func UninstallWeb() error {
 	return uninstallLaunchd(webPlistPathFunc)
 }
-
-var _ = exec.CommandContext
