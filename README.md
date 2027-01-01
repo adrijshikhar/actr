@@ -104,10 +104,12 @@ actr register --url https://github.com/owner/repo --token <TOKEN> --name my-runn
 ### 2. Manage Service
 
 ```bash
-actr service install    # install OS background service (launchd / systemd)
+actr service install    # install OS background service (launchd / systemd / runit)
 actr service start      # start runner daemon
 actr service status     # verify service is running
 ```
+
+`actr runner install|start|status|stop|uninstall` is also available as a headless runner service alias alongside `actr service`. Native OS services are supported on macOS (`launchd`), Linux (`systemd`), and Android/Termux (`runit`/`sv`).
 
 ### 3. Monitor
 
@@ -190,6 +192,29 @@ When either limit is exceeded after a job finishes, `actr` safely deletes the ol
 ### Crash Recovery
 
 If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in `running` status is automatically recovered and marked as `interrupted` upon the next daemon start or monitor boot.
+
+### Web Dashboard & `global.web` Config
+
+Manage the web dashboard as a native OS background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux):
+
+```bash
+actr web install        # install OS background service for the web dashboard
+actr web uninstall      # remove web dashboard OS service definition
+```
+
+Optionally configure web dashboard defaults in `~/.actr/config.yaml` under `global.web`:
+
+```yaml
+global:
+  web:
+    host: "127.0.0.1"
+    port: 19000
+    secure_cookie: false
+    no_open: false
+    auth_token: "your-secret-token"
+```
+
+Configuration precedence is: CLI flag > `config.yaml` (`global.web`) > `ACTR_WEB_*` environment variables > built-in defaults. For security, `auth_token` is never embedded in generated service manifests (`launchd` plist, `systemd` unit, or `runit` script); the service reads it at runtime from `config.yaml` or `ACTR_WEB_TOKEN`.
 
 ---
 
@@ -310,11 +335,14 @@ When multiple providers are defined, `actr` cascades through them in priority or
 | `actr secrets get <KEY>` | Retrieve and print a decrypted secret from the vault |
 | `actr secrets list` | List all keys and provider names stored in the vault |
 | `actr secrets delete <KEY>` | Remove a secret key from the vault |
-| `actr service install` | Install native OS background daemon (`launchd` on macOS, `systemd` on Linux) |
+| `actr service install` | Install native OS background daemon (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux) |
 | `actr service start` | Start the background daemon service |
 | `actr service status` | Check service status (`running`, `installed/stopped`, `not installed`) |
 | `actr service stop` | Stop the background daemon service |
 | `actr service uninstall` | Remove background daemon service definition |
+| `actr runner <install\|start\|status\|stop\|uninstall>` | Manage headless runner OS background service (alias alongside `actr service`) |
+| `actr web install` | Install native OS background service for the web dashboard (`launchd`, `systemd`, `runit`/`sv`) |
+| `actr web uninstall` | Remove web dashboard OS background service definition |
 | `actr completion <shell>` | Generate shell completions (`zsh`, `bash`, `fish`, `powershell`) |
 | `actr completion install [shell]` | Install shell completion script directly to your shell configuration directory |
 | `actr doctor` | Validate OS, architecture, Git, and Node.js prerequisites |
