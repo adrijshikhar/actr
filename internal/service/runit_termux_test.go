@@ -382,6 +382,14 @@ func TestTermuxStatus_ErrorVsUnsupervised(t *testing.T) {
 		t.Fatal("expected error on supervise/ok permission denied")
 	}
 
+	// Combined missing supervise/ok with fatal diagnostic MUST propagate as error.
+	combinedFatalExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `printf 'warning: actr-runner: unable to open supervise/ok: file does not exist\nfatal: permission denied\n'; exit 1`)
+	}
+	if _, err := termuxStatusService(svBase, combinedFatalExec, svcName); err == nil {
+		t.Fatal("expected error when missing supervise/ok is combined with fatal diagnostic")
+	}
+
 	// Contradictory exit codes (e.g. exit 2, 127, or signal -1) MUST propagate error even with missing supervise/ok text.
 	for _, script := range []string{
 		`echo "warning: actr-web: unable to open supervise/ok: file does not exist"; exit 2`,
@@ -469,6 +477,17 @@ func TestTermuxUninstall_FailurePreservesDirAndIdempotent(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(svcDir, "run")); err != nil {
 		t.Fatalf("expected run script to be preserved on permission denied: %v", err)
+	}
+
+	// 1b2. Combined missing supervise/ok with fatal diagnostic must NOT delete service directory.
+	combinedFatalExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `printf 'warning: actr-runner: unable to open supervise/ok: file does not exist\nfatal: permission denied\n'; exit 1`)
+	}
+	if err := termuxUninstallService(svBase, combinedFatalExec, svcName); err == nil {
+		t.Fatal("expected error when sv down reports missing supervise/ok combined with fatal diagnostic")
+	}
+	if _, err := os.Stat(filepath.Join(svcDir, "run")); err != nil {
+		t.Fatalf("expected run script to be preserved on combined fatal diagnostic: %v", err)
 	}
 
 	// 1c. Context deadline exceeded with partial output must NOT delete service directory.

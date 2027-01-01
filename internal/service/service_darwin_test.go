@@ -436,6 +436,15 @@ func TestDarwin_StrictExitCodeAndOutputPairing(t *testing.T) {
 		}
 	})
 
+	t.Run("isLaunchdExitNotFound rejects unsupported exit codes", func(t *testing.T) {
+		if isLaunchdExitNotFound(42, "Could not find service") {
+			t.Fatal("expected isLaunchdExitNotFound(42, \"Could not find service\") to return false")
+		}
+		if !isLaunchdExitNotFound(113, "Could not find service") {
+			t.Fatal("expected isLaunchdExitNotFound(113, \"Could not find service\") to return true")
+		}
+	})
+
 	t.Run("uninstall EIO rejects list exit 113 with contradictory output", func(t *testing.T) {
 		if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
 			t.Fatal(err)

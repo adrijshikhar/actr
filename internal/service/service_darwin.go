@@ -127,7 +127,7 @@ func hasLaunchdFatalError(lower string) bool {
 }
 
 func isLaunchdExitNotFound(exitCode int, out string) bool {
-	if exitCode < 0 {
+	if exitCode != 113 {
 		return false
 	}
 	lower := strings.ToLower(strings.TrimSpace(out))
@@ -135,7 +135,7 @@ func isLaunchdExitNotFound(exitCode int, out string) bool {
 		return false
 	}
 	if lower == "" {
-		return exitCode == 113
+		return true
 	}
 	return strings.Contains(lower, "could not find specified service") ||
 		strings.Contains(lower, "could not find service")

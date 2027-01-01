@@ -115,11 +115,24 @@ func termuxSVCommand(ctx context.Context, svBase string, execFn termuxExecFunc, 
 }
 
 func isRunitMissingSupervise(err error, out string) bool {
+	lower := strings.ToLower(strings.TrimSpace(out))
+	for _, fatal := range []string{
+		"fatal:",
+		"fail:",
+		"permission denied",
+		"operation not permitted",
+		"input/output error",
+		"timed out",
+		"unable to change to service directory",
+	} {
+		if strings.Contains(lower, fatal) {
+			return false
+		}
+	}
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 		return false
 	}
-	lower := strings.ToLower(strings.TrimSpace(out))
 	return strings.Contains(lower, "unable to open supervise/ok: file does not exist") ||
 		strings.Contains(lower, "unable to open supervise/ok: no such file or directory")
 }
