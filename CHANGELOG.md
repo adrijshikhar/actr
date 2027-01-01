@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0](https://github.com/adrijshikhar/actr/compare/v0.3.3...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* **release:** add android/arm64 Termux release and install.sh support ([#32](https://github.com/adrijshikhar/actr/issues/32)) ([7376216](https://github.com/adrijshikhar/actr/commit/737621692fcd78e05e38d610f3985a3d3cab86f0))
+* **telemetry,web:** host vitals, SQLite telemetry history, pprof, remote web auth, and release-please fix ([#28](https://github.com/adrijshikhar/actr/issues/28)) ([b66ec9a](https://github.com/adrijshikhar/actr/commit/b66ec9ac4f5dc05403016e3a166b77e9f5acc932))
+
+
+### Bug Fixes
+
+* resolve full-repo OpenQodex audit findings (security, reliability, scalability, abstraction) ([#30](https://github.com/adrijshikhar/actr/issues/30)) ([88d5244](https://github.com/adrijshikhar/actr/commit/88d5244a9268fcf7a55b2586753f5e4f557c4d7a))
+* **web:** isolate TestServer_Service fallback from live OS service ([#31](https://github.com/adrijshikhar/actr/issues/31)) ([fb21c52](https://github.com/adrijshikhar/actr/commit/fb21c5288b90f6a15342e8a4a37758b7b95bbf09))
+
 ## [0.3.1](https://github.com/adrijshikhar/actr/compare/v0.3.0...v0.3.1) (2026-12-01)
 
 
