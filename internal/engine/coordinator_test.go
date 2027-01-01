@@ -24,6 +24,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/driver"
 	"github.com/adrijshikhar/actr/internal/driver/host"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/protocol"
 	"github.com/adrijshikhar/actr/internal/vault"
 	"github.com/stretchr/testify/assert"
@@ -415,10 +416,7 @@ func TestCoordinator_StandardEnvironmentAndWorkspace(t *testing.T) {
 	}
 
 	// OS and Arch checks
-	expectedOS := "macOS"
-	if runtime.GOOS == "linux" {
-		expectedOS = "Linux"
-	}
+	expectedOS := platform.RunnerOS()
 	if env["RUNNER_OS"] != expectedOS {
 		t.Errorf("expected RUNNER_OS %q, got %q", expectedOS, env["RUNNER_OS"])
 	}
@@ -3517,10 +3515,10 @@ func TestExecuteJob_FallbackStreamConcurrentWriteRace(t *testing.T) {
 
 func TestHasPathPrefix(t *testing.T) {
 	sep := string(filepath.Separator)
-	assert.True(t, driver.HasPathPrefix(sep+"tmp", sep))
-	assert.True(t, driver.HasPathPrefix(filepath.Join(sep+"work", "job"), filepath.Join(sep+"work", "job")))
-	assert.True(t, driver.HasPathPrefix(filepath.Join(sep+"work", "job", "sub"), filepath.Join(sep+"work", "job")))
-	assert.False(t, driver.HasPathPrefix(filepath.Join(sep+"work", "job2"), filepath.Join(sep+"work", "job")))
+	assert.True(t, platform.HasPathPrefix(sep+"tmp", sep))
+	assert.True(t, platform.HasPathPrefix(filepath.Join(sep+"work", "job"), filepath.Join(sep+"work", "job")))
+	assert.True(t, platform.HasPathPrefix(filepath.Join(sep+"work", "job", "sub"), filepath.Join(sep+"work", "job")))
+	assert.False(t, platform.HasPathPrefix(filepath.Join(sep+"work", "job2"), filepath.Join(sep+"work", "job")))
 }
 
 func TestExecuteJob_ConcurrentJobsIsolateDriverAndMonitor(t *testing.T) {

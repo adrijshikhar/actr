@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
 // RunnerLabel represents a runner label in the GitHub Actions registration payload.
@@ -103,32 +104,12 @@ type TaskAgentRegisterResponse struct {
 
 // RunnerOS returns the normalized OS string for runner system labels.
 func RunnerOS() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macOS"
-	case "linux":
-		return "Linux"
-	case "windows":
-		return "Windows"
-	default:
-		return runtime.GOOS
-	}
+	return platform.RunnerOS()
 }
 
 // RunnerArch returns the normalized architecture string for runner system labels.
 func RunnerArch() string {
-	switch runtime.GOARCH {
-	case "arm64":
-		return "ARM64"
-	case "amd64":
-		return "X64"
-	case "386":
-		return "X86"
-	case "arm":
-		return "ARM"
-	default:
-		return strings.ToUpper(runtime.GOARCH)
-	}
+	return platform.RunnerArch()
 }
 
 // resolveRunnerRegistrationURL computes the actions/runner-registration API URL from repoURL.

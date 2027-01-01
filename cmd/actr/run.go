@@ -22,6 +22,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
 	"github.com/adrijshikhar/actr/internal/registration"
@@ -504,8 +505,8 @@ func newRunCmd() *cobra.Command {
 			// GitHub Actions broker requires runner protocol compatibility version (3.0.0),
 			// not the internal application semver.
 			runnerVersion := "3.0.0"
-			osName := driver.RunnerOS()
-			archName := driver.RunnerArch()
+			osName := platform.RunnerOS()
+			archName := platform.RunnerArch()
 
 			token := creds.IDToken
 			if bt, ok := brokerClient.(interface{ Token() string }); ok {

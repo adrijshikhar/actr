@@ -22,6 +22,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/driver"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
 	"github.com/adrijshikhar/actr/internal/telemetry"
@@ -660,7 +661,7 @@ func (c *Coordinator) prepareJobWorkspace(
 	}
 
 	jobWorkspace := filepath.Join(baseWorkDir, jobDirName)
-	if !driver.HasPathPrefix(jobWorkspace, baseWorkDir) || filepath.Clean(jobWorkspace) == filepath.Clean(baseWorkDir) {
+	if !platform.HasPathPrefix(jobWorkspace, baseWorkDir) || filepath.Clean(jobWorkspace) == filepath.Clean(baseWorkDir) {
 		return nil, fmt.Errorf("invalid job workspace %q: must be contained within %q", jobWorkspace, baseWorkDir)
 	}
 	_ = os.RemoveAll(jobWorkspace)
@@ -838,7 +839,7 @@ func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, st
 	}
 
 	if state.job.Container == nil || !filepath.IsAbs(step.WorkingDirectory) {
-		if !driver.HasPathPrefix(stepWorkDir, state.ws.jobWorkspace) {
+		if !platform.HasPathPrefix(stepWorkDir, state.ws.jobWorkspace) {
 			state.conclusion = "failure"
 			return fmt.Errorf("step working directory %q outside job workspace", stepWorkDir)
 		}
@@ -1667,7 +1668,7 @@ func verifyContainedPath(root, target string) error {
 				resolved = filepath.Join(resolved, tail[i])
 			}
 			resolved = filepath.Clean(resolved)
-			if !driver.HasPathPrefix(resolved, evalRoot) {
+			if !platform.HasPathPrefix(resolved, evalRoot) {
 				return fmt.Errorf("resolved path %q escapes root %q", resolved, evalRoot)
 			}
 			return nil
@@ -2613,8 +2614,8 @@ func hydrateJobEnvironment(
 	}
 
 	cumulativeEnv["RUNNER_NAME"] = runnerName
-	cumulativeEnv["RUNNER_OS"] = driver.RunnerOS()
-	cumulativeEnv["RUNNER_ARCH"] = driver.RunnerArch()
+	cumulativeEnv["RUNNER_OS"] = platform.RunnerOS()
+	cumulativeEnv["RUNNER_ARCH"] = platform.RunnerArch()
 	cumulativeEnv["RUNNER_WORKSPACE"] = baseWorkDir
 	cumulativeEnv["RUNNER_TEMP"] = runnerTemp
 	cumulativeEnv["RUNNER_TOOL_CACHE"] = runnerToolCache
@@ -2647,8 +2648,8 @@ func hydrateJobEnvironment(
 		parsedContext["runner"] = runnerCtx
 	}
 	runnerCtx["name"] = runnerName
-	runnerCtx["os"] = driver.RunnerOS()
-	runnerCtx["arch"] = driver.RunnerArch()
+	runnerCtx["os"] = platform.RunnerOS()
+	runnerCtx["arch"] = platform.RunnerArch()
 	runnerCtx["temp"] = runnerTemp
 	runnerCtx["workspace"] = baseWorkDir
 	runnerCtx["tool_cache"] = runnerToolCache

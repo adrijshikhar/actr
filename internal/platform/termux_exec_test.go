@@ -1,4 +1,4 @@
-package driver
+package platform
 
 import (
 	"os"
@@ -260,18 +260,4 @@ func TestWrapTermuxExec_RelativePathNormalizedToAbs(t *testing.T) {
 	assert.True(t, filepath.IsAbs(argv[0]))
 	assert.Equal(t, []string{absTool, absTool, "--flag"}, argv)
 	assert.Equal(t, absTool, selfExe)
-}
-
-func TestPreserveTermuxExecEnv(t *testing.T) {
-	base := []string{"PATH=/bin", "TERMUX_EXEC__PROC_SELF_EXE=/old/actr", "SAFE=1"}
-	prev := []string{"PATH=/bin", "TERMUX_EXEC__PROC_SELF_EXE=/data/data/com.termux/files/usr/bin/sh"}
-
-	got := PreserveTermuxExecEnv(prev, base)
-	assert.Equal(t, []string{
-		"PATH=/bin",
-		"TERMUX_EXEC__PROC_SELF_EXE=/data/data/com.termux/files/usr/bin/sh",
-		"SAFE=1",
-	}, got)
-
-	assert.Equal(t, base, PreserveTermuxExecEnv(nil, base))
 }

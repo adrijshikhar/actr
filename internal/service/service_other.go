@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !android
 
 package service
 
@@ -30,5 +30,30 @@ func Stop() error {
 
 // Uninstall returns an error on unsupported platforms.
 func Uninstall() error {
+	return errUnsupportedOS
+}
+
+// InstallWeb returns an error on unsupported platforms.
+func InstallWeb(binPath, configDir string, opts WebOptions) error {
+	return errUnsupportedOS
+}
+
+// StatusWeb returns an error on unsupported platforms.
+func StatusWeb() (string, error) {
+	return "", errUnsupportedOS
+}
+
+// StartWeb returns an error on unsupported platforms.
+func StartWeb() error {
+	return errUnsupportedOS
+}
+
+// StopWeb returns an error on unsupported platforms.
+func StopWeb() error {
+	return errUnsupportedOS
+}
+
+// UninstallWeb returns an error on unsupported platforms.
+func UninstallWeb() error {
 	return errUnsupportedOS
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/adrijshikhar/actr/internal/vault"
 	"github.com/adrijshikhar/actr/internal/web"
 	"github.com/stretchr/testify/assert"
@@ -64,6 +65,8 @@ func TestWebCmd_Flags(t *testing.T) {
 	assert.True(t, subCmds["start"], "expected start subcommand")
 	assert.True(t, subCmds["status"], "expected status subcommand")
 	assert.True(t, subCmds["stop"], "expected stop subcommand")
+	assert.True(t, subCmds["install"], "expected install subcommand")
+	assert.True(t, subCmds["uninstall"], "expected uninstall subcommand")
 }
 
 func TestWebCmd_Help(t *testing.T) {
@@ -808,4 +811,166 @@ func TestWebCmd_HistoryAdapterGetTelemetryHistoryAndStepLogsRange(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, 0, missingTotal)
 	assert.Empty(t, missingLines)
+}
+
+func TestWebCmd_ConfigYAMLPrecedence(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgContent := `
+version: "1"
+global:
+  web:
+    enabled: true
+    host: "0.0.0.0"
+    port: 19490
+    secure_cookie: true
+    no_open: true
+    auth_token: "yaml-secret-token"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.yaml"), []byte(cfgContent), 0o600))
+
+	t.Setenv("ACTR_WEB_PORT", "19111")
+	t.Setenv("ACTR_WEB_HOST", "10.0.0.2")
+	t.Setenv("ACTR_WEB_TOKEN", "env-token")
+	t.Setenv("ACTR_WEB_SECURE_COOKIE", "false")
+	t.Setenv("ACTR_WEB_NO_OPEN", "false")
+
+	// 1. config.yaml overrides ACTR_WEB_* env and defaults
+	cmd := newWebCmd()
+	require.NoError(t, cmd.Flags().Parse([]string{"--config-dir", tmpDir}))
+	port, err := cmd.Flags().GetInt("port")
+	require.NoError(t, err)
+	host, err := cmd.Flags().GetString("host")
+	require.NoError(t, err)
+	token, err := cmd.Flags().GetString("auth-token")
+	require.NoError(t, err)
+	secure, err := cmd.Flags().GetBool("secure-cookie")
+	require.NoError(t, err)
+	noOpen, err := cmd.Flags().GetBool("no-open")
+	require.NoError(t, err)
+
+	require.NoError(t, applyWebYAMLDefaults(cmd, tmpDir, &port, &host, &token, &secure, &noOpen))
+	assert.Equal(t, 19490, port)
+	assert.Equal(t, "0.0.0.0", host)
+	assert.Equal(t, "yaml-secret-token", token)
+	assert.True(t, secure)
+	assert.True(t, noOpen)
+
+	// 2. Explicit CLI flags override config.yaml
+	cmdOverride := newWebCmd()
+	require.NoError(t, cmdOverride.Flags().Parse([]string{
+		"--config-dir", tmpDir,
+		"--port", "20001",
+		"--host", "127.0.0.2",
+		"--auth-token", "cli-token",
+		"--secure-cookie=false",
+		"--no-open=false",
+	}))
+	port, _ = cmdOverride.Flags().GetInt("port")
+	host, _ = cmdOverride.Flags().GetString("host")
+	token, _ = cmdOverride.Flags().GetString("auth-token")
+	secure, _ = cmdOverride.Flags().GetBool("secure-cookie")
+	noOpen, _ = cmdOverride.Flags().GetBool("no-open")
+
+	require.NoError(t, applyWebYAMLDefaults(cmdOverride, tmpDir, &port, &host, &token, &secure, &noOpen))
+	assert.Equal(t, 20001, port)
+	assert.Equal(t, "127.0.0.2", host)
+	assert.Equal(t, "cli-token", token)
+	assert.False(t, secure)
+	assert.False(t, noOpen)
+}
+
+func TestWebCmd_InstallAndUninstallSubcommands(t *testing.T) {
+	origInstall := webInstallFunc
+	origUninstall := webUninstallFunc
+	t.Cleanup(func() {
+		webInstallFunc = origInstall
+		webUninstallFunc = origUninstall
+	})
+
+	tmpDir := t.TempDir()
+	cfgContent := `
+version: "1"
+global:
+  web:
+    host: "0.0.0.0"
+    port: 18500
+    secure_cookie: true
+    no_open: true
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.yaml"), []byte(cfgContent), 0o600))
+
+	var gotBin, gotCfgDir string
+	var gotOpts service.WebOptions
+	webInstallFunc = func(binPath, configDir string, opts service.WebOptions) error {
+		gotBin = binPath
+		gotCfgDir = configDir
+		gotOpts = opts
+		return nil
+	}
+	uninstallCalled := false
+	webUninstallFunc = func() error {
+		uninstallCalled = true
+		return nil
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{
+		"web", "install",
+		"--bin", "/usr/local/bin/actr",
+		"--config-dir", tmpDir,
+		"--port", "19999",
+	}, &stdout, &stderr)
+	require.Equal(t, 0, code, "stderr: %s", stderr.String())
+	assert.Equal(t, "/usr/local/bin/actr", gotBin)
+	assert.Equal(t, tmpDir, gotCfgDir)
+	assert.Equal(t, service.WebOptions{
+		Host:         "0.0.0.0",
+		Port:         19999,
+		SecureCookie: true,
+		NoOpen:       true,
+	}, gotOpts)
+	assert.Contains(t, stdout.String(), "Web service installed successfully")
+
+	stdout.Reset()
+	stderr.Reset()
+	code = dispatchWithContext(context.Background(), []string{"web", "uninstall"}, &stdout, &stderr)
+	require.Equal(t, 0, code, "stderr: %s", stderr.String())
+	assert.True(t, uninstallCalled)
+	assert.Contains(t, stdout.String(), "Web service uninstalled successfully")
+}
+
+func TestWebCmd_ServiceStatusAndStopFallback(t *testing.T) {
+	origStatus := webStatusFunc
+	origStop := webStopFunc
+	origHeadless := isHeadlessFunc
+	t.Cleanup(func() {
+		webStatusFunc = origStatus
+		webStopFunc = origStop
+		isHeadlessFunc = origHeadless
+	})
+
+	tmpDir := t.TempDir()
+	webStatusFunc = func() (string, error) { return "running", nil }
+	stopCalled := false
+	webStopFunc = func() error {
+		stopCalled = true
+		return nil
+	}
+	isHeadlessFunc = func() bool { return true }
+
+	buf := new(bytes.Buffer)
+	cmdStatus := newWebStatusCmd()
+	cmdStatus.SetOut(buf)
+	cmdStatus.SetArgs([]string{"--config-dir", tmpDir})
+	require.NoError(t, cmdStatus.Execute())
+	assert.Contains(t, buf.String(), "actr web dashboard service is running")
+	assert.Contains(t, buf.String(), "Headless host detected")
+
+	buf.Reset()
+	cmdStop := newWebStopCmd()
+	cmdStop.SetOut(buf)
+	cmdStop.SetArgs([]string{"--config-dir", tmpDir})
+	require.NoError(t, cmdStop.Execute())
+	assert.True(t, stopCalled)
+	assert.Contains(t, buf.String(), "actr web dashboard service stopped")
 }

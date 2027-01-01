@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
 // NodeDetector defines an interface for detecting a Node.js executable.
@@ -131,7 +131,7 @@ func verifyNodeBinary(ctx context.Context, path string) error {
 		return fmt.Errorf("node binary at %s is not executable", path)
 	}
 
-	cmd := driver.CommandContext(ctx, path, "--version")
+	cmd := platform.CommandContext(ctx, path, "--version")
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

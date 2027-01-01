@@ -206,11 +206,51 @@ func (r *RepoConfig) ParseLimits() (*LimitsConfig, error) {
 	return r.Limits.Parse("parse repo limits")
 }
 
+// WebYAMLConfig holds optional web dashboard settings for headless or managed
+// deployments across macOS, Linux, and Android/Termux.
+type WebYAMLConfig struct {
+	Enabled      bool   `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	Host         string `json:"host,omitempty" yaml:"host,omitempty"`
+	Port         int    `json:"port,omitempty" yaml:"port,omitempty"`
+	SecureCookie bool   `json:"secure_cookie,omitempty" yaml:"secure_cookie,omitempty"`
+	NoOpen       bool   `json:"no_open,omitempty" yaml:"no_open,omitempty"`
+	AuthToken    string `json:"auth_token,omitempty" yaml:"auth_token,omitempty"`
+}
+
+// Validate checks that configured web settings are within valid bounds.
+func (w WebYAMLConfig) Validate() error {
+	if w.Port < 0 || w.Port > 65535 {
+		return fmt.Errorf("invalid web port %d; must be between 1 and 65535", w.Port)
+	}
+	return nil
+}
+
+// LoadWebYAMLConfig reads global.web from config.yaml or config.yml inside
+// configDir. It returns a zero WebYAMLConfig when no config file is present.
+func LoadWebYAMLConfig(configDir string) WebYAMLConfig {
+	for _, name := range []string{"config.yaml", "config.yml"} {
+		data, err := os.ReadFile(filepath.Join(configDir, name))
+		if err != nil {
+			continue
+		}
+		var raw struct {
+			Global struct {
+				Web WebYAMLConfig `yaml:"web"`
+			} `yaml:"global"`
+		}
+		if err := yaml.Unmarshal(data, &raw); err == nil {
+			return raw.Global.Web
+		}
+	}
+	return WebYAMLConfig{}
+}
+
 type GlobalConfig struct {
 	MaxConcurrentJobs int                 `json:"max_concurrent_jobs" yaml:"max_concurrent_jobs"`
 	DefaultDriver     string              `json:"default_driver" yaml:"default_driver"`
 	Retention         RetentionYAMLConfig `json:"retention" yaml:"retention"`
 	Docker            DockerDriverConfig  `json:"docker,omitempty" yaml:"docker,omitempty"`
+	Web               WebYAMLConfig       `json:"web,omitempty" yaml:"web,omitempty"`
 }
 
 type SupervisorConfig struct {
@@ -250,6 +290,9 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 
 	if cfg.Version != "1" {
 		return nil, fmt.Errorf("invalid supervisor config version %q; expected \"1\"", cfg.Version)
+	}
+	if err := cfg.Global.Web.Validate(); err != nil {
+		return nil, err
 	}
 	if cfg.Global.MaxConcurrentJobs <= 0 {
 		cfg.Global.MaxConcurrentJobs = 2

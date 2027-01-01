@@ -16,6 +16,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/driver"
 	"github.com/adrijshikhar/actr/internal/logger"
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
 var _ driver.Driver = (*Driver)(nil)
@@ -160,7 +161,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		shell = "sh"
 	}
 
-	cmd := driver.CommandContext(ctx, shell, absScriptFile)
+	cmd := platform.CommandContext(ctx, shell, absScriptFile)
 	cmd.Dir = absWorkDir
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -171,10 +172,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 	}
 
 	// Environment layering
-	cmd.Env = driver.PreserveTermuxExecEnv(cmd.Env, driver.SanitizeHostEnvironment(os.Environ()))
-	for k, v := range step.Environment {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
-	}
+	platform.ApplyCommandEnv(cmd, platform.SanitizeHostEnv(os.Environ()), step.Environment)
 
 	err = cmd.Start()
 	if err != nil {
