@@ -245,38 +245,6 @@ export function LogViewer({
   const [scrollTop, setScrollTop] = useState(0);
   const [containerHeight, setContainerHeight] = useState(480);
 
-  // Incremental ANSI parser cache: only parse newly appended lines
-  const parsedCacheRef = useRef<AnsiSegment[][]>([]);
-  const prevFirstLineRef = useRef<string | null>(null);
-  const prevLastLineRef = useRef<string | null>(null);
-
-  const parsedLines = useMemo(() => {
-    const cached = parsedCacheRef.current;
-    const isExtension =
-      cached.length > 0 &&
-      logs.length > cached.length &&
-      logs[0] === prevFirstLineRef.current &&
-      logs[cached.length - 1] === prevLastLineRef.current;
-
-    if (isExtension) {
-      const newSegments = logs.slice(cached.length).map((line) => parseAnsiLine(line));
-      parsedCacheRef.current = [...cached, ...newSegments];
-    } else {
-      // Brand new logs array, step switched, reset, or non-extension
-      parsedCacheRef.current = logs.map((line) => parseAnsiLine(line));
-    }
-
-    if (logs.length > 0) {
-      prevFirstLineRef.current = logs[0];
-      prevLastLineRef.current = logs[logs.length - 1];
-    } else {
-      prevFirstLineRef.current = null;
-      prevLastLineRef.current = null;
-    }
-
-    return parsedCacheRef.current;
-  }, [logs]);
-
   // Synchronize container height on mount/resize/fullscreen using ResizeObserver
   useEffect(() => {
     const el = containerRef.current;
@@ -363,11 +331,11 @@ export function LogViewer({
     for (let i = startIndex; i < endIndex; i++) {
       result.push({
         index: i,
-        segments: parsedLines[i] || [{ text: '' }],
+        segments: parseAnsiLine(logs[i] ?? ''),
       });
     }
     return result;
-  }, [startIndex, endIndex, parsedLines]);
+  }, [startIndex, endIndex, logs]);
 
   const offsetY = startIndex * LINE_HEIGHT;
 

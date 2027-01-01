@@ -1,8 +1,6 @@
 package docker
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,15 +78,14 @@ type pullStreamMessage struct {
 }
 
 func decodeImagePullStream(r io.Reader) error {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
+	dec := json.NewDecoder(r)
+	for {
 		var msg pullStreamMessage
-		if err := json.Unmarshal(line, &msg); err != nil {
-			continue
+		if err := dec.Decode(&msg); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("read pull stream: %w", err)
 		}
 		if msg.Error != "" {
 			return errors.New(msg.Error)
@@ -97,10 +94,6 @@ func decodeImagePullStream(r io.Reader) error {
 			return errors.New(msg.ErrorDetail.Message)
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read pull stream: %w", err)
-	}
-	return nil
 }
 
 // PrepareJob provisions the container image, mounts, and resource governance limits.
@@ -352,7 +345,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		shell = "sh"
 	}
 	containerScriptPath := path.Join("/github/workflow", filepath.Base(hostScript))
-	cmd := []string{shell, "-e", containerScriptPath}
+	cmd := driver.ShellArgs(shell, containerScriptPath)
 
 	execConfig := container.ExecOptions{
 		Cmd:          cmd,
@@ -506,19 +499,7 @@ func sanitizeContainerName(s string) string {
 }
 
 func sanitizeStepID(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('_')
-		}
-	}
-	res := b.String()
-	if res == "" {
-		return "step"
-	}
-	return res
+	return driver.SanitizeFileComponent(s, "step")
 }
 
 func hasPathPrefix(p, prefix string) bool {

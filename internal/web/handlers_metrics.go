@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/load"
@@ -117,7 +118,8 @@ func (s *Server) handleRunMetrics(w http.ResponseWriter, r *http.Request) {
 
 	samples, err := s.cfg.RunStore.GetRunMetrics(r.Context(), id)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		logger.Error("web: failed to get run metrics", "run_id", id, "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to get run metrics")
 		return
 	}
 
@@ -152,7 +154,8 @@ func (s *Server) handleMetricsHistory(w http.ResponseWriter, r *http.Request) {
 	runID := r.URL.Query().Get("run_id")
 	samples, err := thStore.GetTelemetryHistory(r.Context(), runID, limit)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		logger.Error("web: failed to get telemetry history", "run_id", runID, "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to get telemetry history")
 		return
 	}
 	if samples == nil {

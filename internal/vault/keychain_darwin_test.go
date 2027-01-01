@@ -59,3 +59,12 @@ func TestBuildDarwinKeychainSetCommand_MultilineUsesHex(t *testing.T) {
 	_, err = buildDarwinKeychainSetCommand("bad\rsvc", "KEY", "val")
 	assert.Error(t, err)
 }
+
+func TestTrimSingleTrailingNewline(t *testing.T) {
+	assert.Equal(t, "secret", trimSingleTrailingNewline("secret\n"))
+	assert.Equal(t, "secret", trimSingleTrailingNewline("secret\r\n"))
+	assert.Equal(t, "secret\n", trimSingleTrailingNewline("secret\n\n"))
+	assert.Equal(t, "secret\r\n", trimSingleTrailingNewline("secret\r\n\r\n"))
+	assert.Equal(t, "secret\r", trimSingleTrailingNewline("secret\r"))
+	assert.Equal(t, "secret", trimSingleTrailingNewline("secret"))
+}

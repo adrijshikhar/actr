@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -186,4 +187,28 @@ func TestAWSSecretsManager_SigV4IncludesSessionToken(t *testing.T) {
 	assert.NotEmpty(t, gotSha)
 	assert.Contains(t, gotAuth, "/us-west-2/secretsmanager/aws4_request")
 	assert.Contains(t, gotAuth, "x-amz-security-token")
+}
+
+func TestAWSSecretsManager_BlocksRedirectsAndEnforcesTLS12(t *testing.T) {
+	var targetHit bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	p := newAWSProviderWithEndpoint("us-east-1", "actr/", redirector.URL)
+	_, err := p.Get(context.Background(), "KEY")
+	require.Error(t, err)
+	assert.False(t, targetHit, "redirect target must never be requested")
+
+	tr, ok := p.client.Transport.(*http.Transport)
+	require.True(t, ok)
+	require.NotNil(t, tr.TLSClientConfig)
+	assert.Equal(t, uint16(tls.VersionTLS12), tr.TLSClientConfig.MinVersion)
 }

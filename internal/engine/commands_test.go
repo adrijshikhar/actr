@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -231,4 +232,27 @@ func TestParseCommandFile_RejectsUnterminatedHeredocAndEmptyKey(t *testing.T) {
 	require.NoError(t, os.WriteFile(p3, []byte("KEY<<\nhello\n"), 0o600))
 	_, err = ParseCommandFile(p3)
 	require.Error(t, err)
+}
+
+func TestParseCommandFile_EnforcesCaps(t *testing.T) {
+	dir := t.TempDir()
+
+	// Entry cap
+	pEntries := filepath.Join(dir, "entries")
+	var b strings.Builder
+	for i := 0; i <= maxCommandFileEntries; i++ {
+		fmt.Fprintf(&b, "K%d=v\n", i)
+	}
+	require.NoError(t, os.WriteFile(pEntries, []byte(b.String()), 0o600))
+	_, err := ParseCommandFile(pEntries)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "entry count")
+
+	// Multiline value cap
+	pMulti := filepath.Join(dir, "multi")
+	hugeVal := "M<<EOF\n" + strings.Repeat("a", maxCommandValueBytes+10) + "\nEOF\n"
+	require.NoError(t, os.WriteFile(pMulti, []byte(hugeVal), 0o600))
+	_, err = ParseCommandFile(pMulti)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "multiline value")
 }

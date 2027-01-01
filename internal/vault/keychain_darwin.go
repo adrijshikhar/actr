@@ -29,6 +29,18 @@ func (k *DarwinKeychainProvider) Name() string {
 	return "keychain"
 }
 
+func trimSingleTrailingNewline(s string) string {
+	if strings.HasSuffix(s, "\n") {
+		s = strings.TrimSuffix(s[:len(s)-1], "\r")
+	}
+	return s
+}
+
+func isKeychainNotFound(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == darwinSecItemNotFoundExitCode
+}
+
 func (k *DarwinKeychainProvider) Get(ctx context.Context, key string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -41,9 +53,12 @@ func (k *DarwinKeychainProvider) Get(ctx context.Context, key string) (string, e
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", ErrSecretNotFound
+		if isKeychainNotFound(err) {
+			return "", ErrSecretNotFound
+		}
+		return "", fmt.Errorf("keychain get %s: %w", key, err)
 	}
-	return strings.TrimRight(string(out), "\r\n"), nil
+	return trimSingleTrailingNewline(string(out)), nil
 }
 
 func buildDarwinKeychainSetCommand(service, key, value string) (string, error) {
@@ -108,7 +123,10 @@ func (k *DarwinKeychainProvider) Delete(ctx context.Context, key string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return ErrSecretNotFound
+		if isKeychainNotFound(err) {
+			return ErrSecretNotFound
+		}
+		return fmt.Errorf("keychain delete %s: %w", key, err)
 	}
 	return nil
 }

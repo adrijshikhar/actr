@@ -50,17 +50,32 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const stepLogsCacheRef = useRef<Record<string, string[]>>({});
   const selectedStepIdRef = useRef<string | null>(selectedStepId);
+  const loadSeqRef = useRef(0);
+  const loadRunDataRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     selectedStepIdRef.current = selectedStepId;
   }, [selectedStepId]);
 
+  // Reset per-run view state when navigating to a different run
+  useEffect(() => {
+    setRun(null);
+    setSteps([]);
+    setSelectedStepId(null);
+    setLogLines([]);
+    setStepLogs(null);
+    setMetrics([]);
+    setLoading(Boolean(runId));
+  }, [runId]);
+
   // Load run details, initial steps, and telemetry metrics (isolated from step selection)
   const loadRunData = useCallback(async () => {
     if (!runId) return;
+    const seq = ++loadSeqRef.current;
     try {
       setLoading(true);
       const runData = await fetchRun(runId);
+      if (seq !== loadSeqRef.current) return;
       setRun(runData);
       if (runData.steps && runData.steps.length > 0) {
         setSteps(runData.steps);
@@ -69,6 +84,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
       // Load metrics
       try {
         const m = await fetchRunMetrics(runId);
+        if (seq !== loadSeqRef.current) return;
         if (m && m.length > 0) {
           setMetrics(m);
         } else if (
@@ -77,6 +93,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
           runData.status === 'pending'
         ) {
           const cur = await fetchCurrentMetrics();
+          if (seq !== loadSeqRef.current) return;
           if (cur) {
             setMetrics([cur]);
           }
@@ -88,6 +105,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
       // Always fetch existing logs on initial load or refresh
       try {
         const res = await fetchLogs(runId);
+        if (seq !== loadSeqRef.current) return;
         const lines = (res.logs || []).map((l) => ({
           line: l,
         }));
@@ -96,11 +114,19 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
         console.warn('Failed to fetch existing logs:', e);
       }
     } catch (err) {
-      console.error('Failed to load run:', err);
+      if (seq === loadSeqRef.current) {
+        console.error('Failed to load run:', err);
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [runId]);
+
+  useEffect(() => {
+    loadRunDataRef.current = loadRunData;
+  }, [loadRunData]);
 
   useEffect(() => {
     loadRunData();
@@ -120,9 +146,11 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
       run?.status === 'success' ||
       run?.status === 'failed';
 
+    const cacheKey = `${runId}:${selectedStepId}`;
+
     // Check in-memory step cache for finished runs
-    if (isFinished && stepLogsCacheRef.current[selectedStepId]) {
-      setStepLogs(stepLogsCacheRef.current[selectedStepId]);
+    if (isFinished && stepLogsCacheRef.current[cacheKey]) {
+      setStepLogs(stepLogsCacheRef.current[cacheKey]);
       return;
     }
 
@@ -132,7 +160,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
         if (active) {
           const fetched = res.logs || [];
           if (isFinished) {
-            stepLogsCacheRef.current[selectedStepId] = fetched;
+            stepLogsCacheRef.current[cacheKey] = fetched;
           }
           setStepLogs(fetched);
         }
@@ -149,99 +177,125 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   }, [runId, selectedStepId, run?.status]);
 
   // Set up SSE live subscription if run is active
+  const runStatus = run?.status;
   useEffect(() => {
-    if (!runId || !run) return;
+    if (!runId || !runStatus) return;
 
     const isRunning =
-      run.status === 'running' || run.status === 'in_progress' || run.status === 'pending';
+      runStatus === 'running' || runStatus === 'in_progress' || runStatus === 'pending';
 
-    if (isRunning) {
-      // Connect to SSE stream
-      const unsub = subscribeLogs(
-        runId,
-        (evt: SSELogEvent) => {
-          const text = evt.log_line || evt.line;
-          if (text) {
-            setLogLines((prev) => [...prev, { line: text, stepId: evt.step_id }]);
-            if (evt.step_id && evt.step_id === selectedStepIdRef.current) {
-              setStepLogs((prev) => (prev !== null ? [...prev, text] : [text]));
-            }
-            if (evt.step_id && !evt.step) {
-              setSteps((prev) => {
-                const idx = prev.findIndex((s) => s.id === evt.step_id);
-                if (idx < 0) return prev;
-                const st = prev[idx].status;
-                if (
-                  st === 'running' ||
-                  st === 'in_progress' ||
-                  st === 'completed' ||
-                  st === 'success' ||
-                  st === 'failed'
-                ) {
-                  return prev;
-                }
-                const updated = [...prev];
-                updated[idx] = { ...updated[idx], status: 'running' };
-                return updated;
-              });
-            }
+    if (!isRunning) return;
+
+    let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let polling = false;
+
+    // Connect to SSE stream
+    const unsub = subscribeLogs(
+      runId,
+      (evt: SSELogEvent) => {
+        if (!active) return;
+        const text = evt.log_line || evt.line;
+        if (text) {
+          setLogLines((prev) => [...prev, { line: text, stepId: evt.step_id }]);
+          if (evt.step_id && evt.step_id === selectedStepIdRef.current) {
+            setStepLogs((prev) => (prev !== null ? [...prev, text] : [text]));
           }
-
-          // Handle step updates
-          if (evt.step) {
+          if (evt.step_id && !evt.step) {
             setSteps((prev) => {
-              const incoming = evt.step as StepMetadata;
-              const idx = prev.findIndex((s) => s.id === incoming.id || s.name === incoming.name);
-              if (idx >= 0) {
-                const updated = [...prev];
-                updated[idx] = { ...updated[idx], ...incoming };
-                return updated;
+              const idx = prev.findIndex((s) => s.id === evt.step_id);
+              if (idx < 0) return prev;
+              const st = prev[idx].status;
+              if (
+                st === 'running' ||
+                st === 'in_progress' ||
+                st === 'completed' ||
+                st === 'success' ||
+                st === 'failed'
+              ) {
+                return prev;
               }
-              return [...prev, incoming];
+              const updated = [...prev];
+              updated[idx] = { ...updated[idx], status: 'running' };
+              return updated;
             });
           }
-
-          // Handle run status updates
-          if (evt.job || evt.type === 'job_complete' || evt.type === 'run_finished') {
-            setRun((prev) => (prev ? { ...prev, status: evt.job?.status || 'completed' } : prev));
-            // Automatically refresh run data so final metrics_summary, duration, and steps are loaded
-            setTimeout(() => {
-              loadRunData();
-            }, 600);
-          }
-        },
-        {
-          onError: () => {
-            // Reconnection handled inside sse.ts
-          },
         }
-      );
 
-      unsubscribeRef.current = unsub;
-
-      // Poll telemetry metrics every 2.5 seconds while active
-      const metricsInterval = setInterval(async () => {
-        try {
-          const m = await fetchRunMetrics(runId);
-          if (m && m.length > 0) {
-            setMetrics(m);
-          } else {
-            const cur = await fetchCurrentMetrics();
-            if (cur) {
-              setMetrics((prev) => [...prev, cur].slice(-30));
+        // Handle step updates
+        if (evt.step) {
+          setSteps((prev) => {
+            const incoming = evt.step as StepMetadata;
+            const idx = prev.findIndex((s) => s.id === incoming.id || s.name === incoming.name);
+            if (idx >= 0) {
+              const updated = [...prev];
+              updated[idx] = { ...updated[idx], ...incoming };
+              return updated;
             }
-          }
-        } catch {
-          // Ignore polling errors
+            return [...prev, incoming];
+          });
         }
-      }, 2500);
 
-      return () => {
-        unsub();
-        clearInterval(metricsInterval);
-      };
-    }
-  }, [runId, run?.status]);
+        // Handle run status updates
+        if (evt.job || evt.type === 'job_complete' || evt.type === 'run_finished') {
+          setRun((prev) => (prev ? { ...prev, status: evt.job?.status || 'completed' } : prev));
+          // Automatically refresh run data so final metrics_summary, duration, and steps are loaded
+          if (refreshTimer !== null) {
+            clearTimeout(refreshTimer);
+          }
+          refreshTimer = setTimeout(() => {
+            refreshTimer = null;
+            if (active) {
+              loadRunDataRef.current();
+            }
+          }, 600);
+        }
+      },
+      {
+        onError: () => {
+          // Reconnection handled inside sse.ts
+        },
+      }
+    );
+
+    unsubscribeRef.current = unsub;
+
+    // Poll telemetry metrics every 2.5 seconds while active (non-overlapping)
+    const metricsInterval = setInterval(async () => {
+      if (!active || polling) return;
+      polling = true;
+      try {
+        const m = await fetchRunMetrics(runId);
+        if (!active) return;
+        if (m && m.length > 0) {
+          setMetrics(m);
+        } else {
+          const cur = await fetchCurrentMetrics();
+          if (!active) return;
+          if (cur) {
+            setMetrics((prev) => [...prev, cur].slice(-30));
+          }
+        }
+      } catch {
+        // Ignore polling errors
+      } finally {
+        polling = false;
+      }
+    }, 2500);
+
+    return () => {
+      active = false;
+      if (refreshTimer !== null) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      unsub();
+      if (unsubscribeRef.current === unsub) {
+        unsubscribeRef.current = null;
+      }
+      clearInterval(metricsInterval);
+    };
+  }, [runId, runStatus]);
 
   // Compute live peaks and totals for metrics cards
   const livePeakCPU = useMemo(() => {

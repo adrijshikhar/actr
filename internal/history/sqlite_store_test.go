@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -404,4 +405,87 @@ func TestNewSQLiteStore_RestrictsDBFilePermissionsTo0600(t *testing.T) {
 	fi, err := os.Stat(dbPath)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+}
+
+func TestSQLiteStore_QueryRunsAndCountByStatus(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "query.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	base := time.Now().UTC().Add(-10 * time.Minute)
+	seed := []struct {
+		id     string
+		repo   string
+		alias  string
+		status monitor.StepStatus
+		offset time.Duration
+	}{
+		{"r1", "owner/alpha", "alpha", monitor.StatusSuccess, 1 * time.Minute},
+		{"r2", "owner/alpha", "alpha", monitor.StatusRunning, 2 * time.Minute},
+		{"r3", "owner/beta", "beta", monitor.StatusQueued, 3 * time.Minute},
+		{"r4", "owner/alpha", "alpha", monitor.StatusFailed, 4 * time.Minute},
+		{"r5", "owner/beta", "beta", monitor.StatusRunning, 5 * time.Minute},
+	}
+	for _, tc := range seed {
+		require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+			ID:        tc.id,
+			Name:      "job-" + tc.id,
+			Repo:      tc.repo,
+			RepoAlias: tc.alias,
+			Status:    tc.status,
+			StartedAt: base.Add(tc.offset),
+		}))
+	}
+
+	queued, running, err := store.CountRunsByStatus()
+	require.NoError(t, err)
+	assert.Equal(t, 1, queued)
+	assert.Equal(t, 2, running)
+
+	runs, total, err := store.QueryRuns(2, 0, "alpha", "")
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	require.Len(t, runs, 2)
+	assert.Equal(t, "r4", runs[0].ID)
+	assert.Equal(t, "r2", runs[1].ID)
+
+	runs, total, err = store.QueryRuns(2, 2, "owner/alpha", "")
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "r1", runs[0].ID)
+
+	runs, total, err = store.QueryRuns(10, -5, "", string(monitor.StatusRunning))
+	require.NoError(t, err)
+	assert.Equal(t, 2, total)
+	require.Len(t, runs, 2)
+}
+
+func TestSQLiteStore_StreamingReaderAndTail(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "stream.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	lines := make([]string, 600)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line-%d", i)
+	}
+	require.NoError(t, store.AppendStepLogs("run-stream", "step-1", lines))
+
+	tail, err := store.GetStepLogsTail("run-stream", "step-1", 3)
+	require.NoError(t, err)
+	assert.Equal(t, lines[597:], tail)
+
+	rc, err := store.GetStepLogReader("run-stream", "step-1")
+	require.NoError(t, err)
+	defer func() { _ = rc.Close() }()
+	data, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	assert.Equal(t, len(lines), len(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")))
+
+	meta, err := store.GetRun("run-stream")
+	require.NoError(t, err)
+	require.Len(t, meta.Steps, 1)
+	assert.Equal(t, 600, meta.Steps[0].LogLines)
+	assert.Equal(t, int64(len(data)), meta.Steps[0].LogBytes)
 }

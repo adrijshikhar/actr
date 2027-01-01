@@ -20,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/adrijshikhar/actr/internal/logger"
 )
 
 const (
@@ -114,6 +116,23 @@ func newDefaultHTTPClient(totalTimeout time.Duration) *http.Client {
 	}
 }
 
+func normalizedHostPort(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	if port == "" {
+		return host
+	}
+	return net.JoinHostPort(host, port)
+}
+
 func checkSafeRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
@@ -126,8 +145,10 @@ func checkSafeRedirect(req *http.Request, via []*http.Request) error {
 		if strings.EqualFold(prev.URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
 			return fmt.Errorf("refusing HTTPS to %s redirect", req.URL.Scheme)
 		}
-		if !strings.EqualFold(prev.URL.Hostname(), req.URL.Hostname()) {
-			return fmt.Errorf("refusing cross-host redirect from %s to %s", prev.URL.Hostname(), req.URL.Hostname())
+		prevHostPort := normalizedHostPort(prev.URL)
+		nextHostPort := normalizedHostPort(req.URL)
+		if prevHostPort != nextHostPort {
+			return fmt.Errorf("refusing cross-host redirect from %s to %s", prevHostPort, nextHostPort)
 		}
 	}
 	return nil
@@ -595,9 +616,8 @@ func (b *BrokerClient) CreateSession(ctx context.Context, agentName string, agen
 	}
 
 	b.mu.Lock()
-	if decryptedAESKey != nil {
-		b.sessionKey = decryptedAESKey
-	}
+	clear(b.sessionKey)
+	b.sessionKey = decryptedAESKey
 	b.sessionID = sessionResp.SessionID
 	b.poolID = poolID
 	b.mu.Unlock()
@@ -905,7 +925,9 @@ func (b *BrokerClient) deleteSessionByID(ctx context.Context, sessionID string) 
 		return resp.StatusCode, usedToken, nil
 	}
 
-	_ = b.maybeRefreshExpiredToken(ctx)
+	if err := b.maybeRefreshExpiredToken(ctx); err != nil {
+		logger.Warn("failed to refresh expired token before deleting session", "error", err)
+	}
 
 	statusCode, usedToken, err := doDelete()
 	if statusCode == http.StatusUnauthorized && b.authURL != "" && b.privateKey != nil {
@@ -915,6 +937,16 @@ func (b *BrokerClient) deleteSessionByID(ctx context.Context, sessionID string) 
 		_, _, err = doDelete()
 	}
 	return err
+}
+
+func (b *BrokerClient) clearSessionState() {
+	b.mu.Lock()
+	clear(b.sessionKey)
+	b.sessionKey = nil
+	b.sessionID = ""
+	b.poolID = 0
+	b.mu.Unlock()
+	b.clearPersistedSessionID()
 }
 
 // DeleteSession terminates the active session with the broker and cleans up local session state.
@@ -930,16 +962,11 @@ func (b *BrokerClient) DeleteSession(ctx context.Context) error {
 	if err := b.deleteSessionByID(ctx, sessionID); err != nil {
 		var httpErr *HTTPStatusError
 		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusNotFound || httpErr.StatusCode == http.StatusGone) {
-			b.clearPersistedSessionID()
+			b.clearSessionState()
 		}
 		return err
 	}
 
-	b.mu.Lock()
-	b.sessionID = ""
-	b.sessionKey = nil
-	b.poolID = 0
-	b.mu.Unlock()
-	b.clearPersistedSessionID()
+	b.clearSessionState()
 	return nil
 }

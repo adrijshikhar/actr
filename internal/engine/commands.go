@@ -3,8 +3,15 @@ package engine
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+)
+
+const (
+	maxCommandFileBytes   = 10 * 1024 * 1024 // 10 MiB
+	maxCommandFileEntries = 10000
+	maxCommandValueBytes  = 1 * 1024 * 1024 // 1 MiB
 )
 
 // ParseCommandFile parses a GitHub Actions command file containing key-value pairs
@@ -19,23 +26,39 @@ func ParseCommandFile(path string) (map[string]string, error) {
 	}
 	defer func() { _ = file.Close() }()
 
+	if info, err := file.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > maxCommandFileBytes {
+		return nil, fmt.Errorf("command file exceeds maximum size of %d bytes", maxCommandFileBytes)
+	}
+
 	results := make(map[string]string)
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
+	limited := io.LimitReader(file, maxCommandFileBytes+1)
+	var bytesRead int64
+	scanner := bufio.NewScanner(limited)
+	scanner.Buffer(make([]byte, 64*1024), maxCommandFileBytes)
 
 	var currentKey, delimiter string
 	var multiLine strings.Builder
 	inMultiLine := false
 
 	for scanner.Scan() {
-		line := scanner.Text()
-		line = strings.TrimRight(line, "\r")
+		rawLine := scanner.Text()
+		bytesRead += int64(len(rawLine)) + 1
+		if bytesRead > maxCommandFileBytes {
+			return nil, fmt.Errorf("command file exceeds maximum size of %d bytes", maxCommandFileBytes)
+		}
+		line := strings.TrimRight(rawLine, "\r")
 		if inMultiLine {
 			if line == delimiter {
+				if _, exists := results[currentKey]; !exists && len(results) >= maxCommandFileEntries {
+					return nil, fmt.Errorf("command file exceeds maximum entry count of %d", maxCommandFileEntries)
+				}
 				results[currentKey] = strings.TrimSuffix(multiLine.String(), "\n")
 				inMultiLine = false
 				multiLine.Reset()
 			} else {
+				if multiLine.Len()+len(line)+1 > maxCommandValueBytes {
+					return nil, fmt.Errorf("multiline value for key %q exceeds maximum size of %d bytes", currentKey, maxCommandValueBytes)
+				}
 				multiLine.WriteString(line + "\n")
 			}
 			continue
@@ -61,6 +84,9 @@ func ParseCommandFile(path string) (map[string]string, error) {
 			k := strings.TrimSpace(line[:eqIdx])
 			if k == "" {
 				continue
+			}
+			if _, exists := results[k]; !exists && len(results) >= maxCommandFileEntries {
+				return nil, fmt.Errorf("command file exceeds maximum entry count of %d", maxCommandFileEntries)
 			}
 			v := line[eqIdx+1:]
 			results[k] = v
@@ -104,12 +130,26 @@ func ParsePathFile(path string) ([]string, error) {
 	}
 	defer func() { _ = file.Close() }()
 
+	if info, err := file.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > maxCommandFileBytes {
+		return nil, fmt.Errorf("path file exceeds maximum size of %d bytes", maxCommandFileBytes)
+	}
+
 	var paths []string
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
+	limited := io.LimitReader(file, maxCommandFileBytes+1)
+	var bytesRead int64
+	scanner := bufio.NewScanner(limited)
+	scanner.Buffer(make([]byte, 64*1024), maxCommandFileBytes)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		rawLine := scanner.Text()
+		bytesRead += int64(len(rawLine)) + 1
+		if bytesRead > maxCommandFileBytes {
+			return nil, fmt.Errorf("path file exceeds maximum size of %d bytes", maxCommandFileBytes)
+		}
+		line := strings.TrimSpace(rawLine)
 		if line != "" {
+			if len(paths) >= maxCommandFileEntries {
+				return nil, fmt.Errorf("path file exceeds maximum entry count of %d", maxCommandFileEntries)
+			}
 			paths = append(paths, line)
 		}
 	}

@@ -38,6 +38,8 @@ func DecryptAESKeyOAEP(priv *rsa.PrivateKey, encKey []byte) ([]byte, error) {
 	return key, nil
 }
 
+var errDecryptAESKeyFailed = errors.New("failed to decrypt AES session key")
+
 // DecryptAESKey decrypts an RSA encrypted AES key using the private key.
 // It attempts RSA-OAEP (SHA-256) first, falling back to PKCS#1 v1.5 session key decryption.
 func DecryptAESKey(priv *rsa.PrivateKey, encKey []byte) ([]byte, error) {
@@ -50,7 +52,7 @@ func DecryptAESKey(priv *rsa.PrivateKey, encKey []byte) ([]byte, error) {
 	// Try RSA-OAEP SHA-256 first
 	if key, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, priv, encKey, nil); err == nil {
 		if !isValidAESKeyLen(len(key)) {
-			return nil, fmt.Errorf("invalid AES key length %d: must be 16, 24, or 32", len(key))
+			return nil, errDecryptAESKeyFailed
 		}
 		return key, nil
 	}
@@ -60,12 +62,12 @@ func DecryptAESKey(priv *rsa.PrivateKey, encKey []byte) ([]byte, error) {
 	decrypted, err := rsa.DecryptPKCS1v15(rand.Reader, priv, encKey)
 	if err == nil {
 		if !isValidAESKeyLen(len(decrypted)) {
-			return nil, fmt.Errorf("invalid AES key length %d: must be 16, 24, or 32", len(decrypted))
+			return nil, errDecryptAESKeyFailed
 		}
 		return decrypted, nil
 	}
 
-	return nil, fmt.Errorf("failed to decrypt AES session key with RSA-OAEP or PKCS#1 v1.5: %w", err)
+	return nil, errDecryptAESKeyFailed
 }
 
 // DecryptPayload decrypts AES-CBC encrypted ciphertext using the provided AES key and IV,

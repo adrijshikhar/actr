@@ -4,11 +4,14 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,6 +20,68 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/protocol"
 )
+
+const (
+	defaultActionHTTPTimeout  = 2 * time.Minute
+	maxArchiveEntries         = 20000
+	maxTotalArchiveBytes      = 500 * 1024 * 1024 // 500MB
+	maxCompressedArchiveBytes = 500 * 1024 * 1024 // 500MB
+	maxSingleFileSize         = 100 * 1024 * 1024 // 100MB
+	maxArchiveHeaderBytes     = 64 * 1024 * 1024  // 64MB
+)
+
+func defaultHTTPClient() *http.Client {
+	return &http.Client{Timeout: defaultActionHTTPTimeout}
+}
+
+func actionMetaPaths(baseDir, owner, repo, cleanVersion string) (markerFile, lockFilePath string) {
+	sum := sha256.Sum256([]byte(owner + "\x00" + repo + "\x00" + cleanVersion))
+	keyHex := hex.EncodeToString(sum[:])
+	metaDir := filepath.Join(baseDir, "_actions_meta")
+	return filepath.Join(metaDir, keyHex+".completed"), filepath.Join(metaDir, keyHex+".lock")
+}
+
+func isValidRefSegment(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	if strings.ContainsAny(s, `/\?#%`) || filepath.VolumeName(s) != "" {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+type boundedReader struct {
+	r         io.Reader
+	remaining int64
+	exceeded  bool
+}
+
+func (b *boundedReader) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		var probe [1]byte
+		n, err := b.r.Read(probe[:])
+		if n > 0 {
+			b.exceeded = true
+			return 0, fmt.Errorf("stream exceeds maximum allowed size")
+		}
+		if err != nil {
+			return 0, err
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.r.Read(p)
+	b.remaining -= int64(n)
+	return n, err
+}
 
 var (
 	// ErrPathTraversal indicates an archive entry attempts path traversal outside destination.
@@ -42,7 +107,7 @@ var _ Resolver = (*ActionResolver)(nil)
 // NewActionResolver creates a new ActionResolver instance with default options.
 func NewActionResolver(baseDir string, client *http.Client) *ActionResolver {
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultHTTPClient()
 	}
 	if absBase, err := filepath.Abs(baseDir); err == nil {
 		baseDir = absBase
@@ -79,10 +144,7 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 
 	owner := cleanParts[0]
 	repo := cleanParts[1]
-	if owner == "." || owner == ".." || repo == "." || repo == ".." {
-		return "", ErrInvalidReference
-	}
-	if strings.ContainsAny(owner, `/\`) || strings.ContainsAny(repo, `/\`) {
+	if !isValidRefSegment(owner) || !isValidRefSegment(repo) {
 		return "", ErrInvalidReference
 	}
 
@@ -112,11 +174,11 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 	if version == "" {
 		version = "main"
 	}
-	if version == "." || version == ".." || strings.ContainsAny(version, `/\`) || filepath.VolumeName(version) != "" {
+	if !isValidRefSegment(version) {
 		return "", ErrPathTraversal
 	}
 	cleanVersion := filepath.Clean(version)
-	if cleanVersion == "." || strings.HasPrefix(cleanVersion, "..") || filepath.IsAbs(cleanVersion) {
+	if !isValidRefSegment(cleanVersion) || strings.HasPrefix(cleanVersion, "..") || filepath.IsAbs(cleanVersion) {
 		return "", ErrPathTraversal
 	}
 
@@ -125,7 +187,7 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		baseDir = absBase
 	}
 	destDir := filepath.Join(baseDir, "_actions", owner, repo, cleanVersion)
-	markerFile := filepath.Join(baseDir, "_actions", owner, repo, cleanVersion+".completed")
+	markerFile, lockFilePath := actionMetaPaths(baseDir, owner, repo, cleanVersion)
 
 	verifyWithinDest := func(candidate string) (string, error) {
 		absDest, err := filepath.Abs(destDir)
@@ -154,19 +216,20 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		if err != nil {
 			return "", err
 		}
-		if _, err := verifyWithinDest(resolved); err != nil {
+		if _, err := verifyWithinDest(resolved); err == nil {
+			return resolved, nil
+		} else if !os.IsNotExist(err) {
 			return "", err
 		}
-		return resolved, nil
+		// Cache directory missing despite marker; fall through to re-download.
 	}
 
-	// Ensure parent directory exists for lock and marker files
-	lockDir := filepath.Dir(markerFile)
-	if err := os.MkdirAll(lockDir, 0755); err != nil {
-		return "", fmt.Errorf("failed to create action directory %s: %w", lockDir, err)
+	// Ensure isolated metadata directory exists for lock and marker files
+	metaDir := filepath.Dir(markerFile)
+	if err := os.MkdirAll(metaDir, 0755); err != nil {
+		return "", fmt.Errorf("failed to create action metadata directory %s: %w", metaDir, err)
 	}
 
-	lockFilePath := filepath.Join(baseDir, "_actions", owner, repo, cleanVersion+".lock")
 	lockF, err := os.OpenFile(lockFilePath, os.O_CREATE|os.O_RDWR, 0644)
 	if err != nil {
 		return "", fmt.Errorf("failed to open lock file %s: %w", lockFilePath, err)
@@ -191,10 +254,12 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		if err != nil {
 			return "", err
 		}
-		if _, err := verifyWithinDest(resolved); err != nil {
+		if _, err := verifyWithinDest(resolved); err == nil {
+			return resolved, nil
+		} else if !os.IsNotExist(err) {
 			return "", err
 		}
-		return resolved, nil
+		// Cache directory missing despite marker; fall through to re-download.
 	}
 
 	baseURL := r.BaseURL
@@ -202,7 +267,12 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		baseURL = "https://codeload.github.com"
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
-	reqURL := fmt.Sprintf("%s/%s/%s/tar.gz/%s", baseURL, owner, repo, cleanVersion)
+	reqURL := fmt.Sprintf("%s/%s/%s/tar.gz/%s",
+		baseURL,
+		url.PathEscape(owner),
+		url.PathEscape(repo),
+		url.PathEscape(cleanVersion),
+	)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
@@ -211,7 +281,7 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 
 	client := r.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultHTTPClient()
 	}
 
 	resp, err := client.Do(req)
@@ -226,7 +296,8 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		return "", fmt.Errorf("unexpected status %d (%s) downloading action %s/%s@%s", resp.StatusCode, resp.Status, owner, repo, cleanVersion)
 	}
 
-	gz, err := gzip.NewReader(resp.Body)
+	bodyReader := &boundedReader{r: resp.Body, remaining: maxCompressedArchiveBytes}
+	gz, err := gzip.NewReader(bodyReader)
 	if err != nil {
 		return "", fmt.Errorf("failed to create gzip reader for %s/%s@%s: %w", owner, repo, cleanVersion, err)
 	}
@@ -234,7 +305,8 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		_ = gz.Close()
 	}()
 
-	tr := tar.NewReader(gz)
+	gzReader := &boundedReader{r: gz, remaining: maxTotalArchiveBytes + maxArchiveHeaderBytes}
+	tr := tar.NewReader(gzReader)
 
 	if err := os.RemoveAll(destDir); err != nil {
 		return "", fmt.Errorf("clean destination %s: %w", destDir, err)
@@ -257,13 +329,9 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 
 	// Zero-allocation streaming buffer reused across files
 	buf := make([]byte, 32*1024)
-	const (
-		maxArchiveEntries    = 20000
-		maxTotalArchiveBytes = 500 * 1024 * 1024 // 500MB
-		maxSingleFileSize    = 100 * 1024 * 1024 // 100MB
-	)
 	var totalEntries int
 	var totalBytes int64
+	var totalHeaderBytes int64
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -281,6 +349,10 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		totalEntries++
 		if totalEntries > maxArchiveEntries {
 			return "", fmt.Errorf("archive exceeds entry limit of %d entries", maxArchiveEntries)
+		}
+		totalHeaderBytes += int64(len(hdr.Name) + len(hdr.Linkname) + 512)
+		if totalHeaderBytes > maxArchiveHeaderBytes {
+			return "", fmt.Errorf("archive exceeds header metadata limit of %d bytes", maxArchiveHeaderBytes)
 		}
 
 		if hdr.Typeflag == tar.TypeXHeader || hdr.Typeflag == tar.TypeXGlobalHeader {
@@ -356,15 +428,27 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 				perm = 0755
 			}
 
+			remaining := maxTotalArchiveBytes - totalBytes
+			if remaining <= 0 {
+				return "", fmt.Errorf("archive exceeds total size limit of 500MB")
+			}
+			fileLimit := int64(maxSingleFileSize)
+			if remaining < fileLimit {
+				fileLimit = remaining
+			}
+
 			out, err := os.OpenFile(cleanTarget, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 			if err != nil {
 				return "", fmt.Errorf("failed to create file %s: %w", cleanTarget, err)
 			}
 
-			limitedReader := io.LimitReader(tr, maxSingleFileSize+1)
+			limitedReader := io.LimitReader(tr, fileLimit+1)
 			n, err := io.CopyBuffer(out, limitedReader, buf)
-			if n > maxSingleFileSize {
+			if n > fileLimit {
 				_ = out.Close()
+				if fileLimit < maxSingleFileSize {
+					return "", fmt.Errorf("archive exceeds total size limit of 500MB")
+				}
 				return "", fmt.Errorf("file %s exceeds maximum single file size limit of 100MB", hdr.Name)
 			}
 			totalBytes += n

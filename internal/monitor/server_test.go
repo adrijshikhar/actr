@@ -664,3 +664,48 @@ func TestServer_EventJobStart_ClearsPriorStepLogs(t *testing.T) {
 		t.Fatal("expected logs for job-2/step-1 to remain intact")
 	}
 }
+
+func TestCloneTelemetry_DeepClonesPointers(t *testing.T) {
+	pct := 80
+	chg := true
+	orig := &TelemetrySample{BatteryPercent: &pct, BatteryCharging: &chg}
+	cloned := cloneTelemetry(orig)
+	if cloned == nil {
+		t.Fatal("expected non-nil clone")
+	}
+	*orig.BatteryPercent = 10
+	*orig.BatteryCharging = false
+	if *cloned.BatteryPercent != 80 {
+		t.Fatalf("expected cloned BatteryPercent 80, got %d", *cloned.BatteryPercent)
+	}
+	if !*cloned.BatteryCharging {
+		t.Fatal("expected cloned BatteryCharging true")
+	}
+}
+
+func TestServer_Publish_PreservesStatusWhenEmptyAndCleansTelemetryPersist(t *testing.T) {
+	srv := NewServer(testSocketPath(t), "test")
+	srv.Publish(Event{Type: EventJobStart, JobID: "j1", Job: &JobInfo{ID: "j1", Name: "J1"}})
+	srv.mu.RLock()
+	startStatus := srv.jobs["j1"].Status
+	srv.mu.RUnlock()
+	if startStatus != StatusRunning {
+		t.Fatalf("expected StatusRunning, got %q", startStatus)
+	}
+
+	srv.mu.Lock()
+	srv.lastTelemetryPersist["j1"] = time.Now()
+	srv.mu.Unlock()
+
+	srv.Publish(Event{Type: EventJobFinish, JobID: "j1", Job: &JobInfo{ID: "j1"}})
+	srv.mu.RLock()
+	finishStatus := srv.jobs["j1"].Status
+	_, stillTracked := srv.lastTelemetryPersist["j1"]
+	srv.mu.RUnlock()
+	if finishStatus != StatusRunning {
+		t.Fatalf("expected preserved StatusRunning, got %q", finishStatus)
+	}
+	if stillTracked {
+		t.Fatal("expected lastTelemetryPersist entry deleted on EventJobFinish")
+	}
+}

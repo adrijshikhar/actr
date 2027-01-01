@@ -38,6 +38,7 @@ var execCommand = exec.Command
 type webPIDInfo struct {
 	PID       int       `json:"pid"`
 	Port      int       `json:"port"`
+	Host      string    `json:"host,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 }
 
@@ -71,9 +72,14 @@ func readWebPID(cfgDir string) (*webPIDInfo, error) {
 }
 
 func writeWebPID(cfgDir string, pid, port int) error {
+	return writeWebPIDWithHost(cfgDir, pid, port, "")
+}
+
+func writeWebPIDWithHost(cfgDir string, pid, port int, host string) error {
 	info := webPIDInfo{
 		PID:       pid,
 		Port:      port,
+		Host:      host,
 		StartedAt: time.Now().UTC(),
 	}
 	data, err := json.MarshalIndent(info, "", "  ")
@@ -117,6 +123,11 @@ func resolveDefaultHost() string {
 
 func resolveDefaultWebToken() string {
 	return strings.TrimSpace(os.Getenv("ACTR_WEB_TOKEN"))
+}
+
+func resolveDefaultSecureCookie() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("ACTR_WEB_SECURE_COOKIE")))
+	return v == "1" || v == "true" || v == "yes"
 }
 
 // resolveWebAuthToken returns the configured token, or generates a 32-byte random hex token
@@ -182,21 +193,23 @@ func withEnvVar(env []string, key, value string) []string {
 }
 
 type webStartOptions struct {
-	port      int
-	host      string
-	authToken string
-	devMode   bool
-	noOpen    bool
-	demoMode  bool
-	cfgDir    string
-	sockPath  string
+	port         int
+	host         string
+	authToken    string
+	secureCookie bool
+	devMode      bool
+	noOpen       bool
+	demoMode     bool
+	cfgDir       string
+	sockPath     string
 }
 
-func newWebCmd() *cobra.Command {
+func configureWebStartCmd(cmd *cobra.Command) {
 	var (
 		port          int
 		host          string
 		authToken     string
+		secureCookie  bool
 		devMode       bool
 		noOpen        bool
 		foreground    bool
@@ -205,6 +218,44 @@ func newWebCmd() *cobra.Command {
 		sockPath      string
 	)
 
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if port < 0 || port > 65535 {
+			return fmt.Errorf("invalid port %d: port must be between 0 and 65535", port)
+		}
+		cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
+		opts := webStartOptions{
+			port:         port,
+			host:         host,
+			authToken:    authToken,
+			secureCookie: secureCookie,
+			devMode:      devMode,
+			noOpen:       noOpen,
+			demoMode:     demoMode,
+			cfgDir:       cfgDir,
+			sockPath:     sockPath,
+		}
+		if foreground {
+			return runWebForeground(cmd, opts)
+		}
+		return startWebBackground(cmd, opts)
+	}
+
+	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), "port to listen on (default 18490 or ACTR_WEB_PORT)")
+	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), "host/interface to bind on (default 127.0.0.1 or ACTR_WEB_HOST)")
+	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "bearer token for API authentication (env ACTR_WEB_TOKEN; auto-generated for non-loopback --host)")
+	cmd.Flags().BoolVar(&secureCookie, "secure-cookie", resolveDefaultSecureCookie(), "set Secure flag on auth cookie (env ACTR_WEB_SECURE_COOKIE; enable behind TLS-terminating reverse proxies)")
+	cmd.Flags().BoolVar(&devMode, "dev", false, "run in development proxy mode")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open browser automatically")
+	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "run in foreground attached to terminal")
+	cmd.Flags().BoolVar(&demoMode, "demo", false, "run web dashboard with simulated live workflow execution and telemetry")
+	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
+	cmd.Flags().StringVar(&sockPath, "sock", "", "path to daemon unix socket")
+
+	_ = cmd.MarkFlagDirname("config-dir")
+	_ = cmd.MarkFlagFilename("sock")
+}
+
+func newWebCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "web [flags]",
 		Short: "Start and manage the actr web dashboard",
@@ -222,40 +273,9 @@ Examples:
   actr web --port 18490
   actr web --host 0.0.0.0 --no-open
   actr web --foreground`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if port < 0 || port > 65535 {
-				return fmt.Errorf("invalid port %d: port must be between 0 and 65535", port)
-			}
-			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
-			opts := webStartOptions{
-				port:      port,
-				host:      host,
-				authToken: authToken,
-				devMode:   devMode,
-				noOpen:    noOpen,
-				demoMode:  demoMode,
-				cfgDir:    cfgDir,
-				sockPath:  sockPath,
-			}
-			if foreground {
-				return runWebForeground(cmd, opts)
-			}
-			return startWebBackground(cmd, opts)
-		},
 	}
 
-	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), "port to listen on (default 18490 or ACTR_WEB_PORT)")
-	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), "host/interface to bind on (default 127.0.0.1 or ACTR_WEB_HOST)")
-	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "bearer token for API authentication (env ACTR_WEB_TOKEN; auto-generated for non-loopback --host)")
-	cmd.Flags().BoolVar(&devMode, "dev", false, "run in development proxy mode")
-	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open browser automatically")
-	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "run in foreground attached to terminal")
-	cmd.Flags().BoolVar(&demoMode, "demo", false, "run web dashboard with simulated live workflow execution and telemetry")
-	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
-	cmd.Flags().StringVar(&sockPath, "sock", "", "path to daemon unix socket")
-
-	_ = cmd.MarkFlagDirname("config-dir")
-	_ = cmd.MarkFlagFilename("sock")
+	configureWebStartCmd(cmd)
 
 	cmd.AddCommand(
 		newWebStartCmd(),
@@ -267,56 +287,11 @@ Examples:
 }
 
 func newWebStartCmd() *cobra.Command {
-	var (
-		port          int
-		host          string
-		authToken     string
-		devMode       bool
-		noOpen        bool
-		foreground    bool
-		demoMode      bool
-		configDirFlag string
-		sockPath      string
-	)
-
 	cmd := &cobra.Command{
 		Use:   "start [flags]",
 		Short: "Start the actr web dashboard server",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if port < 0 || port > 65535 {
-				return fmt.Errorf("invalid port %d: port must be between 0 and 65535", port)
-			}
-			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
-			opts := webStartOptions{
-				port:      port,
-				host:      host,
-				authToken: authToken,
-				devMode:   devMode,
-				noOpen:    noOpen,
-				demoMode:  demoMode,
-				cfgDir:    cfgDir,
-				sockPath:  sockPath,
-			}
-			if foreground {
-				return runWebForeground(cmd, opts)
-			}
-			return startWebBackground(cmd, opts)
-		},
 	}
-
-	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), "port to listen on (default 18490 or ACTR_WEB_PORT)")
-	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), "host/interface to bind on (default 127.0.0.1 or ACTR_WEB_HOST)")
-	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "bearer token for API authentication (env ACTR_WEB_TOKEN; auto-generated for non-loopback --host)")
-	cmd.Flags().BoolVar(&devMode, "dev", false, "run in development proxy mode")
-	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open browser automatically")
-	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "run in foreground attached to terminal")
-	cmd.Flags().BoolVar(&demoMode, "demo", false, "run web dashboard with simulated live workflow execution and telemetry")
-	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
-	cmd.Flags().StringVar(&sockPath, "sock", "", "path to daemon unix socket")
-
-	_ = cmd.MarkFlagDirname("config-dir")
-	_ = cmd.MarkFlagFilename("sock")
-
+	configureWebStartCmd(cmd)
 	return cmd
 }
 
@@ -351,7 +326,10 @@ func newWebStopCmd() *cobra.Command {
 }
 
 func newWebStatusCmd() *cobra.Command {
-	var configDirFlag string
+	var (
+		configDirFlag string
+		hostFlag      string
+	)
 
 	cmd := &cobra.Command{
 		Use:   "status",
@@ -362,11 +340,19 @@ func newWebStatusCmd() *cobra.Command {
 			info, err := readWebPID(cfgDir)
 			if err == nil {
 				if isProcessAlive(info.PID) {
-					if checkServerHealth(info.Port) {
-						fmt.Fprintf(cmd.OutOrStdout(), "● actr web dashboard is running at http://127.0.0.1:%d (PID %d)\n", info.Port, info.PID)
+					host := strings.TrimSpace(hostFlag)
+					if host == "" {
+						host = strings.TrimSpace(info.Host)
+					}
+					if host == "" {
+						host = resolveDefaultHost()
+					}
+					targetURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(info.Port)))
+					if checkServerHealthWithAuth(host, info.Port, resolveDefaultWebToken()) {
+						fmt.Fprintf(cmd.OutOrStdout(), "● actr web dashboard is running at %s (PID %d)\n", targetURL, info.PID)
 						return nil
 					}
-					fmt.Fprintf(cmd.OutOrStdout(), "▲ actr web dashboard process is running (PID %d) but unresponsive at http://127.0.0.1:%d\n", info.PID, info.Port)
+					fmt.Fprintf(cmd.OutOrStdout(), "▲ actr web dashboard process is running (PID %d) but unresponsive at %s\n", info.PID, targetURL)
 					return nil
 				}
 				// Stale PID file: process is dead
@@ -378,6 +364,7 @@ func newWebStatusCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
+	cmd.Flags().StringVar(&hostFlag, "host", "", "host/interface used by the dashboard (defaults to recorded bind address or ACTR_WEB_HOST)")
 	_ = cmd.MarkFlagDirname("config-dir")
 	return cmd
 }
@@ -416,6 +403,9 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	}
 
 	args := []string{"web", "--foreground", "--port", strconv.Itoa(port), "--host", host, "--no-open"}
+	if opts.secureCookie {
+		args = append(args, "--secure-cookie")
+	}
 	if devMode {
 		args = append(args, "--dev")
 	}
@@ -524,7 +514,8 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 	}
 
 	if info, err := readWebPID(cfgDir); err == nil && isProcessAlive(info.PID) {
-		return fmt.Errorf("actr web dashboard is already running at http://127.0.0.1:%d (PID %d)", info.Port, info.PID)
+		displayHost := webDisplayHost(info.Host)
+		return fmt.Errorf("actr web dashboard is already running at http://%s (PID %d)", net.JoinHostPort(displayHost, strconv.Itoa(info.Port)), info.PID)
 	}
 
 	if err := os.MkdirAll(cfgDir, 0700); err != nil {
@@ -539,12 +530,13 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 	defer func() { _ = wLock.Release() }()
 
 	serverCfg := web.ServerConfig{
-		Port:      port,
-		Host:      host,
-		AuthToken: token,
-		ConfigDir: cfgDir,
-		DevMode:   devMode,
-		Version:   GetVersion(),
+		Port:         port,
+		Host:         host,
+		AuthToken:    token,
+		SecureCookie: opts.secureCookie,
+		ConfigDir:    cfgDir,
+		DevMode:      devMode,
+		Version:      GetVersion(),
 	}
 
 	masker := engine.NewSecretMasker()
@@ -660,7 +652,7 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 		}
 	}
 
-	if err := writeWebPID(cfgDir, os.Getpid(), actualPort); err != nil {
+	if err := writeWebPIDWithHost(cfgDir, os.Getpid(), actualPort, host); err != nil {
 		logger.Debug("[web] Failed to write PID file: %v", err)
 	}
 	defer func() { _ = removeOwnWebPID(cfgDir) }()
@@ -728,6 +720,59 @@ type historyRunStoreAdapter struct {
 
 var _ web.RunStore = (*historyRunStoreAdapter)(nil)
 var _ web.TelemetryHistoryStore = (*historyRunStoreAdapter)(nil)
+var _ web.RunStatusCounter = (*historyRunStoreAdapter)(nil)
+
+// Optional *history.SQLiteStore fast-path query interfaces (cross-area contract with Area C).
+type runQueryStore interface {
+	QueryRuns(limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error)
+}
+
+type runStatusCounter interface {
+	CountRunsByStatus() (queued, running int, err error)
+}
+
+func runSummaryToRecord(sm *monitor.RunSummary) *history.RunRecord {
+	return &history.RunRecord{
+		ID:          sm.ID,
+		Name:        sm.Name,
+		Workflow:    sm.Workflow,
+		Repo:        sm.Repo,
+		RepoAlias:   sm.RepoAlias,
+		RepoURL:     sm.RepoURL,
+		Owner:       sm.Owner,
+		Status:      sm.Status,
+		StartedAt:   sm.StartedAt,
+		EndedAt:     sm.EndedAt,
+		DurationSec: sm.DurationSec,
+		Driver:      sm.Driver,
+		MetricsSummary: monitor.RunMetricsSummary{
+			PeakCPUPercent: sm.PeakCPUPercent,
+			PeakRSSBytes:   sm.PeakRSSBytes,
+		},
+	}
+}
+
+func (a *historyRunStoreAdapter) CountRunsByStatus(ctx context.Context) (queued, running int, err error) {
+	if a.store == nil {
+		return 0, 0, nil
+	}
+	if sc, ok := any(a.store).(runStatusCounter); ok {
+		return sc.CountRunsByStatus()
+	}
+	summaries, err := a.store.ListRuns(0)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, s := range summaries {
+		switch s.Status {
+		case monitor.StatusQueued:
+			queued++
+		case monitor.StatusRunning:
+			running++
+		}
+	}
+	return queued, running, nil
+}
 
 func (a *historyRunStoreAdapter) GetTelemetryHistory(ctx context.Context, runID string, limit int) ([]*monitor.TelemetrySample, error) {
 	if a.store == nil {
@@ -748,6 +793,20 @@ func newHistoryRunStoreAdapter(store *history.SQLiteStore, client *monitor.Clien
 }
 
 func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int, repo, status, q string) ([]*history.RunRecord, int, error) {
+	if q == "" {
+		if qs, ok := any(a.store).(runQueryStore); ok {
+			slice, total, err := qs.QueryRuns(limit, offset, repo, status)
+			if err != nil {
+				return nil, 0, err
+			}
+			records := make([]*history.RunRecord, len(slice))
+			for i, sm := range slice {
+				records[i] = runSummaryToRecord(sm)
+			}
+			return records, total, nil
+		}
+	}
+
 	summaries, err := a.store.ListRuns(0)
 	if err != nil {
 		return nil, 0, err
@@ -776,23 +835,7 @@ func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int,
 	slice := filtered[offset:end]
 	records := make([]*history.RunRecord, len(slice))
 	for i, sm := range slice {
-		rec, err := a.store.GetRun(sm.ID)
-		if err != nil {
-			records[i] = &history.RunRecord{
-				ID:        sm.ID,
-				Name:      sm.Name,
-				Workflow:  sm.Workflow,
-				Repo:      sm.Repo,
-				RepoAlias: sm.RepoAlias,
-				RepoURL:   sm.RepoURL,
-				Owner:     sm.Owner,
-				Status:    sm.Status,
-				StartedAt: sm.StartedAt,
-				EndedAt:   sm.EndedAt,
-			}
-		} else {
-			records[i] = rec
-		}
+		records[i] = runSummaryToRecord(sm)
 	}
 	return records, total, nil
 }
@@ -954,6 +997,10 @@ func (a *vaultSecretManagerAdapter) ListSecrets(ctx context.Context) ([]vault.Se
 }
 
 func (a *vaultSecretManagerAdapter) SetSecret(ctx context.Context, key, val, scope string) error {
+	scope = strings.TrimSpace(scope)
+	if scope != "" && scope != "global" {
+		return fmt.Errorf("%w: %q", web.ErrUnsupportedSecretScope, scope)
+	}
 	return a.provider.Set(ctx, key, val)
 }
 
@@ -974,7 +1021,24 @@ func (a *monitorClientAdapter) SubscribeEvents(ctx context.Context) (<-chan moni
 		return nil, nil, errors.New("monitor client is nil")
 	}
 	subCtx, cancel := context.WithCancel(ctx)
-	events, _ := a.client.StreamEvents(subCtx)
+	events, errCh := a.client.StreamEvents(subCtx)
+	if errCh != nil {
+		go func() {
+			for {
+				select {
+				case <-subCtx.Done():
+					return
+				case err, ok := <-errCh:
+					if !ok {
+						return
+					}
+					if err != nil {
+						logger.Warn("web: monitor event stream error", "error", err)
+					}
+				}
+			}
+		}()
+	}
 	return events, cancel, nil
 }
 

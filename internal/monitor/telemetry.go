@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/docker/docker/api/types/container"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -54,6 +55,7 @@ type TelemetrySampler struct {
 	containerStats  *containerMetrics
 
 	// Host delta snapshots (protected by sampleMu)
+	prevCPUTimes  *cpu.TimesStat
 	prevProcGroup *procGroupSnapshot
 	prevNetIO     *ioSnapshot
 	prevDiskIO    *ioSnapshot
@@ -226,7 +228,9 @@ func (s *TelemetrySampler) SetTraceContext(traceID, spanID, stepName string, sta
 
 func (s *TelemetrySampler) Sample() (sample *RunnerMetrics) {
 	defer func() {
-		_ = recover() // Protect against panics in third-party metric collectors (e.g. gopsutil net/disk parsing on Darwin)
+		if r := recover(); r != nil {
+			logger.Warn("telemetry sampler recovered from panic", "panic", r)
+		}
 	}()
 
 	s.sampleMu.Lock()
@@ -261,9 +265,27 @@ func (s *TelemetrySampler) Sample() (sample *RunnerMetrics) {
 		sample.StepElapsedSec = elapsed
 	}
 
-	// Host CPU & Memory
-	if cpuPercents, err := cpu.Percent(0, false); err == nil && len(cpuPercents) > 0 {
-		sample.HostCPU = cpuPercents[0]
+	// Host CPU & Memory (per-sampler delta so concurrent samplers do not contend on gopsutil global state)
+	if times, err := cpu.Times(false); err == nil && len(times) > 0 {
+		cur := times[0]
+		if s.prevCPUTimes != nil {
+			prev := *s.prevCPUTimes
+			prevTotal := prev.User + prev.System + prev.Idle + prev.Nice + prev.Iowait + prev.Irq + prev.Softirq + prev.Steal
+			curTotal := cur.User + cur.System + cur.Idle + cur.Nice + cur.Iowait + cur.Irq + cur.Softirq + cur.Steal
+			if curTotal > prevTotal {
+				deltaTotal := curTotal - prevTotal
+				deltaIdle := cur.Idle - prev.Idle
+				busy := ((deltaTotal - deltaIdle) / deltaTotal) * 100.0
+				if busy < 0 {
+					busy = 0
+				} else if busy > 100 {
+					busy = 100
+				}
+				sample.HostCPU = busy
+			}
+		}
+		cp := cur
+		s.prevCPUTimes = &cp
 	}
 	if vMem, err := mem.VirtualMemory(); err == nil && vMem != nil {
 		sample.HostMemUsed = vMem.Used
@@ -459,19 +481,31 @@ func sampleProcessGroup(pgid int32) (cpu float64, rss uint64, count int, err err
 	return cpu, rss, count, err
 }
 
-// getAllDescendants recursively gathers all descendant processes of p.
+// getAllDescendants recursively gathers all descendant processes of p, guarding against PID cycles.
 func getAllDescendants(p *process.Process) []*process.Process {
 	if p == nil {
 		return nil
 	}
+	visited := map[int32]struct{}{p.Pid: {}}
 	var all []*process.Process
-	children, err := p.Children()
-	if err != nil || len(children) == 0 {
-		return all
+	var walk func(cur *process.Process)
+	walk = func(cur *process.Process) {
+		children, err := cur.Children()
+		if err != nil || len(children) == 0 {
+			return
+		}
+		for _, ch := range children {
+			if ch == nil {
+				continue
+			}
+			if _, seen := visited[ch.Pid]; seen {
+				continue
+			}
+			visited[ch.Pid] = struct{}{}
+			all = append(all, ch)
+			walk(ch)
+		}
 	}
-	for _, ch := range children {
-		all = append(all, ch)
-		all = append(all, getAllDescendants(ch)...)
-	}
+	walk(p)
 	return all
 }

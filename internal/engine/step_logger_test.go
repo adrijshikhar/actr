@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestStepLogger_PrefixAndColor(t *testing.T) {
@@ -402,4 +403,35 @@ func TestSecretMasker_MultilineSecretSplitsLines(t *testing.T) {
 	assert.Contains(t, out, "***")
 	assert.NotContains(t, out, "line1-secret")
 	assert.NotContains(t, out, "line2-token")
+}
+
+func TestStepWriter_BoundsLongLinesWithoutNewlines(t *testing.T) {
+	var chunks []string
+	sw := NewLineWriter(func(line string) {
+		chunks = append(chunks, line)
+	})
+	payload := strings.Repeat("x", maxLineBufferBytes+50000)
+	_, err := sw.Write([]byte(payload))
+	require.NoError(t, err)
+	assert.NotEmpty(t, chunks, "expected bounded flush before newline/Flush")
+	assert.LessOrEqual(t, sw.buf.Len(), maxLineBufferBytes)
+	sw.Flush()
+
+	totalLen := 0
+	for _, c := range chunks {
+		totalLen += len(c)
+	}
+	assert.Equal(t, len(payload), totalLen)
+}
+
+func TestSecretMasker_CapAndDescendingOrder(t *testing.T) {
+	sm := NewSecretMasker()
+	sm.AddMask("secret")
+	sm.AddMask("super-secret-value")
+	assert.Equal(t, "val=***", sm.Mask("val=super-secret-value"))
+
+	for i := 0; i < maxSecretMasks+50; i++ {
+		sm.AddMask(fmt.Sprintf("mask-%05d", i))
+	}
+	assert.Len(t, sm.Masks(), maxSecretMasks)
 }

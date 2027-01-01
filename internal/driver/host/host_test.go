@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -429,4 +430,38 @@ func TestSanitizeHostEnviron(t *testing.T) {
 	assert.NotContains(t, joined, "DYLD_LIBRARY_PATH")
 	assert.NotContains(t, joined, "HOMEBREW_GITHUB_API_TOKEN")
 	assert.NotContains(t, joined, "MALFORMED_NO_EQUALS")
+}
+
+func TestHostDriver_ScriptAndTempPermissions0700(t *testing.T) {
+	d := NewDriver()
+	runnerTemp := filepath.Join(t.TempDir(), "rtemp")
+	var out bytes.Buffer
+	res, err := d.ExecuteStep(context.Background(), &driver.StepSpec{
+		ID:               "perm/../check",
+		WorkingDirectory: t.TempDir(),
+		Environment:      map[string]string{"RUNNER_TEMP": runnerTemp},
+		Script:           `stat -f '%Lp' "$0" 2>/dev/null || stat -c '%a' "$0"`,
+	}, &out, &out)
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, "700", strings.TrimSpace(out.String()))
+	fi, err := os.Stat(runnerTemp)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+}
+
+func TestSanitizeHostEnviron_ExpandedKeysAndPrefixes(t *testing.T) {
+	raw := []string{
+		"AZURE_CLIENT_SECRET=s",
+		"ACTR_TOKEN=t",
+		"GIT_CONFIG_GLOBAL=/tmp/g",
+		"NPM_TOKEN=n",
+		"DOCKER_AUTH_CONFIG={}",
+		"GOOGLE_APPLICATION_CREDENTIALS=/k.json",
+		"PYTHONPATH=/evil",
+		"BASH_ENV=/evil",
+		"KEEP_ME=yes",
+	}
+	got := sanitizeHostEnviron(raw)
+	assert.Equal(t, []string{"KEEP_ME=yes"}, got)
 }

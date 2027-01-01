@@ -1,13 +1,16 @@
 package vault
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -242,4 +245,51 @@ func TestLoadOrCreateDefaultVaultKey(t *testing.T) {
 
 	_, err = loadOrCreateDefaultVaultKey("")
 	require.Error(t, err)
+}
+
+func TestMigrateLegacyDefaultVault_RemovesKeyOnSaveFailure(t *testing.T) {
+	dir := t.TempDir()
+	vaultPath := filepath.Join(dir, "vault.enc")
+	keyPath := filepath.Join(dir, "vault.key")
+
+	legacyFp, err := NewFileProvider(vaultPath, []byte(legacyDefaultVaultKey))
+	require.NoError(t, err)
+	require.NoError(t, legacyFp.Set(context.Background(), "K", "V"))
+
+	var logBuf bytes.Buffer
+	logger.Init(false, &logBuf)
+	t.Cleanup(func() { logger.Init(false, os.Stderr) })
+
+	migrated, err := migrateLegacyDefaultVault(legacyFp, dir, vaultPath, keyPath, func(*FileVaultProvider) error {
+		return errors.New("simulated save failure")
+	})
+	require.Error(t, err)
+	assert.Nil(t, migrated)
+
+	_, statErr := os.Stat(keyPath)
+	assert.True(t, errors.Is(statErr, os.ErrNotExist), "vault.key must be removed when migration save fails")
+	assert.Contains(t, logBuf.String(), "failed to migrate legacy encrypted vault")
+}
+
+func TestNewProviderFromConfig_MultiProviderLogsWarningOnMissingPassphrase(t *testing.T) {
+	t.Setenv("ACTR_VAULT_PASSPHRASE", "")
+	dir := t.TempDir()
+
+	var logBuf bytes.Buffer
+	logger.Init(false, &logBuf)
+	t.Cleanup(func() { logger.Init(false, os.Stderr) })
+
+	cfg := &config.VaultYAMLConfig{
+		Enabled: true,
+		Providers: []config.VaultProviderYAMLConfig{
+			{Type: "encrypted-file", Path: filepath.Join(dir, "vault.enc")},
+			{Type: "keychain", Label: "com.github.actr.test"},
+		},
+	}
+
+	p, err := NewProviderFromConfig(cfg, dir)
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	assert.Equal(t, "keychain", p.Name())
+	assert.Contains(t, logBuf.String(), "skipping encrypted-file vault provider without passphrase")
 }

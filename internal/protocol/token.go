@@ -288,7 +288,12 @@ func acquireOAuthTokenWithExpiry(ctx context.Context, client *http.Client, authU
 		if expSec > maxSeconds {
 			expSec = maxSeconds
 		}
-		expiresAt = time.Now().Add(time.Duration(expSec) * time.Second)
+		lifetime := time.Duration(expSec) * time.Second
+		buffer := 60 * time.Second
+		if lifetime/2 < buffer {
+			buffer = lifetime / 2
+		}
+		expiresAt = time.Now().Add(lifetime - buffer)
 	}
 
 	return tokenResp.AccessToken, expiresAt, nil

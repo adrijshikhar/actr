@@ -84,17 +84,21 @@ func newMonitorCmd() *cobra.Command {
 
 			var srv *monitor.Server
 			if demoFlag {
-				tmpSock := filepath.Join(os.TempDir(), fmt.Sprintf("actr-demo-%d.sock", os.Getpid()))
+				tmpSock := filepath.Join(tmpDemoDir, "demo.sock")
 				ctx, cancel := context.WithCancel(context.Background())
 
 				var err error
-				srv, err = demo.StartServerWithStore(ctx, tmpSock, store)
+				var waitSim func()
+				srv, waitSim, err = demo.StartServerWithStoreWait(ctx, tmpSock, store)
 				if err != nil {
 					cancel()
 					return fmt.Errorf("start demo server: %w", err)
 				}
 				defer func() {
 					cancel()
+					if waitSim != nil {
+						waitSim()
+					}
 					_ = srv.Stop()
 					_ = os.Remove(tmpSock)
 				}()

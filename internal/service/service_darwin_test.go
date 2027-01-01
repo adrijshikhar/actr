@@ -36,9 +36,18 @@ func TestDarwinInstallAndStatus(t *testing.T) {
 		t.Fatalf("expected 'not installed', got: %s", status)
 	}
 
-	// Install
+	// Install creates parent directory with 0700 permissions
+	nestedDir := filepath.Join(tmpDir, "LaunchAgents")
+	fakePlist = filepath.Join(nestedDir, "com.github.actr.plist")
 	if err := Install("/usr/local/bin/actr"); err != nil {
 		t.Fatalf("install failed: %v", err)
+	}
+	dirInfo, err := os.Stat(nestedDir)
+	if err != nil {
+		t.Fatalf("stat parent dir failed: %v", err)
+	}
+	if dirInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("expected parent dir perms 0700, got %o", dirInfo.Mode().Perm())
 	}
 
 	// Check file was written

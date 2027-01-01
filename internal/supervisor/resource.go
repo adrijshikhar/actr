@@ -103,7 +103,7 @@ func (r *ResourceManager) WaitAvailable(ctx context.Context) error {
 		}
 
 		r.mu.Lock()
-		if r.activeJobs < r.maxJobs {
+		if r.activeJobs+r.reservedJobs < r.maxJobs {
 			r.mu.Unlock()
 			return nil
 		}

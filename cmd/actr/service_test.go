@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -229,5 +230,66 @@ func TestServiceStart_RegisteredProceeds(t *testing.T) {
 	}
 	if !strings.Contains(out, "Service started successfully") {
 		t.Fatalf("expected 'Service started successfully' in stdout, got: %s", out)
+	}
+}
+
+func TestServiceStatusCommand_ReturnsError(t *testing.T) {
+	origStatus := serviceStatusFunc
+	t.Cleanup(func() { serviceStatusFunc = origStatus })
+	serviceStatusFunc = func() (string, error) {
+		return "", errors.New("launchctl failed")
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{"service", "status"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit code when service status fails")
+	}
+	if !strings.Contains(stderr.String(), "launchctl failed") {
+		t.Fatalf("expected stderr to contain underlying error, got: %s", stderr.String())
+	}
+}
+
+func TestServiceStart_WithConfigDirInstallsWithoutStatusCall(t *testing.T) {
+	origStart := serviceStartFunc
+	origInstall := serviceInstallFunc
+	origStatus := serviceStatusFunc
+	t.Cleanup(func() {
+		serviceStartFunc = origStart
+		serviceInstallFunc = origInstall
+		serviceStatusFunc = origStatus
+	})
+
+	statusCalled := false
+	serviceStatusFunc = func() (string, error) {
+		statusCalled = true
+		return "running", nil
+	}
+	installCalled := false
+	serviceInstallFunc = func(bin string, configDirs ...string) error {
+		installCalled = true
+		return nil
+	}
+	startCalled := false
+	serviceStartFunc = func() error {
+		startCalled = true
+		return nil
+	}
+
+	tempDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tempDir, ".runner"), []byte("{}"), 0600); err != nil {
+		t.Fatalf("write .runner: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{"service", "start", "--config-dir", tempDir}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d. stderr: %s", code, stderr.String())
+	}
+	if statusCalled {
+		t.Fatalf("expected serviceStatusFunc not to be called when --config-dir is set on registered runner")
+	}
+	if !installCalled || !startCalled {
+		t.Fatalf("expected install (%v) and start (%v) to be called", installCalled, startCalled)
 	}
 }

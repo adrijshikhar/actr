@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/logger"
 )
 
 // handleRunners returns the list of registered runner configurations.
@@ -16,7 +17,8 @@ func (s *Server) handleRunners(w http.ResponseWriter, r *http.Request) {
 		var err error
 		runners, err = s.cfg.RunnerProvider.GetRunners(r.Context())
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			logger.Error("web: failed to get runners", "error", err)
+			writeJSONError(w, http.StatusInternalServerError, "failed to get runners")
 			return
 		}
 	} else {
@@ -29,16 +31,28 @@ func (s *Server) handleRunners(w http.ResponseWriter, r *http.Request) {
 
 	// Augment runners with queue depth and active slots from RunStore if available
 	if s.cfg.RunStore != nil {
-		for i := range runners {
-			if runners[i].QueuedJobs == 0 {
-				if _, queuedTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, runners[i].Repo, "queued", ""); err == nil && queuedTotal > 0 {
-					runners[i].QueuedJobs = queuedTotal
-				}
+		checkQueued := true
+		checkActive := true
+		if counter, ok := s.cfg.RunStore.(RunStatusCounter); ok && counter != nil {
+			if queued, running, err := counter.CountRunsByStatus(r.Context()); err == nil {
+				checkQueued = queued > 0
+				checkActive = running > 0
+			} else {
+				logger.Warn("web: failed to count runs by status for runners", "error", err)
 			}
-			if runners[i].ActiveSlots == 0 {
-				if _, activeTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, runners[i].Repo, "running", ""); err == nil && activeTotal > 0 {
-					runners[i].ActiveSlots = activeTotal
-					runners[i].Status = "busy"
+		}
+		if checkQueued || checkActive {
+			for i := range runners {
+				if checkQueued && runners[i].QueuedJobs == 0 {
+					if _, queuedTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, runners[i].Repo, "queued", ""); err == nil && queuedTotal > 0 {
+						runners[i].QueuedJobs = queuedTotal
+					}
+				}
+				if checkActive && runners[i].ActiveSlots == 0 {
+					if _, activeTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, runners[i].Repo, "running", ""); err == nil && activeTotal > 0 {
+						runners[i].ActiveSlots = activeTotal
+						runners[i].Status = "busy"
+					}
 				}
 			}
 		}

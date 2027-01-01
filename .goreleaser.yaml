@@ -5,7 +5,7 @@ project_name: actr
 
 before:
   hooks:
-    - go mod tidy
+    - go mod verify
 
 builds:
   - id: actr
@@ -13,6 +13,8 @@ builds:
     binary: actr
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     goos:
       - darwin
       - linux
@@ -33,6 +35,8 @@ archives:
 
 checksum:
   name_template: "checksums.txt"
+
+# TODO: Configure keyless artifact signing (e.g., cosign `signs:`) once CI OIDC/signing setup is enabled.
 
 snapshot:
   version_template: "{{ incpatch .Version }}-snapshot"

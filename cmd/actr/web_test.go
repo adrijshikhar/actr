@@ -17,6 +17,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/vault"
+	"github.com/adrijshikhar/actr/internal/web"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -619,4 +620,86 @@ func TestWebCmd_UnboundedStepLogsLookup(t *testing.T) {
 	logsNewest, err := adapter.GetStepLogs(ctx, "run-unbounded-59", "step-unbounded-59")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"log line for step 59"}, logsNewest)
+}
+
+func TestWebCmd_VaultAdapterRejectsNonGlobalScope(t *testing.T) {
+	mockVault := vault.NewMockProvider(nil)
+	vAdapter := &vaultSecretManagerAdapter{provider: mockVault}
+	ctx := context.Background()
+
+	err := vAdapter.SetSecret(ctx, "K", "v", "global")
+	require.NoError(t, err)
+	err = vAdapter.SetSecret(ctx, "K2", "v2", "")
+	require.NoError(t, err)
+	err = vAdapter.SetSecret(ctx, "K3", "v3", "repo:owner/name")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, web.ErrUnsupportedSecretScope)
+
+	list, err := vAdapter.ListSecrets(ctx)
+	require.NoError(t, err)
+	assert.Len(t, list, 2)
+}
+
+func TestWebCmd_SecureCookieFlagAndEnv(t *testing.T) {
+	t.Setenv("ACTR_WEB_SECURE_COOKIE", "")
+	assert.False(t, resolveDefaultSecureCookie())
+	t.Setenv("ACTR_WEB_SECURE_COOKIE", "true")
+	assert.True(t, resolveDefaultSecureCookie())
+
+	cmd := newWebCmd()
+	flag := cmd.Flag("secure-cookie")
+	require.NotNil(t, flag)
+	assert.Equal(t, "true", flag.DefValue)
+
+	startCmd := newWebStartCmd()
+	startFlag := startCmd.Flag("secure-cookie")
+	require.NotNil(t, startFlag)
+	assert.Equal(t, "true", startFlag.DefValue)
+}
+
+func TestWebCmd_StatusRespectsRecordedHost(t *testing.T) {
+	tmpDir := t.TempDir()
+	err := writeWebPIDWithHost(tmpDir, os.Getpid(), 1, "10.0.0.5")
+	require.NoError(t, err)
+
+	cmdStatus := newWebStatusCmd()
+	buf := new(bytes.Buffer)
+	cmdStatus.SetOut(buf)
+	cmdStatus.SetArgs([]string{"--config-dir", tmpDir})
+	require.NoError(t, cmdStatus.Execute())
+	assert.Contains(t, buf.String(), "http://10.0.0.5:1")
+
+	// Explicit --host overrides recorded host
+	buf.Reset()
+	cmdStatus = newWebStatusCmd()
+	cmdStatus.SetOut(buf)
+	cmdStatus.SetArgs([]string{"--config-dir", tmpDir, "--host", "10.0.0.9"})
+	require.NoError(t, cmdStatus.Execute())
+	assert.Contains(t, buf.String(), "http://10.0.0.9:1")
+}
+
+func TestWebCmd_HistoryAdapterCountRunsByStatus(t *testing.T) {
+	tmpDir := t.TempDir()
+	store, err := history.NewSQLiteStore(filepath.Join(tmpDir, "history.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID: "r-q1", Name: "Q1", Repo: "test/repo", Status: monitor.StatusQueued, StartedAt: time.Now(),
+	}))
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID: "r-r1", Name: "R1", Repo: "test/repo", Status: monitor.StatusRunning, StartedAt: time.Now(),
+	}))
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID: "r-r2", Name: "R2", Repo: "test/repo", Status: monitor.StatusRunning, StartedAt: time.Now(),
+	}))
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID: "r-s1", Name: "S1", Repo: "test/repo", Status: monitor.StatusSuccess, StartedAt: time.Now(),
+	}))
+
+	adapter := newHistoryRunStoreAdapter(store, nil)
+	q, r, err := adapter.CountRunsByStatus(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, q)
+	assert.Equal(t, 2, r)
 }

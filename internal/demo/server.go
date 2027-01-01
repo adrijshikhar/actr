@@ -13,8 +13,16 @@ import (
 // StartServerWithStore initializes and starts a demonstration monitor server on sockPath
 // with an attached history store.
 func StartServerWithStore(ctx context.Context, sockPath string, store monitor.HistoryStore) (*monitor.Server, error) {
+	srv, _, err := StartServerWithStoreWait(ctx, sockPath, store)
+	return srv, err
+}
+
+// StartServerWithStoreWait initializes and starts a demonstration monitor server on sockPath
+// with an attached history store, returning a wait function that blocks until the background
+// simulation goroutine exits after ctx is cancelled.
+func StartServerWithStoreWait(ctx context.Context, sockPath string, store monitor.HistoryStore) (*monitor.Server, func(), error) {
 	if err := os.MkdirAll(filepath.Dir(sockPath), 0o700); err != nil {
-		return nil, fmt.Errorf("create socket dir: %w", err)
+		return nil, nil, fmt.Errorf("create socket dir: %w", err)
 	}
 
 	server := monitor.NewServer(sockPath, "m5-pro (macOS arm64)")
@@ -22,13 +30,17 @@ func StartServerWithStore(ctx context.Context, sockPath string, store monitor.Hi
 		server.WithHistoryStore(store)
 	}
 	if err := server.Start(); err != nil {
-		return nil, fmt.Errorf("start monitor server: %w", err)
+		return nil, nil, fmt.Errorf("start monitor server: %w", err)
 	}
 
 	seedInitialState(server)
-	go runSimulation(ctx, server)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runSimulation(ctx, server)
+	}()
 
-	return server, nil
+	return server, func() { <-done }, nil
 }
 
 // StartServer initializes and starts a demonstration monitor server on sockPath.

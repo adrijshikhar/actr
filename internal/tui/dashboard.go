@@ -57,6 +57,23 @@ type historicalLogsLoadedMsg struct {
 	err    error
 }
 
+// historicalSummaryLoadedMsg delivers an asynchronously fetched HistoricalRunSummary.
+type historicalSummaryLoadedMsg struct {
+	runID   string
+	summary *HistoricalRunSummary
+	err     error
+}
+
+// historicalTelemetryLoadedMsg delivers asynchronously fetched TelemetrySamples for a historical run.
+type historicalTelemetryLoadedMsg struct {
+	runID   string
+	samples []*monitor.TelemetrySample
+	err     error
+}
+
+// logFlushTickMsg coalesces bursts of incoming EventStepLog lines into periodic viewport re-renders.
+type logFlushTickMsg struct{}
+
 // clearToastMsg signals that a HUD toast notification has expired.
 type clearToastMsg struct {
 	id int
@@ -122,8 +139,22 @@ type DashboardModel struct {
 	autoFocusRunningStep bool
 	autoFocused          bool
 
-	historicalSummaries map[string]*HistoricalRunSummary
-	seenRepoExpansion   map[string]bool
+	historicalSummaries      map[string]*HistoricalRunSummary
+	historicalSummaryFailed  map[string]bool
+	historicalSummaryLoading map[string]bool
+	historicalLogsFailed     map[string]bool
+	historicalSamples        map[string][]*monitor.TelemetrySample
+	historicalSamplesFailed  map[string]bool
+	historicalSamplesLoading map[string]bool
+	seenRepoExpansion        map[string]bool
+
+	// Coalesced log viewport rendering state
+	logRenderPending bool
+	logRenderDirty   bool
+
+	// Cached layout geometry from View() for mouse hit-testing
+	cachedViewportTop    int
+	hasCachedViewportTop bool
 
 	historyStore     monitor.HistoryStore
 	clipboard        Clipboard
@@ -185,24 +216,30 @@ func NewDashboardModel(sockPath string) *DashboardModel {
 	lti.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B"))
 
 	return &DashboardModel{
-		sockPath:            sockPath,
-		client:              monitor.NewClient(sockPath),
-		tree:                NewTreeWidget(root),
-		clipboard:           DefaultClipboard,
-		telemetry:           NewTelemetryWidget(),
-		viewport:            viewport.New(0, 0),
-		autoFollow:          true,
-		stepLogs:            make(map[string][]string),
-		historicalSummaries: make(map[string]*HistoricalRunSummary),
-		seenRepoExpansion:   make(map[string]bool),
-		focus:               FocusTree,
-		treeSearchInput:     ti,
-		treeSearching:       false,
-		logSearchInput:      lti,
-		logSearching:        false,
-		searchQuery:         "",
-		searchMatches:       nil,
-		currentMatchIdx:     0,
+		sockPath:                 sockPath,
+		client:                   monitor.NewClient(sockPath),
+		tree:                     NewTreeWidget(root),
+		clipboard:                DefaultClipboard,
+		telemetry:                NewTelemetryWidget(),
+		viewport:                 viewport.New(0, 0),
+		autoFollow:               true,
+		stepLogs:                 make(map[string][]string),
+		historicalSummaries:      make(map[string]*HistoricalRunSummary),
+		historicalSummaryFailed:  make(map[string]bool),
+		historicalSummaryLoading: make(map[string]bool),
+		historicalLogsFailed:     make(map[string]bool),
+		historicalSamples:        make(map[string][]*monitor.TelemetrySample),
+		historicalSamplesFailed:  make(map[string]bool),
+		historicalSamplesLoading: make(map[string]bool),
+		seenRepoExpansion:        make(map[string]bool),
+		focus:                    FocusTree,
+		treeSearchInput:          ti,
+		treeSearching:            false,
+		logSearchInput:           lti,
+		logSearching:             false,
+		searchQuery:              "",
+		searchMatches:            nil,
+		currentMatchIdx:          0,
 	}
 }
 
@@ -666,14 +703,100 @@ func (m *DashboardModel) waitForEvents(ctx context.Context) tea.Cmd {
 	return waitForEventWithContext(ctx, m.events, m.errs)
 }
 
-func fetchHistoricalLogsCmd(client *monitor.Client, runID, stepID string) tea.Cmd {
+func fetchHistoricalLogsCmd(ctx context.Context, client *monitor.Client, runID, stepID string) tea.Cmd {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return func() tea.Msg {
 		if client == nil {
 			return historicalLogsLoadedMsg{runID: runID, stepID: stepID, logs: nil, err: fmt.Errorf("client not configured")}
 		}
-		logs, err := client.GetHistoricalStepLogs(context.Background(), runID, stepID)
+		logs, err := client.GetHistoricalStepLogs(ctx, runID, stepID)
 		return historicalLogsLoadedMsg{runID: runID, stepID: stepID, logs: logs, err: err}
 	}
+}
+
+func fetchOfflineHistoricalLogsCmd(store monitor.HistoryStore, runID, stepID string) tea.Cmd {
+	return func() tea.Msg {
+		if store == nil {
+			return historicalLogsLoadedMsg{runID: runID, stepID: stepID, err: fmt.Errorf("history store not configured")}
+		}
+		logs, err := store.GetStepLogs(runID, stepID)
+		return historicalLogsLoadedMsg{runID: runID, stepID: stepID, logs: logs, err: err}
+	}
+}
+
+func fetchHistoricalSummaryCmd(store monitor.HistoryStore, runID string) tea.Cmd {
+	return func() tea.Msg {
+		if store == nil {
+			return historicalSummaryLoadedMsg{runID: runID, err: fmt.Errorf("history store not configured")}
+		}
+		meta, err := store.GetRun(runID)
+		if err != nil {
+			return historicalSummaryLoadedMsg{runID: runID, err: err}
+		}
+		if meta == nil {
+			return historicalSummaryLoadedMsg{runID: runID, err: fmt.Errorf("run %s not found", runID)}
+		}
+		summary := &HistoricalRunSummary{
+			JobName:        meta.Name,
+			Status:         meta.Status,
+			DurationSec:    meta.DurationSec,
+			Driver:         meta.Driver,
+			Limits:         meta.Limits,
+			PeakCPUPercent: meta.MetricsSummary.PeakCPUPercent,
+			PeakRSSBytes:   meta.MetricsSummary.PeakRSSBytes,
+			TotalNetRx:     meta.MetricsSummary.TotalNetRxBytes,
+			TotalNetTx:     meta.MetricsSummary.TotalNetTxBytes,
+			TotalDiskWrite: meta.MetricsSummary.TotalDiskWrittenBytes,
+		}
+		return historicalSummaryLoadedMsg{runID: runID, summary: summary}
+	}
+}
+
+func fetchHistoricalTelemetryCmd(store monitor.TelemetryStore, runID string) tea.Cmd {
+	return func() tea.Msg {
+		if store == nil {
+			return historicalTelemetryLoadedMsg{runID: runID, err: fmt.Errorf("telemetry store not configured")}
+		}
+		samples, err := store.GetRunTelemetry(runID, 240)
+		return historicalTelemetryLoadedMsg{runID: runID, samples: samples, err: err}
+	}
+}
+
+func (m *DashboardModel) maybeLoadHistoricalTelemetryCmd() tea.Cmd {
+	if m == nil || m.telemetry == nil || !m.telemetry.IsExpanded() || m.historyStore == nil {
+		return nil
+	}
+	tStore, ok := m.historyStore.(monitor.TelemetryStore)
+	if !ok {
+		return nil
+	}
+	sel := m.tree.SelectedNode()
+	jobNode := findHistoricalJobNode(sel)
+	if jobNode == nil {
+		if sel != nil && !isHistoricalNode(sel) {
+			if jn := findAnyJobNode(sel); jn != nil {
+				if job, ok := jn.Data.(*monitor.JobInfo); ok && job != nil && job.Status != monitor.StatusRunning && job.Status != monitor.StatusQueued {
+					jobNode = jn
+				}
+			}
+		}
+	}
+	if jobNode == nil || jobNode.ID == "" {
+		return nil
+	}
+	if _, ok := m.historicalSamples[jobNode.ID]; ok {
+		return nil
+	}
+	if m.historicalSamplesLoading[jobNode.ID] || m.historicalSamplesFailed[jobNode.ID] {
+		return nil
+	}
+	if m.historicalSamplesLoading == nil {
+		m.historicalSamplesLoading = make(map[string]bool)
+	}
+	m.historicalSamplesLoading[jobNode.ID] = true
+	return fetchHistoricalTelemetryCmd(tStore, jobNode.ID)
 }
 
 var mouseArtifactPattern = regexp.MustCompile(`(?:\x1b\[<?|<|\[<)[0-9]+(?:;[0-9]+)*[Mm]|\b[0-9]+(?:;[0-9]+)+[Mm]|\b[0-9]+M\b|\[<`)
@@ -850,7 +973,7 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.telemetry != nil {
 				m.telemetry.ToggleExpanded()
 				m.updateSizes()
-				return m, nil
+				return m, m.maybeLoadHistoricalTelemetryCmd()
 			}
 			return m, nil
 		case "m", "M":
@@ -1037,9 +1160,11 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
-		// Calculate viewport vertical bounds
+		// Reuse rendered viewport vertical bounds cached by View() when available
 		viewportTop := 1
-		if !m.isZoomed {
+		if m.hasCachedViewportTop {
+			viewportTop = m.cachedViewportTop
+		} else if !m.isZoomed {
 			telemOuterHeight := 6
 			isHist := m.telemetry != nil && m.telemetry.IsHistorical()
 			if isHist {
@@ -1143,7 +1268,7 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.telemetry != nil {
 					m.telemetry.ToggleExpanded()
 					m.updateSizes()
-					return m, nil
+					return m, m.maybeLoadHistoricalTelemetryCmd()
 				}
 			}
 
@@ -1386,22 +1511,74 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case logFlushTickMsg:
+		m.logRenderPending = false
+		if m.logRenderDirty {
+			m.logRenderDirty = false
+			if lines := m.activeStepLogLines(); len(lines) > 0 {
+				m.renderAndSetLogs(lines)
+				if m.autoFollow {
+					m.viewport.GotoBottom()
+				}
+			}
+		}
+		return m, nil
+
+	case historicalSummaryLoadedMsg:
+		delete(m.historicalSummaryLoading, msg.runID)
+		if msg.err != nil || msg.summary == nil {
+			if m.historicalSummaryFailed == nil {
+				m.historicalSummaryFailed = make(map[string]bool)
+			}
+			m.historicalSummaryFailed[msg.runID] = true
+			return m, nil
+		}
+		m.SetHistoricalRunSummary(msg.runID, msg.summary)
+		m.syncHistoricalHUD()
+		return m, nil
+
+	case historicalTelemetryLoadedMsg:
+		delete(m.historicalSamplesLoading, msg.runID)
+		if msg.err != nil {
+			if m.historicalSamplesFailed == nil {
+				m.historicalSamplesFailed = make(map[string]bool)
+			}
+			m.historicalSamplesFailed[msg.runID] = true
+			return m, nil
+		}
+		if m.historicalSamples == nil {
+			m.historicalSamples = make(map[string][]*monitor.TelemetrySample)
+		}
+		m.historicalSamples[msg.runID] = msg.samples
+		m.syncHistoricalHUD()
+		return m, nil
+
 	case historicalLogsLoadedMsg:
+		key := msg.runID + "/" + msg.stepID
 		if msg.err == nil && len(msg.logs) > 0 {
-			m.storeStepLogs(msg.runID+"/"+msg.stepID, msg.logs)
+			delete(m.historicalLogsFailed, key)
+			m.storeStepLogs(key, msg.logs)
 			sel := m.tree.SelectedNode()
 			if sel != nil && sel.ID == msg.stepID && (sel.Parent == nil || sel.Parent.ID == msg.runID) {
-				m.renderAndSetLogs(m.stepLogs[msg.runID+"/"+msg.stepID])
+				m.renderAndSetLogs(m.stepLogs[key])
 				if m.autoFollow {
 					m.viewport.GotoBottom()
 				}
 			}
 		} else if msg.err != nil {
+			if m.historicalLogsFailed == nil {
+				m.historicalLogsFailed = make(map[string]bool)
+			}
+			m.historicalLogsFailed[key] = true
 			sel := m.tree.SelectedNode()
 			if sel != nil && sel.ID == msg.stepID && (sel.Parent == nil || sel.Parent.ID == msg.runID) {
 				m.viewport.SetContent(fmt.Sprintf("Failed to load logs: %v", msg.err))
 			}
 		} else {
+			if m.historicalLogsFailed == nil {
+				m.historicalLogsFailed = make(map[string]bool)
+			}
+			m.historicalLogsFailed[key] = true
 			sel := m.tree.SelectedNode()
 			if sel != nil && sel.ID == msg.stepID && (sel.Parent == nil || sel.Parent.ID == msg.runID) {
 				m.viewport.SetContent(renderStepEmptyState(sel))
@@ -1767,25 +1944,6 @@ func (m *DashboardModel) extractHistoricalSummary(jobNode *TreeNode) *Historical
 		}
 	}
 
-	if m.historyStore != nil {
-		if meta, err := m.historyStore.GetRun(jobNode.ID); err == nil && meta != nil {
-			summary := &HistoricalRunSummary{
-				JobName:        meta.Name,
-				Status:         meta.Status,
-				DurationSec:    meta.DurationSec,
-				Driver:         meta.Driver,
-				Limits:         meta.Limits,
-				PeakCPUPercent: meta.MetricsSummary.PeakCPUPercent,
-				PeakRSSBytes:   meta.MetricsSummary.PeakRSSBytes,
-				TotalNetRx:     meta.MetricsSummary.TotalNetRxBytes,
-				TotalNetTx:     meta.MetricsSummary.TotalNetTxBytes,
-				TotalDiskWrite: meta.MetricsSummary.TotalDiskWrittenBytes,
-			}
-			m.SetHistoricalRunSummary(jobNode.ID, summary)
-			return summary
-		}
-	}
-
 	if jobNode.Data != nil {
 		switch d := jobNode.Data.(type) {
 		case *HistoricalRunSummary:
@@ -1870,6 +2028,7 @@ func (m *DashboardModel) syncHistoricalHUD() {
 		if jobNode != nil {
 			summary := m.extractHistoricalSummary(jobNode)
 			m.telemetry.SetHistoricalRun(summary)
+			m.telemetry.SetHistoricalSamples(m.historicalSamples[jobNode.ID])
 			return
 		}
 	}
@@ -1880,6 +2039,7 @@ func (m *DashboardModel) syncHistoricalHUD() {
 				if job.Status != monitor.StatusRunning && job.Status != monitor.StatusQueued {
 					summary := m.extractHistoricalSummary(jobNode)
 					m.telemetry.SetHistoricalRun(summary)
+					m.telemetry.SetHistoricalSamples(m.historicalSamples[jobNode.ID])
 					return
 				}
 			}
@@ -2419,9 +2579,12 @@ func (m *DashboardModel) handleEvent(ev monitor.Event) tea.Cmd {
 				}
 			}
 			if isSelected || key == m.activeStepID {
-				m.renderAndSetLogs(m.stepLogs[key])
-				if m.autoFollow {
-					m.viewport.GotoBottom()
+				m.logRenderDirty = true
+				if !m.logRenderPending {
+					m.logRenderPending = true
+					return tea.Tick(25*time.Millisecond, func(time.Time) tea.Msg {
+						return logFlushTickMsg{}
+					})
 				}
 			}
 		}
@@ -2877,13 +3040,40 @@ func (m *DashboardModel) updateActiveStepLogs() tea.Cmd {
 		m.updateSizes()
 	}
 	m.syncHistoricalHUD()
+	var cmds []tea.Cmd
 	sel := m.tree.SelectedNode()
 	if sel != nil {
 		m.activeStepID = sel.ID
 
+		// Asynchronously fetch missing historical summary / telemetry samples (never inside View()).
+		if m.historyStore != nil {
+			var histJob *TreeNode
+			if isHistoricalNode(sel) && sel.ID != "historical-runs" {
+				histJob = findHistoricalJobNode(sel)
+			} else if !isHistoricalNode(sel) && sel.ID != "live-runs" && sel.ID != "root" && sel.NodeType != NodeRepo {
+				if jn := findAnyJobNode(sel); jn != nil {
+					if job, ok := jn.Data.(*monitor.JobInfo); ok && job != nil && job.Status != monitor.StatusRunning && job.Status != monitor.StatusQueued {
+						histJob = jn
+					}
+				}
+			}
+			if histJob != nil && histJob.ID != "" {
+				if _, ok := m.historicalSummaries[histJob.ID]; !ok && !m.historicalSummaryLoading[histJob.ID] && !m.historicalSummaryFailed[histJob.ID] {
+					if m.historicalSummaryLoading == nil {
+						m.historicalSummaryLoading = make(map[string]bool)
+					}
+					m.historicalSummaryLoading[histJob.ID] = true
+					cmds = append(cmds, fetchHistoricalSummaryCmd(m.historyStore, histJob.ID))
+				}
+			}
+		}
+		if telemCmd := m.maybeLoadHistoricalTelemetryCmd(); telemCmd != nil {
+			cmds = append(cmds, telemCmd)
+		}
+
 		if sel.NodeType == NodeRepo {
 			m.viewport.SetContent(m.renderRepoState(sel))
-			return nil
+			return tea.Batch(cmds...)
 		}
 
 		var lines []string
@@ -2907,27 +3097,24 @@ func (m *DashboardModel) updateActiveStepLogs() tea.Cmd {
 			if m.autoFollow {
 				m.viewport.GotoBottom()
 			}
-			return nil
+			return tea.Batch(cmds...)
 		}
 
 		// If logs are not in memory, check if this is a historical step
 		if isHistoricalNode(sel) && sel.NodeType == NodeStep && parentJob != nil {
 			jobID := parentJob.ID
 			stepID := sel.ID
-			// In offline mode with a direct history store, read immediately without IPC
-			if m.isOffline && m.historyStore != nil {
-				fetched, _ := m.historyStore.GetStepLogs(jobID, stepID)
-				if len(fetched) > 0 {
-					m.storeStepLogs(jobID+"/"+stepID, fetched)
-					m.renderAndSetLogs(m.stepLogs[jobID+"/"+stepID])
-					if m.autoFollow {
-						m.viewport.GotoBottom()
-					}
-					return nil
+			key := jobID + "/" + stepID
+			if !m.historicalLogsFailed[key] {
+				if m.isOffline && m.historyStore != nil {
+					m.viewport.SetContent("(loading logs...)")
+					cmds = append(cmds, fetchOfflineHistoricalLogsCmd(m.historyStore, jobID, stepID))
+					return tea.Batch(cmds...)
+				} else if m.client != nil {
+					m.viewport.SetContent("(loading logs...)")
+					cmds = append(cmds, fetchHistoricalLogsCmd(m.ctx, m.client, jobID, stepID))
+					return tea.Batch(cmds...)
 				}
-			} else if m.client != nil {
-				m.viewport.SetContent("(loading logs...)")
-				return fetchHistoricalLogsCmd(m.client, jobID, stepID)
 			}
 		}
 
@@ -2937,7 +3124,7 @@ func (m *DashboardModel) updateActiveStepLogs() tea.Cmd {
 			m.viewport.SetContent(renderStepEmptyState(sel))
 		}
 	}
-	return nil
+	return tea.Batch(cmds...)
 }
 
 // View renders the split-pane dashboard or 100% full-screen zoom mode.
@@ -2953,6 +3140,8 @@ func (m *DashboardModel) View() string {
 
 	var content string
 	if m.isZoomed {
+		m.cachedViewportTop = 1
+		m.hasCachedViewportTop = true
 		_, zoomWidth, targetOuterHeight, zoomHeight := m.calcDimensions()
 		_ = targetOuterHeight
 		logContent := m.renderLogViewport(zoomWidth, zoomHeight)
@@ -3011,6 +3200,8 @@ func (m *DashboardModel) View() string {
 		}
 		telemBox := inactiveBorder.Width(rightWidth).Render(telemContent)
 		telemOuterHeight := lipgloss.Height(telemBox)
+		m.cachedViewportTop = telemOuterHeight + 1
+		m.hasCachedViewportTop = true
 
 		sysContent := ""
 		sysOuterHeight := 0
@@ -3372,6 +3563,41 @@ func (m *DashboardModel) formatLogGutter(lineIdx, totalLines int, isActive bool)
 	return logGutterStyle.Render(numStr) + logGutterSep
 }
 
+var (
+	// unsafeANSIPattern matches non-SGR escape sequences:
+	// OSC (\x1b]...\x07|\x1b\\), DCS/SOS/PM/APC (\x1b[PX^_]...\x1b\\),
+	// non-SGR CSI (\x1b\[...[@-ln-~]), and single-char ESC sequences.
+	unsafeANSIPattern = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[PX^_][^\x1b]*(?:\x1b\\|$)|\x1b\[[0-9;?]*[ -/]*[@-ln-~]|\x1b[@-Z\\-_]`)
+)
+
+// sanitizeLogLine permits only SGR styling codes (\x1b[...m) and strips OSC, DCS,
+// non-SGR CSI, and dangerous C0 control characters (preserving tabs).
+func sanitizeLogLine(line string) string {
+	if !strings.ContainsRune(line, '\x1b') {
+		hasCtrl := false
+		for i := 0; i < len(line); i++ {
+			b := line[i]
+			if (b < 0x20 && b != '\t') || b == 0x7f {
+				hasCtrl = true
+				break
+			}
+		}
+		if !hasCtrl {
+			return line
+		}
+	}
+	cleaned := unsafeANSIPattern.ReplaceAllString(line, "")
+	var sb strings.Builder
+	sb.Grow(len(cleaned))
+	for i := 0; i < len(cleaned); i++ {
+		b := cleaned[i]
+		if b == '\x1b' || b == '\t' || (b >= 0x20 && b != 0x7f) {
+			sb.WriteByte(b)
+		}
+	}
+	return sb.String()
+}
+
 func (m *DashboardModel) renderHighlightedLines(lines []string) string {
 	minLine, maxLine := -1, -1
 	if m.isSelecting {
@@ -3389,7 +3615,8 @@ func (m *DashboardModel) renderHighlightedLines(lines []string) string {
 
 	totalLines := len(lines)
 	renderedLines := make([]string, totalLines)
-	for i, line := range lines {
+	for i, rawLine := range lines {
+		line := sanitizeLogLine(rawLine)
 		gutter := m.formatLogGutter(i, totalLines, activeLine == i)
 		gutterWidth := ansi.StringWidth(gutter)
 

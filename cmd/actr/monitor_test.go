@@ -489,13 +489,35 @@ func TestMonitor_OfflineMode_DirectStepLogReading(t *testing.T) {
 	resModel, _ := model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	model = resModel.(*tui.DashboardModel)
 
-	// Navigate to the step node
+	// Navigate to the step node and execute any async tea.Cmd returned by Update.
+	execCmds := func(m *tui.DashboardModel, cmd tea.Cmd) *tui.DashboardModel {
+		if cmd == nil {
+			return m
+		}
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					rm, _ := m.Update(sub())
+					m = rm.(*tui.DashboardModel)
+				}
+			}
+			return m
+		}
+		if msg != nil {
+			rm, _ := m.Update(msg)
+			m = rm.(*tui.DashboardModel)
+		}
+		return m
+	}
+
 	found := false
 	for i := 0; i < 10; i++ {
-		resModel, _ = model.Update(tea.KeyMsg{Type: tea.KeyDown})
-		model = resModel.(*tui.DashboardModel)
-		resModel, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
-		model = resModel.(*tui.DashboardModel)
+		var cmd tea.Cmd
+		resModel, cmd = model.Update(tea.KeyMsg{Type: tea.KeyDown})
+		model = execCmds(resModel.(*tui.DashboardModel), cmd)
+		resModel, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		model = execCmds(resModel.(*tui.DashboardModel), cmd)
 		view := model.View()
 		if strings.Contains(view, "PASS: test offline line 1") && strings.Contains(view, "PASS: test offline line 2") {
 			found = true

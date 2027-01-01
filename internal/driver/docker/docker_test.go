@@ -902,3 +902,16 @@ func TestDriver_PrepareJob_ContainerEnvMerged(t *testing.T) {
 	assert.Contains(t, cli.createdConfig.Env, "FOO=BAR")
 	assert.Contains(t, cli.createdConfig.Env, "BAZ=QUX")
 }
+
+func TestDecodeImagePullStream_HandlesLargeLineOver64KB(t *testing.T) {
+	largeStatus := strings.Repeat("s", 128*1024)
+	stream := fmt.Sprintf(`{"status":%q}`+"\n"+`{"status":"Pull complete"}`+"\n", largeStatus)
+	require.NoError(t, decodeImagePullStream(strings.NewReader(stream)))
+}
+
+func TestShellArgs_OnlyPOSIXGetsDashE(t *testing.T) {
+	assert.Equal(t, []string{"sh", "-e", "/tmp/s.sh"}, driver.ShellArgs("sh", "/tmp/s.sh"))
+	assert.Equal(t, []string{"/bin/bash", "-e", "/tmp/s.sh"}, driver.ShellArgs("/bin/bash", "/tmp/s.sh"))
+	assert.Equal(t, []string{"pwsh", "/tmp/s.sh"}, driver.ShellArgs("pwsh", "/tmp/s.sh"))
+	assert.Equal(t, []string{"python3", "/tmp/s.sh"}, driver.ShellArgs("python3", "/tmp/s.sh"))
+}

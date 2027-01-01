@@ -1,12 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -27,6 +27,77 @@ func ValidateRepoAlias(alias string) error {
 	return nil
 }
 
+// evalSymlinksWithMissingLeaf resolves symlinks for target. When target (or trailing
+// components) do not exist, it resolves the nearest existing ancestor (and follows
+// any dangling symlinks encountered) so containment checks cannot be bypassed by
+// non-existent leaf directories or dangling symlinks.
+func evalSymlinksWithMissingLeaf(target string) (string, error) {
+	const maxSymlinkHops = 40
+	cur := filepath.Clean(target)
+	hops := 0
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			return resolved, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+
+		// Walk up to the nearest path that exists via Lstat (catches dangling symlinks)
+		// or whose parent we can resolve.
+		var tail []string
+		probe := cur
+		followedDangling := false
+		for {
+			info, lerr := os.Lstat(probe)
+			if lerr == nil {
+				if info.Mode()&os.ModeSymlink != 0 {
+					hops++
+					if hops > maxSymlinkHops {
+						return "", fmt.Errorf("too many symlink hops resolving %q", target)
+					}
+					linkTarget, rerr := os.Readlink(probe)
+					if rerr != nil {
+						return "", rerr
+					}
+					if !filepath.IsAbs(linkTarget) {
+						linkTarget = filepath.Join(filepath.Dir(probe), linkTarget)
+					}
+					rejoined := filepath.Clean(linkTarget)
+					for i := len(tail) - 1; i >= 0; i-- {
+						rejoined = filepath.Join(rejoined, tail[i])
+					}
+					cur = rejoined
+					followedDangling = true
+					break
+				}
+				// probe exists and is not a symlink; resolve it and rejoin tail.
+				baseResolved, rerr := filepath.EvalSymlinks(probe)
+				if rerr != nil {
+					return "", rerr
+				}
+				for i := len(tail) - 1; i >= 0; i-- {
+					baseResolved = filepath.Join(baseResolved, tail[i])
+				}
+				return baseResolved, nil
+			}
+			if !errors.Is(lerr, os.ErrNotExist) {
+				return "", lerr
+			}
+			parent := filepath.Dir(probe)
+			if parent == probe {
+				return cur, nil
+			}
+			tail = append(tail, filepath.Base(probe))
+			probe = parent
+		}
+		if !followedDangling {
+			return cur, nil
+		}
+	}
+}
+
 // verifyDirContained checks that targetDir does not escape absBaseDir via traversal or symlinks.
 // Note: Explicit absolute config_dir paths configured by an administrator are trusted.
 func verifyDirContained(absBaseDir, targetDir string) error {
@@ -43,11 +114,13 @@ func verifyDirContained(absBaseDir, targetDir string) error {
 	}
 
 	if evalBase, err := filepath.EvalSymlinks(absBaseDir); err == nil {
-		if evalTarget, err := filepath.EvalSymlinks(absTarget); err == nil {
-			symRel, err := filepath.Rel(evalBase, evalTarget)
-			if err != nil || symRel == ".." || strings.HasPrefix(symRel, ".."+string(filepath.Separator)) || filepath.IsAbs(symRel) {
-				return fmt.Errorf("repo config_dir %q escapes config base directory %q", targetDir, absBaseDir)
-			}
+		evalTarget, err := evalSymlinksWithMissingLeaf(absTarget)
+		if err != nil {
+			return fmt.Errorf("repo config_dir containment check failed: %w", err)
+		}
+		symRel, err := filepath.Rel(evalBase, evalTarget)
+		if err != nil || symRel == ".." || strings.HasPrefix(symRel, ".."+string(filepath.Separator)) || filepath.IsAbs(symRel) {
+			return fmt.Errorf("repo config_dir %q escapes config base directory %q", targetDir, absBaseDir)
 		}
 	}
 	return nil
@@ -69,41 +142,19 @@ type RepoConfig struct {
 	Vault             VaultYAMLConfig  `json:"vault,omitempty" yaml:"vault,omitempty"`
 }
 
+func (l LimitsYAMLConfig) Parse(errPrefix string) (*LimitsConfig, error) {
+	var cpuStr string
+	if l.CPU != nil {
+		cpuStr = fmt.Sprintf("%v", l.CPU)
+	}
+	return parseLimitsFields(cpuStr, l.Memory, l.Pids, l.Timeout, errPrefix)
+}
+
 func (r *RepoConfig) ParseLimits() (*LimitsConfig, error) {
 	if r == nil {
 		return nil, nil
 	}
-	var cpuStr string
-	if r.Limits.CPU != nil {
-		cpuStr = fmt.Sprintf("%v", r.Limits.CPU)
-	}
-	cpu, err := ParseCPU(cpuStr)
-	if err != nil {
-		return nil, fmt.Errorf("parse repo limits cpu: %w", err)
-	}
-	mem, err := ParseMemory(r.Limits.Memory)
-	if err != nil {
-		return nil, fmt.Errorf("parse repo limits memory: %w", err)
-	}
-	if r.Limits.Pids < 0 {
-		return nil, fmt.Errorf("limits pids cannot be negative: %d", r.Limits.Pids)
-	}
-	var timeout time.Duration
-	if strings.TrimSpace(r.Limits.Timeout) != "" {
-		timeout, err = time.ParseDuration(r.Limits.Timeout)
-		if err != nil {
-			return nil, fmt.Errorf("parse repo limits timeout: %w", err)
-		}
-		if timeout < 0 {
-			return nil, fmt.Errorf("limits timeout cannot be negative: %v", timeout)
-		}
-	}
-	return &LimitsConfig{
-		CPU:     cpu,
-		Memory:  mem,
-		Pids:    r.Limits.Pids,
-		Timeout: timeout,
-	}, nil
+	return r.Limits.Parse("parse repo limits")
 }
 
 type GlobalConfig struct {

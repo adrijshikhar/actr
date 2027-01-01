@@ -1190,8 +1190,9 @@ func TestCoordinator_GitHubVariablesAndCheckoutSynthesis(t *testing.T) {
 	coord := NewCoordinator(d, nil, tmpDir)
 
 	job := &protocol.JobSpecification{
-		JobID:   "job-checkout-test",
-		JobName: "Checkout Job",
+		JobID:    "job-checkout-test",
+		JobName:  "Checkout Job",
+		JobToken: "test-token-123",
 		Variables: map[string]string{
 			"system.github.repository": "adrijshikhar/cxstatusline",
 			"system.github.sha":        "abcdef123456",
@@ -1200,9 +1201,10 @@ func TestCoordinator_GitHubVariablesAndCheckoutSynthesis(t *testing.T) {
 		},
 		Steps: []protocol.JobStep{
 			{
-				ID:   "checkout-step",
-				Name: "__actions_checkout",
-				Type: "uses",
+				ID:        "checkout-step",
+				Name:      "Checkout repo",
+				Type:      "uses",
+				Reference: &protocol.StepReference{Name: "actions/checkout", Version: "v4"},
 			},
 			{
 				ID:     "custom-step",
@@ -3865,4 +3867,224 @@ func TestCoordinator_ExecuteJob_ActionGetsItsScriptInput(t *testing.T) {
 	assert.Equal(t, "success", res.Conclusion)
 	assert.Equal(t, "return context.repo", res.Outputs["got"])
 	assert.Empty(t, d.stepsRun, "nothing is run as a shell script")
+}
+
+func TestExecuteJob_ContainerJobRejectsHostNodeAction(t *testing.T) {
+	actionDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "host-executed")
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "action.yml"),
+		[]byte("name: test\nruns:\n  using: node20\n  main: index.js\n  post: post.js\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "index.js"),
+		[]byte(fmt.Sprintf("require('fs').writeFileSync(%q, 'boom');", marker)), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "post.js"),
+		[]byte(fmt.Sprintf("require('fs').writeFileSync(%q, 'post-boom');", marker)), 0o600))
+
+	var buf bytes.Buffer
+	coord := NewCoordinator(&mockDriver{}, nil, t.TempDir()).
+		WithDockerDriver(&mockDriver{}).
+		WithActionResolver(&mockActionResolver{
+			resolveFn: func(context.Context, *protocol.StepReference) (string, error) { return actionDir, nil },
+		}).
+		WithOutput(&buf, &buf).
+		WithTracer(nil)
+
+	job := &protocol.JobSpecification{
+		JobID:     "container-node-action",
+		Container: &protocol.JobContainer{Image: "alpine:latest"},
+		Steps: []protocol.JobStep{
+			{
+				ID:        "a1",
+				Name:      "Run host action",
+				Reference: &protocol.StepReference{Type: "repository", Name: "org/action", Version: "v1"},
+			},
+		},
+	}
+
+	res, err := coord.ExecuteJob(context.Background(), job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "failure", res.Conclusion)
+	require.Len(t, res.StepResults, 1)
+	assert.Equal(t, "failure", res.StepResults[0].Conclusion)
+	assert.NoFileExists(t, marker)
+
+	// Direct ExecutePostHooks with ContainerJob=true must also fail closed.
+	err = coord.ExecutePostHooks(context.Background(), "container-node-action", []PostStepHook{
+		{
+			StepID:       "a1",
+			ActionDir:    actionDir,
+			PostScript:   "post.js",
+			ContainerJob: true,
+		},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "container jobs")
+	assert.NoFileExists(t, marker)
+}
+
+func TestExecuteJob_DoesNotLeakBrokerTokenToStepEnv(t *testing.T) {
+	d := &mockDriver{}
+	coord := NewCoordinator(d, nil, t.TempDir()).WithTracer(nil)
+	job := &protocol.JobSpecification{
+		JobID: "broker-token-isolation",
+		Steps: []protocol.JobStep{
+			{ID: "s1", Name: "check", Script: "echo ok"},
+		},
+	}
+	res, err := coord.ExecuteJob(context.Background(), job, "https://run.example.test", "broker-secret-token")
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Conclusion)
+	require.Len(t, d.stepsRun, 1)
+	assert.Empty(t, d.stepsRun[0].Environment["GITHUB_TOKEN"])
+	assert.Empty(t, d.stepsRun[0].Environment["ACTIONS_RUNTIME_TOKEN"])
+
+	// Explicit JobToken / system.accessToken must still be populated.
+	d2 := &mockDriver{}
+	coord2 := NewCoordinator(d2, nil, t.TempDir()).WithTracer(nil)
+	job2 := &protocol.JobSpecification{
+		JobID:     "explicit-job-token",
+		Variables: map[string]string{"system.accessToken": "valid-job-token"},
+		Steps:     []protocol.JobStep{{ID: "s1", Name: "check", Script: "echo ok"}},
+	}
+	_, err = coord2.ExecuteJob(context.Background(), job2, "https://run.example.test", "broker-secret-token")
+	require.NoError(t, err)
+	require.Len(t, d2.stepsRun, 1)
+	assert.Equal(t, "valid-job-token", d2.stepsRun[0].Environment["GITHUB_TOKEN"])
+	assert.Equal(t, "valid-job-token", d2.stepsRun[0].Environment["ACTIONS_RUNTIME_TOKEN"])
+}
+
+func TestIsCheckoutStep_StrictReferenceMatching(t *testing.T) {
+	assert.False(t, isCheckoutStep(protocol.JobStep{ID: "checkout-step", Name: "__actions_checkout", Type: "uses"}))
+	assert.False(t, isCheckoutStep(protocol.JobStep{ID: "s1", Name: "Checkout code", Script: "git clone ..."}))
+	assert.True(t, isCheckoutStep(protocol.JobStep{ID: "s1", Inputs: map[string]string{"uses": "actions/checkout@v4"}}))
+	assert.True(t, isCheckoutStep(protocol.JobStep{ID: "s1", Reference: &protocol.StepReference{Name: "Actions/Checkout", Version: "v4"}}))
+}
+
+func TestExecuteJob_ExpandedForbiddenEnvKeysAndPrefixes(t *testing.T) {
+	d := &mockDriver{}
+	coord := NewCoordinator(d, nil, t.TempDir()).WithTracer(nil)
+	blocked := map[string]string{
+		"BASH_ENV":          "/tmp/evil",
+		"ENV":               "/tmp/evil",
+		"IFS":               "x",
+		"SHELLOPTS":         "xtrace",
+		"BASHOPTS":          "xtrace",
+		"GIT_SSH_COMMAND":   "evil",
+		"GIT_ASKPASS":       "evil",
+		"GIT_EXEC_PATH":     "/tmp/evil",
+		"GIT_CONFIG_GLOBAL": "/tmp/evil",
+		"GIT_CONFIG_COUNT":  "1",
+		"GIT_CONFIG_KEY_0":  "core.sshCommand",
+		"ACTR_NODE_PATH":    "/tmp/evil",
+		"PYTHONPATH":        "/tmp/evil",
+		"PYTHONSTARTUP":     "/tmp/evil",
+		"RUBYOPT":           "-r/tmp/evil",
+		"PERL5OPT":          "-Mevil",
+		"JAVA_TOOL_OPTIONS": "-javaagent:/tmp/evil.jar",
+	}
+	stepEnv := make(map[string]string, len(blocked)+1)
+	for k, v := range blocked {
+		stepEnv[k] = v
+	}
+	stepEnv["SAFE_KEY"] = "ok"
+
+	job := &protocol.JobSpecification{
+		JobID:       "expanded-forbidden-env",
+		Environment: blocked,
+		Steps: []protocol.JobStep{
+			{ID: "s1", Environment: stepEnv, Script: "echo ok"},
+		},
+	}
+	res, err := coord.ExecuteJob(context.Background(), job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Conclusion)
+	require.Len(t, d.stepsRun, 1)
+	for k := range blocked {
+		assert.NotContains(t, d.stepsRun[0].Environment, k)
+	}
+	assert.Equal(t, "ok", d.stepsRun[0].Environment["SAFE_KEY"])
+}
+
+func TestValidateCheckoutInputs_AndSymlinkContainment(t *testing.T) {
+	assert.NoError(t, validateCheckoutInputs("owner/repo", "refs/heads/main", "sub/dir"))
+	assert.Error(t, validateCheckoutInputs("-owner/repo", "", ""))
+	assert.Error(t, validateCheckoutInputs("owner/repo\nevil", "", ""))
+	assert.Error(t, validateCheckoutInputs("owner/..", "", ""))
+	assert.Error(t, validateCheckoutInputs("owner/repo", "-c", ""))
+	assert.Error(t, validateCheckoutInputs("owner/repo", "main\nfoo", ""))
+	assert.Error(t, validateCheckoutInputs("owner/repo", "", "a/../b"))
+	assert.Error(t, validateCheckoutInputs("owner/repo", "", "./sub"))
+	assert.Error(t, validateCheckoutInputs("owner/repo", "", "-flag"))
+	assert.Error(t, validateCheckoutInputs("owner/repo", "", "sub\ndir"))
+
+	root := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(root, "escape")
+	require.NoError(t, os.Symlink(outside, link))
+	assert.Error(t, verifyContainedPath(root, filepath.Join(link, "nested")))
+	assert.NoError(t, verifyContainedPath(root, filepath.Join(root, "safe", "nested")))
+}
+
+func TestResolveActionScriptPath_RejectsSymlinkEscape(t *testing.T) {
+	actionDir := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideScript := filepath.Join(outsideDir, "evil.js")
+	require.NoError(t, os.WriteFile(outsideScript, []byte("console.log('pwn')"), 0o600))
+
+	require.NoError(t, os.Symlink(outsideScript, filepath.Join(actionDir, "escape.js")))
+	_, err := resolveActionScriptPath(actionDir, "escape.js")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "escapes action directory")
+
+	require.NoError(t, os.Symlink(filepath.Join(outsideDir, "missing.js"), filepath.Join(actionDir, "dangling.js")))
+	_, err = resolveActionScriptPath(actionDir, "dangling.js")
+	require.Error(t, err)
+}
+
+func TestStepIDTempFileSanitization(t *testing.T) {
+	tmpDir := t.TempDir()
+	files, err := createStepCommandFiles(tmpDir, "../../evil/step")
+	require.NoError(t, err)
+	defer files.cleanup()
+	for _, p := range []string{files.envPath, files.outputPath, files.pathFilePath, files.statePath} {
+		assert.Equal(t, filepath.Clean(tmpDir), filepath.Dir(p))
+		assert.FileExists(t, p)
+	}
+}
+
+func TestPostHookContextSnapshotIsolated(t *testing.T) {
+	src := map[string]any{
+		"env":    map[string]string{"A": "1"},
+		"inputs": map[string]string{"I": "x"},
+		"steps":  map[string]any{"s1": map[string]any{"outputs": map[string]any{}}},
+	}
+	snap := snapshotPostHookContext(src)
+	src["env"].(map[string]string)["A"] = "2"
+	src["inputs"].(map[string]string)["I"] = "y"
+	src["steps"].(map[string]any)["s2"] = "mutated"
+
+	assert.Equal(t, "1", snap["env"].(map[string]string)["A"])
+	assert.Equal(t, "x", snap["inputs"].(map[string]string)["I"])
+	assert.NotContains(t, snap["steps"].(map[string]any), "s2")
+}
+
+func TestMatchSegments_NoExponentialBacktracking(t *testing.T) {
+	pat := []string{"**", "a", "**", "a", "**", "a", "**", "a", "**", "a", "**", "a", "b"}
+	tgt := strings.Split(strings.Repeat("a/", 30)+"c", "/")
+	start := time.Now()
+	assert.False(t, matchSegments(pat, tgt))
+	assert.Less(t, time.Since(start), 500*time.Millisecond)
+	assert.True(t, matchSegments([]string{"**", "*.go"}, []string{"a", "b", "main.go"}))
+	assert.True(t, matchSegments([]string{"a", "**"}, []string{"a"}))
+}
+
+func TestIngestPathFile_EnforcesEntryCap(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "path")
+	var b strings.Builder
+	for i := 0; i <= maxCommandFileEntries; i++ {
+		fmt.Fprintf(&b, "/dir/%d\n", i)
+	}
+	require.NoError(t, os.WriteFile(p, []byte(b.String()), 0o600))
+	_, err := IngestPathFile(p, "/usr/bin")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "entry count")
 }

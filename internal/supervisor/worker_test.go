@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -667,5 +668,41 @@ func TestRepoWorker_CamelCaseJobRequestReference(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for AcquireJob")
+	}
+}
+
+func TestRepoWorker_DispatchJob_AckFailureSkipsAcquire(t *testing.T) {
+	rm, err := NewResourceManager(1)
+	if err != nil {
+		t.Fatalf("NewResourceManager: %v", err)
+	}
+	w, err := NewRepoWorker("test-ack", config.RepoConfig{Driver: "host"}, rm, nil)
+	if err != nil {
+		t.Fatalf("NewRepoWorker: %v", err)
+	}
+	defer func() { _ = w.Close() }()
+
+	ackErr := errors.New("broker ack failed")
+	broker := &mockBrokerClient{
+		ackFn: func(ctx context.Context, id string) error {
+			return ackErr
+		},
+	}
+	acquireCalled := false
+	runCli := &mockRunServiceClient{
+		acquireFn: func(ctx context.Context, runServiceURL, runnerRequestID, billingOwnerID, token string) (*protocol.JobSpecification, error) {
+			acquireCalled = true
+			return nil, nil
+		},
+	}
+	w.SetBrokerClient(broker)
+	w.SetRunServiceClient(runCli)
+
+	err = w.dispatchJob(context.Background(), protocol.JobRequestReference{RunnerRequestID: "req-1"})
+	if !errors.Is(err, ackErr) {
+		t.Fatalf("expected ack error %v, got %v", ackErr, err)
+	}
+	if acquireCalled {
+		t.Fatal("AcquireJob must not run when AcknowledgeMessage fails")
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/driver"
 	"github.com/adrijshikhar/actr/internal/history"
+	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
 	"github.com/spf13/cobra"
 )
@@ -1259,5 +1260,59 @@ func TestResolveConfigDir_HonorsACTRConfigDirOverCWD(t *testing.T) {
 	resolvedWithFlag := resolveConfigDir(flagDir, true)
 	if resolvedWithFlag != flagDir {
 		t.Fatalf("expected resolveConfigDir with explicit flag to return %q, got %q", flagDir, resolvedWithFlag)
+	}
+}
+
+type tokenCapturingRunServiceClient struct {
+	jobSpec       *protocol.JobSpecification
+	completeToken string
+}
+
+func (c *tokenCapturingRunServiceClient) AcquireJob(ctx context.Context, runServiceURL, requestID, billingOwnerID, token string) (*protocol.JobSpecification, error) {
+	return c.jobSpec, nil
+}
+
+func (c *tokenCapturingRunServiceClient) CompleteJob(ctx context.Context, runServiceURL, token string, req *protocol.CompleteJobRequest) error {
+	c.completeToken = token
+	return nil
+}
+
+type tokenCapturingCoordinator struct {
+	token string
+}
+
+func (c *tokenCapturingCoordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecification, runServiceURL, token string) (*protocol.CompleteJobRequest, error) {
+	c.token = token
+	return &protocol.CompleteJobRequest{PlanID: job.PlanID, JobID: job.JobID, Conclusion: "success"}, nil
+}
+
+func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
+	rs := &tokenCapturingRunServiceClient{
+		jobSpec: &protocol.JobSpecification{JobID: "j1", PlanID: "p1"},
+	}
+	coord := &tokenCapturingCoordinator{}
+	ok, err := executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true)
+	if err != nil || !ok {
+		t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
+	}
+	if coord.token != "" {
+		t.Fatalf("expected empty job token passed to coordinator, got %q", coord.token)
+	}
+	if rs.completeToken != "broker-auth-tok" {
+		t.Fatalf("expected CompleteJob to retain broker token fallback, got %q", rs.completeToken)
+	}
+
+	// Explicit system.accessToken still forwarded.
+	rs.jobSpec = &protocol.JobSpecification{
+		JobID:     "j2",
+		PlanID:    "p2",
+		Variables: map[string]string{"system.accessToken": "job-access-tok"},
+	}
+	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true)
+	if err != nil || !ok {
+		t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
+	}
+	if coord.token != "job-access-tok" {
+		t.Fatalf("expected explicit job token, got %q", coord.token)
 	}
 }

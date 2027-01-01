@@ -31,16 +31,25 @@ const (
 	ansiBlue   = "\033[1;34m"
 )
 
+const (
+	maxSecretMasks     = 10000
+	maxLineBufferBytes = 1024 * 1024 // 1 MiB
+)
+
 // SecretMasker maintains a thread-safe list of sensitive values and redacts them with ***.
 type SecretMasker struct {
-	mu    sync.RWMutex
-	masks []string
+	mu       sync.RWMutex
+	masks    []string
+	maskSet  map[string]struct{}
+	replacer *strings.Replacer
+	dirty    bool
 }
 
 // NewSecretMasker creates a new SecretMasker.
 func NewSecretMasker() *SecretMasker {
 	return &SecretMasker{
-		masks: make([]string, 0),
+		masks:   make([]string, 0),
+		maskSet: make(map[string]struct{}),
 	}
 }
 
@@ -62,16 +71,27 @@ func (sm *SecretMasker) AddMask(secret string) {
 	}
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	for _, m := range sm.masks {
-		if m == secret {
-			return
+	if sm.maskSet == nil {
+		sm.maskSet = make(map[string]struct{}, len(sm.masks))
+		for _, m := range sm.masks {
+			sm.maskSet[m] = struct{}{}
 		}
 	}
-	sm.masks = append(sm.masks, secret)
-	// Sort longer masks first to prevent partial redactions when one secret is a substring of another.
-	sort.Slice(sm.masks, func(i, j int) bool {
-		return len(sm.masks[i]) > len(sm.masks[j])
+	if _, exists := sm.maskSet[secret]; exists {
+		return
+	}
+	if len(sm.masks) >= maxSecretMasks {
+		return
+	}
+	// Insert in descending-length order to prevent partial redactions when one secret is a substring of another.
+	idx := sort.Search(len(sm.masks), func(i int) bool {
+		return len(sm.masks[i]) <= len(secret)
 	})
+	sm.masks = append(sm.masks, "")
+	copy(sm.masks[idx+1:], sm.masks[idx:])
+	sm.masks[idx] = secret
+	sm.maskSet[secret] = struct{}{}
+	sm.dirty = true
 }
 
 // Mask replaces all occurrences of registered secrets with ***.
@@ -80,14 +100,32 @@ func (sm *SecretMasker) Mask(s string) string {
 		return s
 	}
 	sm.mu.RLock()
-	defer sm.mu.RUnlock()
 	if len(sm.masks) == 0 {
+		sm.mu.RUnlock()
 		return s
 	}
-	for _, m := range sm.masks {
-		s = strings.ReplaceAll(s, m, "***")
+	replacer := sm.replacer
+	dirty := sm.dirty
+	sm.mu.RUnlock()
+
+	if dirty || replacer == nil {
+		sm.mu.Lock()
+		if len(sm.masks) == 0 {
+			sm.mu.Unlock()
+			return s
+		}
+		if sm.dirty || sm.replacer == nil {
+			oldNew := make([]string, 0, len(sm.masks)*2)
+			for _, m := range sm.masks {
+				oldNew = append(oldNew, m, "***")
+			}
+			sm.replacer = strings.NewReplacer(oldNew...)
+			sm.dirty = false
+		}
+		replacer = sm.replacer
+		sm.mu.Unlock()
 	}
-	return s
+	return replacer.Replace(s)
 }
 
 // Masks returns a copy of registered secret masks.
@@ -334,6 +372,7 @@ func (sw *StepWriter) WithCallback(onLine func(string)) *StepWriter {
 }
 
 // Write processes input bytes, splitting on newlines and formatting complete lines.
+// Lines exceeding maxLineBufferBytes are flushed in bounded chunks to prevent unbounded memory growth.
 func (sw *StepWriter) Write(p []byte) (n int, err error) {
 	if sw == nil {
 		return 0, nil
@@ -345,18 +384,73 @@ func (sw *StepWriter) Write(p []byte) (n int, err error) {
 	for len(p) > 0 {
 		idx := bytes.IndexByte(p, '\n')
 		if idx == -1 {
-			sw.buf.Write(p)
+			sw.writePartialBounded(p)
 			break
 		}
 
-		sw.buf.Write(p[:idx])
-		line := sw.buf.String()
-		sw.buf.Reset()
-		sw.writeFormattedLine(line)
+		if sw.buf.Len()+idx > maxLineBufferBytes {
+			sw.writePartialBounded(p[:idx])
+			if sw.buf.Len() > 0 {
+				line := sw.buf.String()
+				sw.buf.Reset()
+				sw.writeFormattedLine(line)
+			}
+		} else {
+			sw.buf.Write(p[:idx])
+			line := sw.buf.String()
+			sw.buf.Reset()
+			sw.writeFormattedLine(line)
+		}
 
 		p = p[idx+1:]
 	}
 	return n, nil
+}
+
+func (sw *StepWriter) writePartialBounded(p []byte) {
+	for len(p) > 0 {
+		avail := maxLineBufferBytes - sw.buf.Len()
+		if avail <= 0 {
+			sw.flushBoundedChunk()
+			continue
+		}
+		if len(p) < avail {
+			sw.buf.Write(p)
+			return
+		}
+		sw.buf.Write(p[:avail])
+		p = p[avail:]
+		sw.flushBoundedChunk()
+	}
+}
+
+func (sw *StepWriter) flushBoundedChunk() {
+	data := sw.buf.Bytes()
+	if len(data) == 0 {
+		return
+	}
+	// Prefer splitting at whitespace inside the trailing 4 KiB so tokens aren't split mid-secret.
+	splitAt := len(data)
+	searchStart := 0
+	if len(data) > 4096 {
+		searchStart = len(data) - 4096
+	}
+	for i := len(data) - 1; i >= searchStart; i-- {
+		if data[i] == ' ' || data[i] == '\t' || data[i] == '\r' {
+			splitAt = i + 1
+			break
+		}
+	}
+	if splitAt <= 0 {
+		splitAt = len(data)
+	}
+	line := string(data[:splitAt])
+	tail := append([]byte(nil), data[splitAt:]...)
+	sw.buf.Reset()
+	if len(tail) > 0 {
+		sw.buf.Write(tail)
+	}
+	sw.writeFormattedLine(line)
 }
 
 // Flush writes any remaining buffered line content.

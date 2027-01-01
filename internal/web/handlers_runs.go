@@ -8,6 +8,12 @@ import (
 	"strings"
 
 	"github.com/adrijshikhar/actr/internal/history"
+	"github.com/adrijshikhar/actr/internal/logger"
+)
+
+const (
+	defaultRunLogMaxLines = 5000
+	hardMaxRunLogLines    = 20000
 )
 
 // RunsListResponse is the response payload for GET /api/runs.
@@ -20,7 +26,8 @@ type RunsListResponse struct {
 
 // LogsResponse is the response payload for GET /api/runs/{id}/logs.
 type LogsResponse struct {
-	Logs []string `json:"logs"`
+	Logs      []string `json:"logs"`
+	Truncated bool     `json:"truncated,omitempty"`
 }
 
 // handleRuns returns a paginated and filtered list of runs.
@@ -58,7 +65,8 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 
 	runs, total, err := s.cfg.RunStore.GetRuns(r.Context(), limit, offset, repo, status, q)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		logger.Error("web: failed to list runs", "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to list runs")
 		return
 	}
 
@@ -93,6 +101,7 @@ func (s *Server) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "run not found")
 			return
 		}
+		logger.Error("web: failed to get run", "run_id", id, "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to get run")
 		return
 	}
@@ -134,6 +143,7 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "run not found")
 			return
 		}
+		logger.Error("web: failed to get run for logs", "run_id", id, "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to get run")
 		return
 	}
@@ -144,18 +154,41 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 
 	stepID := r.URL.Query().Get("step_id")
 	var rawLogs []string
+	var truncated bool
 
 	if stepID != "" {
 		lines, err := s.cfg.RunStore.GetStepLogs(r.Context(), id, stepID)
 		if err != nil {
+			logger.Error("web: failed to get step logs", "run_id", id, "step_id", stepID, "error", err)
 			writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
 			return
 		}
 		rawLogs = lines
 	} else {
-		// Aggregate logs across all steps
+		maxLines := defaultRunLogMaxLines
+		if mStr := r.URL.Query().Get("max_lines"); mStr != "" {
+			if parsed, err := strconv.Atoi(mStr); err == nil && parsed > 0 {
+				maxLines = parsed
+			}
+		}
+		if maxLines > hardMaxRunLogLines {
+			maxLines = hardMaxRunLogLines
+		}
+
+		offset := 0
+		if oStr := r.URL.Query().Get("offset"); oStr != "" {
+			if parsed, err := strconv.Atoi(oStr); err == nil && parsed > 0 {
+				offset = parsed
+			}
+		}
+
+		tailParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tail")))
+		tail := tailParam == "true" || tailParam == "1"
+
+		// Aggregate logs across all steps with bounded memory
 		steps, err := s.cfg.RunStore.GetRunSteps(r.Context(), id)
 		if err != nil {
+			logger.Error("web: failed to get run steps", "run_id", id, "error", err)
 			writeJSONError(w, http.StatusInternalServerError, "failed to get run steps")
 			return
 		}
@@ -163,17 +196,43 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 			steps = run.Steps
 		}
 
+		seen := 0
 		for _, st := range steps {
 			if st == nil {
 				continue
 			}
 			lines, err := s.cfg.RunStore.GetStepLogs(r.Context(), id, st.ID)
 			if err != nil {
+				logger.Error("web: failed to get step logs", "run_id", id, "step_id", st.ID, "error", err)
 				writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
 				return
 			}
-			if len(lines) > 0 {
+			if len(lines) == 0 {
+				continue
+			}
+			if tail {
 				rawLogs = append(rawLogs, lines...)
+				if len(rawLogs) > maxLines {
+					truncated = true
+					rawLogs = rawLogs[len(rawLogs)-maxLines:]
+				}
+				continue
+			}
+			for _, line := range lines {
+				if seen < offset {
+					seen++
+					continue
+				}
+				if len(rawLogs) < maxLines {
+					rawLogs = append(rawLogs, line)
+					seen++
+				} else {
+					truncated = true
+					break
+				}
+			}
+			if truncated {
+				break
 			}
 		}
 	}
@@ -192,6 +251,7 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, LogsResponse{
-		Logs: logs,
+		Logs:      logs,
+		Truncated: truncated,
 	})
 }

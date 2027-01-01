@@ -53,6 +53,11 @@ jobs:
             exit 1
           fi
 
+          if ! [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: Invalid tag format: '$TAG'" >&2
+            exit 1
+          fi
+
           if [[ "$TAG" != v* ]]; then
             TAG="v${TAG}"
           fi
@@ -94,10 +99,11 @@ jobs:
             curl -fSL -o "$ARCHIVE" "${BASE_URL}/${ARCHIVE}"
 
             COMPUTED_SHA=$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')
-            EXPECTED_SHA=$(grep "$ARCHIVE" checksums.txt | awk '{print $1}')
+            EXPECTED_SHA=$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*"f {print $1}' checksums.txt)
+            MATCH_COUNT=$(printf '%s\n' "$EXPECTED_SHA" | awk 'NF{c++} END{print c+0}')
 
-            if [ -z "$EXPECTED_SHA" ]; then
-              echo "Error: No checksum found in checksums.txt for $ARCHIVE" >&2
+            if [ "$MATCH_COUNT" -ne 1 ] || [ -z "$EXPECTED_SHA" ]; then
+              echo "Error: Expected exactly 1 checksum in checksums.txt for $ARCHIVE (found $MATCH_COUNT)" >&2
               exit 1
             fi
 
@@ -113,11 +119,12 @@ jobs:
           done
 
       - name: Checkout Homebrew Tap
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: 'adrijshikhar/homebrew-tap'
           token: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
           path: tap
+          persist-credentials: false
 
       - name: Update Cask Definition
         env:
@@ -199,7 +206,11 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes detected in tap definition, skipping push."
           else
+            if [ -z "$TAP_TOKEN" ]; then
+              echo "Error: HOMEBREW_TAP_TOKEN / HOMEBREW_TAP_GITHUB_TOKEN is required to push tap updates." >&2
+              exit 1
+            fi
             git commit -m "feat(actr): update to ${VERSION} (verified & audited)"
-            git remote set-url origin "https://x-access-token:${TAP_TOKEN}@github.com/adrijshikhar/homebrew-tap.git"
-            git push origin main
+            AUTH_HEADER=$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push origin main
           fi

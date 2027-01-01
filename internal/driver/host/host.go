@@ -83,7 +83,7 @@ func (d *Driver) PrepareJob(ctx context.Context, job *driver.JobContext) error {
 		}
 	}
 	if job.TempDir != "" {
-		if err := os.MkdirAll(job.TempDir, 0755); err != nil {
+		if err := os.MkdirAll(job.TempDir, 0o700); err != nil {
 			return fmt.Errorf("prepare temp dir: %w", err)
 		}
 	}
@@ -111,19 +111,34 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 	scriptDir := absWorkDir
 	if rt, ok := step.Environment["RUNNER_TEMP"]; ok && strings.TrimSpace(rt) != "" {
 		if absRT, err := filepath.Abs(rt); err == nil {
-			_ = os.MkdirAll(absRT, 0o755)
+			if mkErr := os.MkdirAll(absRT, 0o700); mkErr != nil {
+				return nil, fmt.Errorf("create runner temp directory: %w", mkErr)
+			}
 			scriptDir = absRT
 		}
 	} else if osTemp := os.TempDir(); osTemp != "" {
 		scriptDir = osTemp
 	}
 
-	cleanStepID := strings.ReplaceAll(strings.ReplaceAll(step.ID, "/", "_"), "\\", "_")
-	absScriptFile := filepath.Join(scriptDir, fmt.Sprintf("step_%s_%d.sh", cleanStepID, time.Now().UnixNano()))
-	if err := os.WriteFile(absScriptFile, []byte(step.Script), 0o755); err != nil {
+	cleanStepID := driver.SanitizeFileComponent(step.ID, "step")
+	scriptFile, err := os.CreateTemp(scriptDir, fmt.Sprintf("step_%s_*.sh", cleanStepID))
+	if err != nil {
+		return nil, fmt.Errorf("create script file: %w", err)
+	}
+	absScriptFile := scriptFile.Name()
+	defer func() { _ = os.Remove(absScriptFile) }()
+
+	if err := scriptFile.Chmod(0o700); err != nil {
+		_ = scriptFile.Close()
+		return nil, fmt.Errorf("chmod script file: %w", err)
+	}
+	if _, err := scriptFile.WriteString(step.Script); err != nil {
+		_ = scriptFile.Close()
 		return nil, fmt.Errorf("write script file: %w", err)
 	}
-	defer func() { _ = os.Remove(absScriptFile) }()
+	if err := scriptFile.Close(); err != nil {
+		return nil, fmt.Errorf("close script file: %w", err)
+	}
 
 	shell := step.Shell
 	if shell == "" {
@@ -141,7 +156,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 	}
 
 	// Environment layering
-	cmd.Env = sanitizeHostEnviron(os.Environ())
+	cmd.Env = driver.SanitizeHostEnvironment(os.Environ())
 	for k, v := range step.Environment {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
 	}
@@ -163,10 +178,14 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		cleanupLimits func()
 		cleanupOnce   sync.Once
 	)
-	if limiter != nil && limits != nil {
+	if limiter != nil && limits != nil && cmd.Process != nil {
 		rawCleanup, applyErr := limiter.Apply(ctx, cmd.Process.Pid, limits)
 		if applyErr != nil {
-			logger.Warn("failed to apply host process limits", "pid", cmd.Process.Pid, "error", applyErr)
+			if errors.Is(applyErr, syscall.ESRCH) || errors.Is(applyErr, os.ErrProcessDone) {
+				logger.Debug("process exited before host limits could be applied", "pid", cmd.Process.Pid, "error", applyErr)
+			} else {
+				logger.Warn("failed to apply host process limits", "pid", cmd.Process.Pid, "error", applyErr)
+			}
 		}
 		if rawCleanup != nil {
 			cleanupLimits = func() {
@@ -234,34 +253,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 }
 
 func sanitizeHostEnviron(env []string) []string {
-	sanitized := make([]string, 0, len(env))
-	for _, kv := range env {
-		idx := strings.IndexByte(kv, '=')
-		if idx == -1 {
-			continue
-		}
-		key := kv[:idx]
-		if isBlockedHostEnv(key) {
-			continue
-		}
-		sanitized = append(sanitized, kv)
-	}
-	return sanitized
-}
-
-func isBlockedHostEnv(key string) bool {
-	upper := strings.ToUpper(key)
-	if strings.HasPrefix(upper, "AWS_") ||
-		strings.HasPrefix(upper, "LD_") ||
-		strings.HasPrefix(upper, "DYLD_") {
-		return true
-	}
-	switch upper {
-	case "GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK", "NODE_OPTIONS", "HOMEBREW_GITHUB_API_TOKEN":
-		return true
-	default:
-		return false
-	}
+	return driver.SanitizeHostEnvironment(env)
 }
 
 // CleanupJob terminates any job-level state and clears current limits.

@@ -2,7 +2,6 @@ package history
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +21,31 @@ type stepStats struct {
 	lines atomic.Int64
 }
 
+type stepWriter struct {
+	file *os.File
+	buf  *bufio.Writer
+}
+
+func (s *DiskStore) flushStepWriterLocked(key string) error {
+	val, ok := s.stepWriters.Load(key)
+	if !ok {
+		return nil
+	}
+	sw := val.(*stepWriter)
+	return sw.buf.Flush()
+}
+
+func (s *DiskStore) closeStepWriterLocked(key string) error {
+	val, ok := s.stepWriters.LoadAndDelete(key)
+	if !ok {
+		return nil
+	}
+	sw := val.(*stepWriter)
+	flushErr := sw.buf.Flush()
+	closeErr := sw.file.Close()
+	return errors.Join(flushErr, closeErr)
+}
+
 // acquireStepLock returns and locks the active per-step RWMutex for key.
 // It retries if the lock was deleted from s.stepLocks while waiting.
 func (s *DiskStore) acquireStepLock(key string) *sync.RWMutex {
@@ -33,20 +57,6 @@ func (s *DiskStore) acquireStepLock(key string) *sync.RWMutex {
 			return lock
 		}
 		lock.Unlock()
-	}
-}
-
-// acquireStepRLock returns and read-locks the active per-step RWMutex for key.
-// It retries if the lock was deleted from s.stepLocks while waiting.
-func (s *DiskStore) acquireStepRLock(key string) *sync.RWMutex {
-	for {
-		val, _ := s.stepLocks.LoadOrStore(key, &sync.RWMutex{})
-		lock := val.(*sync.RWMutex)
-		lock.RLock()
-		if cur, ok := s.stepLocks.Load(key); ok && cur == lock {
-			return lock
-		}
-		lock.RUnlock()
 	}
 }
 
@@ -73,23 +83,33 @@ func (s *DiskStore) AppendStepLog(jobID, stepID, line string) error {
 	lock := s.acquireStepLock(key)
 	defer lock.Unlock()
 
-	stepsDir := filepath.Dir(logPath)
-	if err := os.MkdirAll(stepsDir, 0700); err != nil {
-		return fmt.Errorf("failed to create steps directory %s: %w", stepsDir, err)
+	var sw *stepWriter
+	if val, ok := s.stepWriters.Load(key); ok {
+		sw = val.(*stepWriter)
+	} else {
+		stepsDir := filepath.Dir(logPath)
+		if err := os.MkdirAll(stepsDir, 0700); err != nil {
+			return fmt.Errorf("failed to create steps directory %s: %w", stepsDir, err)
+		}
+
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			return fmt.Errorf("failed to open step log file %s: %w", logPath, err)
+		}
+		sw = &stepWriter{
+			file: f,
+			buf:  bufio.NewWriterSize(f, 32*1024),
+		}
+		s.stepWriters.Store(key, sw)
 	}
 
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		return fmt.Errorf("failed to open step log file %s: %w", logPath, err)
-	}
-
-	if _, err := f.WriteString(line); err != nil {
-		_ = f.Close()
+	if _, err := sw.buf.WriteString(line); err != nil {
+		_ = s.closeStepWriterLocked(key)
 		return fmt.Errorf("failed to write to step log file %s: %w", logPath, err)
 	}
-
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("failed to close step log file %s: %w", logPath, err)
+	if err := sw.buf.Flush(); err != nil {
+		_ = s.closeStepWriterLocked(key)
+		return fmt.Errorf("failed to flush step log file %s: %w", logPath, err)
 	}
 	// In-memory tracking of step line counts and byte counts during streaming
 	val, _ := s.stepStats.LoadOrStore(key, &stepStats{})
@@ -129,6 +149,7 @@ func (s *DiskStore) FinishStep(jobID, stepID, conclusion string, exitCode int, f
 	// and ensure any in-flight append completes before flushing stats and deleting the lock.
 	lock := s.acquireStepLock(key)
 	defer func() {
+		_ = s.closeStepWriterLocked(key)
 		s.stepLocks.Delete(key)
 		lock.Unlock()
 	}()
@@ -205,38 +226,69 @@ func (s *DiskStore) FinishStep(jobID, stepID, conclusion string, exitCode int, f
 // GetStepLogs returns all lines from <baseDir>/<jobID>/steps/<stepID>.log preserving ANSI escape sequences.
 // If the step log file does not exist, an empty slice and nil error are returned.
 func (s *DiskStore) GetStepLogs(jobID, stepID string) ([]string, error) {
+	return s.GetStepLogsTail(jobID, stepID, 0)
+}
+
+// GetStepLogsTail returns up to the last maxLines lines from <baseDir>/<jobID>/steps/<stepID>.log.
+// When maxLines <= 0, all lines are returned.
+func (s *DiskStore) GetStepLogsTail(jobID, stepID string, maxLines int) ([]string, error) {
 	logPath, err := s.stepLogPath(jobID, stepID)
 	if err != nil {
 		return nil, fmt.Errorf("invalid job or step ID: %w", err)
 	}
 
-	lock := s.acquireStepRLock(jobID + "/" + stepID)
-	defer lock.RUnlock()
+	key := jobID + "/" + stepID
+	lock := s.acquireStepLock(key)
+	defer lock.Unlock()
 
-	data, err := os.ReadFile(logPath)
+	if err := s.flushStepWriterLocked(key); err != nil {
+		return nil, fmt.Errorf("failed to flush step log writer %s: %w", key, err)
+	}
+
+	f, err := os.Open(logPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []string{}, nil
 		}
-		return nil, fmt.Errorf("failed to read step log file %s: %w", logPath, err)
+		return nil, fmt.Errorf("failed to open step log file %s: %w", logPath, err)
 	}
+	defer func() { _ = f.Close() }()
 
-	if len(data) == 0 {
-		return []string{}, nil
-	}
-
-	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner := bufio.NewScanner(f)
 	buf := make([]byte, 64*1024)
 	scanner.Buffer(buf, 10*1024*1024)
-	lines := make([]string, 0)
+	if maxLines <= 0 {
+		lines := make([]string, 0)
+		for scanner.Scan() {
+			lines = append(lines, scanner.Text())
+		}
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("failed to scan step log file %s: %w", logPath, err)
+		}
+		return lines, nil
+	}
+
+	ring := make([]string, maxLines)
+	count := 0
+	head := 0
 	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
+		ring[head] = scanner.Text()
+		head = (head + 1) % maxLines
+		count++
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("failed to scan step log file %s: %w", logPath, err)
 	}
-
-	return lines, nil
+	if count == 0 {
+		return []string{}, nil
+	}
+	if count < maxLines {
+		return ring[:count], nil
+	}
+	out := make([]string, maxLines)
+	copy(out, ring[head:])
+	copy(out[maxLines-head:], ring[:head])
+	return out, nil
 }
 
 // GetStepLogReader returns a readable stream for <baseDir>/<jobID>/steps/<stepID>.log.
@@ -247,9 +299,19 @@ func (s *DiskStore) GetStepLogReader(jobID, stepID string) (io.ReadCloser, error
 		return nil, fmt.Errorf("invalid job or step ID: %w", err)
 	}
 
-	f, err := os.Open(logPath)
-	if err != nil {
-		return nil, err
+	key := jobID + "/" + stepID
+	lock := s.acquireStepLock(key)
+	flushErr := s.flushStepWriterLocked(key)
+	f, openErr := os.Open(logPath)
+	lock.Unlock()
+	if flushErr != nil {
+		if f != nil {
+			_ = f.Close()
+		}
+		return nil, fmt.Errorf("failed to flush step log writer %s: %w", key, flushErr)
+	}
+	if openErr != nil {
+		return nil, openErr
 	}
 	return f, nil
 }

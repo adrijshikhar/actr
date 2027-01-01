@@ -69,6 +69,11 @@ type Credentials struct {
 	RequireFipsCryptography bool             `json:"requireFipsCryptography,omitempty"`
 }
 
+// WriteFileAtomic writes data to path atomically with the given file mode.
+func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
+	return writeFileAtomic(path, data, mode)
+}
+
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	targetPath := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
@@ -256,26 +261,23 @@ type RunnerYAMLConfig struct {
 	Vault     VaultYAMLConfig     `json:"vault,omitempty" yaml:"vault,omitempty"`
 }
 
-func (c *RunnerYAMLConfig) ParseLimits() (*LimitsConfig, error) {
-	if c == nil {
-		return nil, nil
-	}
-	cpu, err := ParseCPU(c.Limits.CPU)
+func parseLimitsFields(cpuRaw, memory string, pids int64, timeoutStr, errPrefix string) (*LimitsConfig, error) {
+	cpu, err := ParseCPU(cpuRaw)
 	if err != nil {
-		return nil, fmt.Errorf("parse limits cpu: %w", err)
+		return nil, fmt.Errorf("%s cpu: %w", errPrefix, err)
 	}
-	mem, err := ParseMemory(c.Limits.Memory)
+	mem, err := ParseMemory(memory)
 	if err != nil {
-		return nil, fmt.Errorf("parse limits memory: %w", err)
+		return nil, fmt.Errorf("%s memory: %w", errPrefix, err)
 	}
-	if c.Limits.Pids < 0 {
-		return nil, fmt.Errorf("limits pids cannot be negative: %d", c.Limits.Pids)
+	if pids < 0 {
+		return nil, fmt.Errorf("limits pids cannot be negative: %d", pids)
 	}
 	var timeout time.Duration
-	if strings.TrimSpace(c.Limits.Timeout) != "" {
-		timeout, err = time.ParseDuration(c.Limits.Timeout)
+	if strings.TrimSpace(timeoutStr) != "" {
+		timeout, err = time.ParseDuration(timeoutStr)
 		if err != nil {
-			return nil, fmt.Errorf("parse limits timeout: %w", err)
+			return nil, fmt.Errorf("%s timeout: %w", errPrefix, err)
 		}
 		if timeout < 0 {
 			return nil, fmt.Errorf("limits timeout cannot be negative: %v", timeout)
@@ -284,9 +286,16 @@ func (c *RunnerYAMLConfig) ParseLimits() (*LimitsConfig, error) {
 	return &LimitsConfig{
 		CPU:     cpu,
 		Memory:  mem,
-		Pids:    c.Limits.Pids,
+		Pids:    pids,
 		Timeout: timeout,
 	}, nil
+}
+
+func (c *RunnerYAMLConfig) ParseLimits() (*LimitsConfig, error) {
+	if c == nil {
+		return nil, nil
+	}
+	return parseLimitsFields(c.Limits.CPU, c.Limits.Memory, c.Limits.Pids, c.Limits.Timeout, "parse limits")
 }
 
 func LoadYAMLConfig(path string) (*RunnerYAMLConfig, error) {

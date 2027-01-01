@@ -15,13 +15,6 @@ import (
 	"time"
 )
 
-type persistTask struct {
-	fn   func()
-	done chan struct{}
-}
-
-// Server provides an IPC server over a Unix domain socket for real-time
-// event streaming (NDJSON) and state snapshots (JSON).
 type Server struct {
 	sockPath   string
 	runnerName string
@@ -46,11 +39,14 @@ type Server struct {
 	lastTelemetryPersist  map[string]time.Time
 	telemetryPersistCount int
 
-	persistMu     sync.Mutex
-	persistCond   *sync.Cond
-	persistQueue  []persistTask
-	persistWg     sync.WaitGroup
-	persistClosed bool
+	persistMu            sync.Mutex
+	persistCond          *sync.Cond
+	persistQueue         []persistTask
+	persistWg            sync.WaitGroup
+	persistClosed        bool
+	persistErrMu         sync.Mutex
+	persistErrLast       map[string]time.Time
+	persistErrSuppressed int
 
 	subMu       sync.Mutex
 	subscribers map[chan Event]struct{}
@@ -283,6 +279,14 @@ func cloneTelemetry(t *TelemetrySample) *TelemetrySample {
 		return nil
 	}
 	cp := *t
+	if t.BatteryPercent != nil {
+		v := *t.BatteryPercent
+		cp.BatteryPercent = &v
+	}
+	if t.BatteryCharging != nil {
+		v := *t.BatteryCharging
+		cp.BatteryCharging = &v
+	}
 	return &cp
 }
 
@@ -353,6 +357,14 @@ func (s *Server) enforceRetentionBoundsLocked() {
 		}
 	}
 
+	if len(s.lastTelemetryPersist) > maxJobs {
+		for id := range s.lastTelemetryPersist {
+			if _, exists := s.jobs[id]; !exists {
+				delete(s.lastTelemetryPersist, id)
+			}
+		}
+	}
+
 	maxStepLogs := maxJobs * 10
 	if len(s.stepLogs) > maxStepLogs {
 		for k := range s.stepLogs {
@@ -395,66 +407,6 @@ func (s *Server) sortRecentJobsLocked() {
 		}
 	}
 	s.enforceRetentionBoundsLocked()
-}
-
-func (s *Server) enqueuePersist(fn func(), wait bool) <-chan struct{} {
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-
-	const maxPersistQueue = 10000
-	for len(s.persistQueue) >= maxPersistQueue && !s.persistClosed {
-		s.persistCond.Wait()
-	}
-
-	if s.persistClosed {
-		if fn != nil {
-			fn()
-		}
-		if wait {
-			done := make(chan struct{})
-			close(done)
-			return done
-		}
-		return nil
-	}
-	if s.persistCond == nil {
-		s.persistCond = sync.NewCond(&s.persistMu)
-		s.persistWg.Add(1)
-		go func() {
-			defer s.persistWg.Done()
-			for {
-				s.persistMu.Lock()
-				for len(s.persistQueue) == 0 && !s.persistClosed {
-					s.persistCond.Wait()
-				}
-				if len(s.persistQueue) == 0 && s.persistClosed {
-					s.persistMu.Unlock()
-					return
-				}
-				task := s.persistQueue[0]
-				s.persistQueue = s.persistQueue[1:]
-				if len(s.persistQueue) == 0 && cap(s.persistQueue) > 1024 {
-					s.persistQueue = nil
-				}
-				s.persistCond.Broadcast()
-				s.persistMu.Unlock()
-
-				if task.fn != nil {
-					task.fn()
-				}
-				if task.done != nil {
-					close(task.done)
-				}
-			}
-		}()
-	}
-	var done chan struct{}
-	if wait {
-		done = make(chan struct{})
-	}
-	s.persistQueue = append(s.persistQueue, persistTask{fn: fn, done: done})
-	s.persistCond.Signal()
-	return done
 }
 
 // Start opens the Unix domain socket, applies permission 0600,
@@ -724,6 +676,16 @@ func (s *Server) Publish(ev Event) {
 
 	var persistDone <-chan struct{}
 
+	type pendingPersist struct {
+		fn        func()
+		wait      bool
+		logStore  HistoryStore
+		logJobID  string
+		logStepID string
+		logLine   string
+	}
+	var pending []pendingPersist
+
 	s.mu.Lock()
 	store := s.historyStore
 
@@ -749,7 +711,9 @@ func (s *Server) Publish(ev Event) {
 				job.RepoURL = ev.Job.RepoURL
 				job.Owner = ev.Job.Owner
 				job.Driver = ev.Job.Driver
-				job.Status = ev.Job.Status
+				if ev.Job.Status != "" {
+					job.Status = ev.Job.Status
+				}
 				if !ev.Job.StartedAt.IsZero() {
 					job.StartedAt = ev.Job.StartedAt
 				}
@@ -793,9 +757,13 @@ func (s *Server) Publish(ev Event) {
 					lc := *startLimits
 					startLimits = &lc
 				}
-				s.enqueuePersist(func() {
-					_ = store.StartRun(startJob, startLimits, driver)
-				}, false)
+				pending = append(pending, pendingPersist{
+					fn: func() {
+						if err := store.StartRun(startJob, startLimits, driver); err != nil {
+							s.logPersistError("StartRun", err)
+						}
+					},
+				})
 			}
 		}
 	case EventJobFinish:
@@ -809,7 +777,9 @@ func (s *Server) Publish(ev Event) {
 			if j.ID == jobID {
 				jobToSave = j
 				if ev.Job != nil {
-					j.Status = ev.Job.Status
+					if ev.Job.Status != "" {
+						j.Status = ev.Job.Status
+					}
 					if !ev.Job.EndedAt.IsZero() {
 						j.EndedAt = ev.Job.EndedAt
 					} else {
@@ -850,6 +820,7 @@ func (s *Server) Publish(ev Event) {
 			jobToSave.MetricsSummary = &mCopy
 		}
 		delete(s.lastTelemetryTime, jobID)
+		delete(s.lastTelemetryPersist, jobID)
 
 		if jobToSave != nil {
 			s.jobs[jobID] = jobToSave
@@ -895,17 +866,28 @@ func (s *Server) Publish(ev Event) {
 			if finishMaxDisk <= 0 {
 				finishMaxDisk = 200 * 1024 * 1024
 			}
-			persistDone = s.enqueuePersist(func() {
-				_ = store.FinishRun(finishJobID, finishStatus, finishMetrics)
-			}, true)
+			pending = append(pending, pendingPersist{
+				wait: true,
+				fn: func() {
+					if err := store.FinishRun(finishJobID, finishStatus, finishMetrics); err != nil {
+						s.logPersistError("FinishRun", err)
+					}
+				},
+			})
 			finishMaxTelemetryRows := s.maxTelemetryRows
 			finishMaxTelemetryAge := s.maxTelemetryAge
-			s.enqueuePersist(func() {
-				_, _ = store.Prune(finishMaxRuns, finishMaxDisk)
-				if tStore, ok := store.(TelemetryStore); ok && (finishMaxTelemetryRows > 0 || finishMaxTelemetryAge > 0) {
-					_, _ = tStore.PruneTelemetry(finishMaxTelemetryRows, finishMaxTelemetryAge)
-				}
-			}, false)
+			pending = append(pending, pendingPersist{
+				fn: func() {
+					if _, err := store.Prune(finishMaxRuns, finishMaxDisk); err != nil {
+						s.logPersistError("Prune", err)
+					}
+					if tStore, ok := store.(TelemetryStore); ok && (finishMaxTelemetryRows > 0 || finishMaxTelemetryAge > 0) {
+						if _, err := tStore.PruneTelemetry(finishMaxTelemetryRows, finishMaxTelemetryAge); err != nil {
+							s.logPersistError("PruneTelemetry", err)
+						}
+					}
+				},
+			})
 		}
 	case EventStepStart, EventStepFinish:
 		if ev.Step != nil && ev.JobID != "" {
@@ -953,9 +935,13 @@ func (s *Server) Publish(ev Event) {
 				if stepExitCode == 0 && ev.Step.Status == StatusFailed {
 					stepExitCode = 1
 				}
-				s.enqueuePersist(func() {
-					_ = store.FinishStep(stepJobID, stepFinishID, stepConclusion, stepExitCode, stepFinishedAt, stepStartedAt)
-				}, false)
+				pending = append(pending, pendingPersist{
+					fn: func() {
+						if err := store.FinishStep(stepJobID, stepFinishID, stepConclusion, stepExitCode, stepFinishedAt, stepStartedAt); err != nil {
+							s.logPersistError("FinishStep", err)
+						}
+					},
+				})
 			}
 		}
 	case EventStepLog:
@@ -975,12 +961,12 @@ func (s *Server) Publish(ev Event) {
 					targetJobID = s.activeJobs[0].ID
 				}
 				if targetJobID != "" {
-					logJobID := targetJobID
-					logStepID := ev.StepID
-					logLine := ev.LogLine
-					s.enqueuePersist(func() {
-						_ = store.AppendStepLog(logJobID, logStepID, logLine)
-					}, false)
+					pending = append(pending, pendingPersist{
+						logStore:  store,
+						logJobID:  targetJobID,
+						logStepID: ev.StepID,
+						logLine:   ev.LogLine,
+					})
 				}
 			}
 		}
@@ -1076,18 +1062,35 @@ func (s *Server) Publish(ev Event) {
 					shouldPrune := s.telemetryPersistCount%300 == 0 && (s.maxTelemetryRows > 0 || s.maxTelemetryAge > 0)
 					pruneRows := s.maxTelemetryRows
 					pruneAge := s.maxTelemetryAge
-					s.enqueuePersist(func() {
-						_ = tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy)
-						if shouldPrune {
-							_, _ = tStore.PruneTelemetry(pruneRows, pruneAge)
-						}
-					}, false)
+					pending = append(pending, pendingPersist{
+						fn: func() {
+							if err := tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy); err != nil {
+								s.logPersistError("RecordTelemetrySample", err)
+							}
+							if shouldPrune {
+								if _, err := tStore.PruneTelemetry(pruneRows, pruneAge); err != nil {
+									s.logPersistError("PruneTelemetry", err)
+								}
+							}
+						},
+					})
 				}
 			}
 			s.enforceRetentionBoundsLocked()
 		}
 	}
 	s.mu.Unlock()
+
+	for _, p := range pending {
+		if p.logStore != nil {
+			s.enqueuePersistLog(p.logStore, p.logJobID, p.logStepID, p.logLine)
+		} else {
+			done := s.enqueuePersist(p.fn, p.wait)
+			if done != nil {
+				persistDone = done
+			}
+		}
+	}
 
 	if persistDone != nil {
 		<-persistDone

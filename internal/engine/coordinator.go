@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -61,16 +62,17 @@ type Coordinator struct {
 
 // PostStepHook represents a queued teardown hook for an action step.
 type PostStepHook struct {
-	StepID     string
-	StepName   string
-	ActionDir  string
-	PostScript string
-	PostIf     string
-	StepFailed bool
-	Env        map[string]string
-	State      map[string]string
-	Inputs     map[string]string
-	Context    map[string]any
+	StepID       string
+	StepName     string
+	ActionDir    string
+	PostScript   string
+	PostIf       string
+	StepFailed   bool
+	ContainerJob bool
+	Env          map[string]string
+	State        map[string]string
+	Inputs       map[string]string
+	Context      map[string]any
 }
 
 // NewCoordinator creates a new Coordinator with the provided driver, RunServiceClient, and base working directory.
@@ -628,268 +630,19 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		return newFailedCompleteJobRequest(job), fmt.Errorf("create job workspace: %w", err)
 	}
 
-	// Initialize cumulative environment
-	cumulativeEnv := make(map[string]string)
-	if hostPath := os.Getenv("PATH"); hostPath != "" {
-		cumulativeEnv["PATH"] = hostPath
-	}
-	homeDir := os.Getenv("HOME")
-	if homeDir == "" {
-		homeDir, _ = os.UserHomeDir()
-	}
-	standardToolDirs := []string{
-		"/opt/homebrew/bin",
-		"/opt/homebrew/sbin",
-		"/usr/local/bin",
-	}
-	if homeDir != "" {
-		standardToolDirs = append(standardToolDirs,
-			filepath.Join(homeDir, ".cargo", "bin"),
-			filepath.Join(homeDir, ".bun", "bin"),
-			filepath.Join(homeDir, ".local", "bin"),
-			filepath.Join(homeDir, ".local", "share", "fnm", "aliases", "default", "bin"),
-			filepath.Join(homeDir, ".fnm", "current", "bin"),
-		)
-	}
-	currentPath := cumulativeEnv["PATH"]
-	for _, p := range standardToolDirs {
-		if _, err := os.Stat(p); err == nil {
-			if !strings.Contains(":"+currentPath+":", ":"+p+":") {
-				currentPath = p + ":" + currentPath
-			}
-		}
-	}
-	cumulativeEnv["PATH"] = currentPath
+	// Hydrate cumulative job environment and expression context without exposing the broker auth token.
+	cumulativeEnv, parsedContext, workflowName := hydrateJobEnvironment(
+		job,
+		baseWorkDir,
+		jobWorkspace,
+		runnerTemp,
+		runnerToolCache,
+		runServiceURL,
+		defaultRepo,
+		runnerName,
+		workflowName,
+	)
 
-	if job.Variables != nil {
-		for k, v := range job.Variables {
-			cumulativeEnv[k] = v
-			lowerK := strings.ToLower(k)
-			if strings.HasPrefix(lowerK, "system.github.") {
-				sub := lowerK[len("system.github."):]
-				switch sub {
-				case "runid":
-					sub = "run_id"
-				case "runnumber":
-					sub = "run_number"
-				case "runattempt":
-					sub = "run_attempt"
-				}
-				upperKey := "GITHUB_" + strings.ToUpper(sub)
-				if cumulativeEnv[upperKey] == "" {
-					cumulativeEnv[upperKey] = v
-				}
-			} else if strings.HasPrefix(lowerK, "system.") {
-				sub := lowerK[len("system."):]
-				switch sub {
-				case "runid", "run_id":
-					if cumulativeEnv["GITHUB_RUN_ID"] == "" {
-						cumulativeEnv["GITHUB_RUN_ID"] = v
-					}
-				case "runnumber", "run_number":
-					if cumulativeEnv["GITHUB_RUN_NUMBER"] == "" {
-						cumulativeEnv["GITHUB_RUN_NUMBER"] = v
-					}
-				case "runattempt", "run_attempt":
-					if cumulativeEnv["GITHUB_RUN_ATTEMPT"] == "" {
-						cumulativeEnv["GITHUB_RUN_ATTEMPT"] = v
-					}
-				}
-			}
-		}
-	}
-
-	if cumulativeEnv["GITHUB_REPOSITORY"] == "" && defaultRepo != "" {
-		cumulativeEnv["GITHUB_REPOSITORY"] = defaultRepo
-	}
-	if cumulativeEnv["GITHUB_EVENT_NAME"] == "" {
-		cumulativeEnv["GITHUB_EVENT_NAME"] = "workflow_dispatch"
-	}
-	if cumulativeEnv["GITHUB_TOKEN"] == "" && strings.TrimSpace(token) != "" {
-		cumulativeEnv["GITHUB_TOKEN"] = token
-	}
-
-	for _, ep := range job.Endpoints {
-		if strings.EqualFold(ep.Name, "SystemVssConnection") || strings.EqualFold(ep.Type, "SystemVssConnection") {
-			if ep.URL != "" && cumulativeEnv["ACTIONS_RUNTIME_URL"] == "" {
-				cumulativeEnv["ACTIONS_RUNTIME_URL"] = strings.TrimRight(ep.URL, "/") + "/"
-			}
-			if ep.Authorization != nil && ep.Authorization.Parameters != nil {
-				for _, paramKey := range []string{"AccessToken", "accesstoken", "Token", "token"} {
-					if tok, ok := ep.Authorization.Parameters[paramKey]; ok && tok != "" {
-						if cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] == "" {
-							cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] = tok
-						}
-						break
-					}
-				}
-			}
-		}
-		for k, v := range ep.Data {
-			if strings.EqualFold(k, "ResultsServiceUrl") && v != "" {
-				cumulativeEnv["ACTIONS_RESULTS_URL"] = v
-			} else if strings.EqualFold(k, "CacheServerUrl") && v != "" {
-				cumulativeEnv["ACTIONS_CACHE_URL"] = v
-			} else if strings.EqualFold(k, "GenerateIdTokenUrl") && v != "" {
-				cumulativeEnv["ACTIONS_ID_TOKEN_REQUEST_URL"] = v
-			}
-		}
-	}
-
-	if cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] == "" && strings.TrimSpace(token) != "" {
-		cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] = token
-	}
-	if cumulativeEnv["ACTIONS_RUNTIME_URL"] == "" && strings.TrimSpace(runServiceURL) != "" {
-		cumulativeEnv["ACTIONS_RUNTIME_URL"] = strings.TrimRight(strings.TrimSpace(runServiceURL), "/") + "/"
-	}
-	if cumulativeEnv["ACTIONS_CACHE_URL"] == "" && cumulativeEnv["ACTIONS_RUNTIME_URL"] != "" {
-		cumulativeEnv["ACTIONS_CACHE_URL"] = cumulativeEnv["ACTIONS_RUNTIME_URL"]
-	}
-	var parsedContext map[string]any
-	if job.ContextData != nil {
-		if m, ok := parseContextData(job.ContextData).(map[string]any); ok {
-			parsedContext = m
-		}
-	}
-	if parsedContext == nil {
-		parsedContext = make(map[string]any)
-	}
-	ghCtx, _ := parsedContext["github"].(map[string]any)
-	if ghCtx == nil {
-		ghCtx = make(map[string]any)
-		parsedContext["github"] = ghCtx
-	}
-	githubEnvPairs := []struct {
-		ctxKey string
-		envKey string
-	}{
-		{"token", "GITHUB_TOKEN"},
-		{"sha", "GITHUB_SHA"},
-		{"ref", "GITHUB_REF"},
-		{"ref_name", "GITHUB_REF_NAME"},
-		{"ref_type", "GITHUB_REF_TYPE"},
-		{"repository", "GITHUB_REPOSITORY"},
-		{"repository_owner", "GITHUB_REPOSITORY_OWNER"},
-		{"event_name", "GITHUB_EVENT_NAME"},
-		{"server_url", "GITHUB_SERVER_URL"},
-		{"api_url", "GITHUB_API_URL"},
-		{"graphql_url", "GITHUB_GRAPHQL_URL"},
-		{"run_id", "GITHUB_RUN_ID"},
-		{"run_number", "GITHUB_RUN_NUMBER"},
-		{"run_attempt", "GITHUB_RUN_ATTEMPT"},
-		{"actor", "GITHUB_ACTOR"},
-		{"workflow", "GITHUB_WORKFLOW"},
-		{"workflow_ref", "GITHUB_WORKFLOW_REF"},
-		{"job", "GITHUB_JOB"},
-	}
-	for _, pair := range githubEnvPairs {
-		if ghCtx[pair.ctxKey] == nil && cumulativeEnv[pair.envKey] != "" {
-			ghCtx[pair.ctxKey] = cumulativeEnv[pair.envKey]
-		}
-		if cumulativeEnv[pair.envKey] == "" && ghCtx[pair.ctxKey] != nil {
-			cumulativeEnv[pair.envKey] = fmt.Sprint(ghCtx[pair.ctxKey])
-		}
-	}
-
-	if cumulativeEnv["GITHUB_SERVER_URL"] == "" {
-		cumulativeEnv["GITHUB_SERVER_URL"] = "https://github.com"
-	}
-	if cumulativeEnv["GITHUB_API_URL"] == "" {
-		cumulativeEnv["GITHUB_API_URL"] = "https://api.github.com"
-	}
-	if cumulativeEnv["GITHUB_GRAPHQL_URL"] == "" {
-		cumulativeEnv["GITHUB_GRAPHQL_URL"] = "https://api.github.com/graphql"
-	}
-	if ghCtx["server_url"] == nil {
-		ghCtx["server_url"] = cumulativeEnv["GITHUB_SERVER_URL"]
-	}
-	if ghCtx["api_url"] == nil {
-		ghCtx["api_url"] = cumulativeEnv["GITHUB_API_URL"]
-	}
-	if ghCtx["graphql_url"] == nil {
-		ghCtx["graphql_url"] = cumulativeEnv["GITHUB_GRAPHQL_URL"]
-	}
-
-	if cumulativeEnv["ACTIONS_RESULTS_URL"] == "" {
-		serverURL := cumulativeEnv["GITHUB_SERVER_URL"]
-		if serverURL == "" || serverURL == "https://github.com" {
-			cumulativeEnv["ACTIONS_RESULTS_URL"] = "https://results-receiver.actions.githubusercontent.com/"
-		} else if cumulativeEnv["ACTIONS_RUNTIME_URL"] != "" {
-			cumulativeEnv["ACTIONS_RESULTS_URL"] = cumulativeEnv["ACTIONS_RUNTIME_URL"]
-		}
-	}
-	if runnerName == "" {
-		runnerName = "actr"
-	}
-	if job.Variables != nil {
-		if rn, ok := job.Variables["RUNNER_NAME"]; ok && rn != "" {
-			runnerName = rn
-		}
-	}
-
-	cumulativeEnv["RUNNER_NAME"] = runnerName
-	cumulativeEnv["RUNNER_OS"] = runnerOS()
-	cumulativeEnv["RUNNER_ARCH"] = runnerArch()
-	cumulativeEnv["RUNNER_WORKSPACE"] = baseWorkDir
-	cumulativeEnv["RUNNER_TEMP"] = runnerTemp
-	cumulativeEnv["RUNNER_TOOL_CACHE"] = runnerToolCache
-	cumulativeEnv["AGENT_TOOLSDIRECTORY"] = runnerToolCache
-	cumulativeEnv["RUNNER_ENVIRONMENT"] = "self-hosted"
-	if u := os.Getenv("USER"); u != "" {
-		cumulativeEnv["RUNNER_USER"] = u
-	}
-	cumulativeEnv["GITHUB_WORKSPACE"] = jobWorkspace
-	cumulativeEnv["CI"] = "true"
-	cumulativeEnv["GITHUB_ACTIONS"] = "true"
-	if cumulativeEnv["GIT_TERMINAL_PROMPT"] == "" {
-		cumulativeEnv["GIT_TERMINAL_PROMPT"] = "0"
-	}
-	if cumulativeEnv["GCM_INTERACTIVE"] == "" {
-		cumulativeEnv["GCM_INTERACTIVE"] = "never"
-	}
-	if cumulativeEnv["DEBIAN_FRONTEND"] == "" {
-		cumulativeEnv["DEBIAN_FRONTEND"] = "noninteractive"
-	}
-	if job.JobName != "" {
-		cumulativeEnv["GITHUB_JOB"] = job.JobName
-	} else if job.JobID != "" {
-		cumulativeEnv["GITHUB_JOB"] = job.JobID
-	}
-
-	runnerCtx, _ := parsedContext["runner"].(map[string]any)
-	if runnerCtx == nil {
-		runnerCtx = make(map[string]any)
-		parsedContext["runner"] = runnerCtx
-	}
-	runnerCtx["name"] = runnerName
-	runnerCtx["os"] = runnerOS()
-	runnerCtx["arch"] = runnerArch()
-	runnerCtx["temp"] = runnerTemp
-	runnerCtx["workspace"] = baseWorkDir
-	runnerCtx["tool_cache"] = runnerToolCache
-	runnerCtx["environment"] = "self-hosted"
-
-	if ghCtx["workspace"] == nil {
-		ghCtx["workspace"] = jobWorkspace
-	}
-	if ghCtx["run_id"] == nil && cumulativeEnv["GITHUB_RUN_ID"] != "" {
-		ghCtx["run_id"] = cumulativeEnv["GITHUB_RUN_ID"]
-	}
-
-	if job.Environment != nil {
-		for k, v := range job.Environment {
-			cleanKey := strings.ToUpper(strings.TrimSpace(k))
-			if forbiddenEnvKeys[cleanKey] {
-				continue
-			}
-			cumulativeEnv[k] = evaluateValue(v, parsedContext)
-		}
-	}
-	parsedContext["env"] = cumulativeEnv
-
-	if workflowName == "" && job.Variables != nil {
-		workflowName = job.Variables["GITHUB_WORKFLOW"]
-	}
 	jobCtx := &driver.JobContext{
 		JobID:          jobID,
 		WorkflowName:   workflowName,
@@ -910,51 +663,8 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 	if renewInterval <= 0 {
 		renewInterval = 50 * time.Second
 	}
-
-	renewCtx, cancelRenew := context.WithCancel(ctx)
-	var renewWg sync.WaitGroup
-	if c.runClient != nil && strings.TrimSpace(runServiceURL) != "" && strings.TrimSpace(job.PlanID) != "" && strings.TrimSpace(job.JobID) != "" {
-		renewWg.Add(1)
-		go func() {
-			defer renewWg.Done()
-			ticker := time.NewTicker(renewInterval)
-			defer ticker.Stop()
-			consecutiveUnauthorized := 0
-			for {
-				select {
-				case <-renewCtx.Done():
-					return
-				case <-ticker.C:
-					reqCtx, reqCancel := context.WithTimeout(renewCtx, 30*time.Second)
-					_, renewErr := c.runClient.RenewJob(reqCtx, runServiceURL, job.PlanID, job.JobID, token)
-					reqCancel()
-					if renewErr == nil {
-						consecutiveUnauthorized = 0
-						continue
-					}
-					if protocol.IsJobCancelledOrGoneError(renewErr) {
-						c.NotifyJobStepLog(jobID, "", fmt.Sprintf("::warning::Job lease lost or cancelled on server (%v); cancelling execution", renewErr))
-						cancelExec()
-						return
-					}
-					if protocol.IsUnauthorizedError(renewErr) {
-						consecutiveUnauthorized++
-						if consecutiveUnauthorized >= 3 {
-							c.NotifyJobStepLog(jobID, "", fmt.Sprintf("::warning::Job lease authorization rejected repeatedly (%v); cancelling execution", renewErr))
-							cancelExec()
-							return
-						}
-					} else {
-						consecutiveUnauthorized = 0
-					}
-				}
-			}
-		}()
-	}
-	defer func() {
-		cancelRenew()
-		renewWg.Wait()
-	}()
+	stopRenew := c.startLeaseRenewal(ctx, job, jobID, runServiceURL, token, renewInterval, cancelExec)
+	defer stopRenew()
 
 	stepResults := make([]protocol.StepResult, 0, len(job.Steps))
 	outputs := make(map[string]string)
@@ -1049,7 +759,7 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 			continue
 		}
 
-		envFile, err := os.CreateTemp(runnerTemp, fmt.Sprintf("env_%s_*.txt", stepID))
+		cmdFiles, err := createStepCommandFiles(runnerTemp, stepID)
 		if err != nil {
 			conclusion = "failure"
 			return &protocol.CompleteJobRequest{
@@ -1058,58 +768,12 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 				Conclusion:  "failure",
 				Outputs:     outputs,
 				StepResults: stepResults,
-			}, fmt.Errorf("create GITHUB_ENV file: %w", err)
+			}, err
 		}
-		envPath := envFile.Name()
-		_ = envFile.Close()
-
-		outFile, err := os.CreateTemp(runnerTemp, fmt.Sprintf("output_%s_*.txt", stepID))
-		if err != nil {
-			conclusion = "failure"
-			_ = os.Remove(envPath)
-			return &protocol.CompleteJobRequest{
-				PlanID:      job.PlanID,
-				JobID:       jobID,
-				Conclusion:  "failure",
-				Outputs:     outputs,
-				StepResults: stepResults,
-			}, fmt.Errorf("create GITHUB_OUTPUT file: %w", err)
-		}
-		outputPath := outFile.Name()
-		_ = outFile.Close()
-
-		pathFile, err := os.CreateTemp(runnerTemp, fmt.Sprintf("path_%s_*.txt", stepID))
-		if err != nil {
-			conclusion = "failure"
-			_ = os.Remove(envPath)
-			_ = os.Remove(outputPath)
-			return &protocol.CompleteJobRequest{
-				PlanID:      job.PlanID,
-				JobID:       jobID,
-				Conclusion:  "failure",
-				Outputs:     outputs,
-				StepResults: stepResults,
-			}, fmt.Errorf("create GITHUB_PATH file: %w", err)
-		}
-		pathFilePath := pathFile.Name()
-		_ = pathFile.Close()
-
-		stateFile, err := os.CreateTemp(runnerTemp, fmt.Sprintf("state_%s_*.txt", stepID))
-		if err != nil {
-			conclusion = "failure"
-			_ = os.Remove(envPath)
-			_ = os.Remove(outputPath)
-			_ = os.Remove(pathFilePath)
-			return &protocol.CompleteJobRequest{
-				PlanID:      job.PlanID,
-				JobID:       jobID,
-				Conclusion:  "failure",
-				Outputs:     outputs,
-				StepResults: stepResults,
-			}, fmt.Errorf("create GITHUB_STATE file: %w", err)
-		}
-		statePath := stateFile.Name()
-		_ = stateFile.Close()
+		envPath := cmdFiles.envPath
+		outputPath := cmdFiles.outputPath
+		pathFilePath := cmdFiles.pathFilePath
+		statePath := cmdFiles.statePath
 
 		stepCtx := ctx
 		var stepCancel context.CancelFunc
@@ -1118,10 +782,7 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		}
 
 		cleanupStepFiles := func() {
-			_ = os.Remove(envPath)
-			_ = os.Remove(outputPath)
-			_ = os.Remove(pathFilePath)
-			_ = os.Remove(statePath)
+			cmdFiles.cleanup()
 			if stepCancel != nil {
 				stepCancel()
 			}
@@ -1205,11 +866,15 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 				OutputFilePath: outputPath,
 				Context:        parsedContext,
 			}
-			res, _, stepErr = c.executeActionStep(stepCtx, jobID, stepID, stepDisplayName, ref, actCtx, stepLogger, jobMasker, jobSampler)
+			res, _, stepErr = c.executeActionStep(stepCtx, jobID, stepID, stepDisplayName, ref, actCtx, job.Container != nil, stepLogger, jobMasker, jobSampler)
 
 			// Ingest state file and queue post-step hook if manifest defines runs.post
-			stepState, _ := IngestStateFile(statePath)
-			if actCtx != nil && actCtx.Manifest != nil && strings.TrimSpace(actCtx.Manifest.Runs.Post) != "" {
+			stepState, stateErr := IngestStateFile(statePath)
+			if stateErr != nil {
+				c.NotifyJobStepLog(jobID, stepID, fmt.Sprintf("::warning::Failed to ingest state file for step %s: %v", stepID, stateErr))
+				stepState = make(map[string]string)
+			}
+			if job.Container == nil && actCtx != nil && actCtx.Manifest != nil && strings.TrimSpace(actCtx.Manifest.Runs.Post) != "" {
 				postScript := actCtx.Manifest.Runs.Post
 				postIf := strings.TrimSpace(actCtx.Manifest.Runs.PostIf)
 				stepFailed := stepErr != nil || (res != nil && res.ExitCode != 0)
@@ -1217,17 +882,25 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 				for k, v := range stepEnv {
 					hookEnv[k] = v
 				}
+				var hookInputs map[string]string
+				if evaluatedInputs != nil {
+					hookInputs = make(map[string]string, len(evaluatedInputs))
+					for k, v := range evaluatedInputs {
+						hookInputs[k] = v
+					}
+				}
 				postHooks = append(postHooks, PostStepHook{
-					StepID:     stepID,
-					StepName:   stepDisplayName,
-					ActionDir:  actCtx.ActionDir,
-					PostScript: postScript,
-					PostIf:     postIf,
-					StepFailed: stepFailed,
-					Env:        hookEnv,
-					State:      stepState,
-					Inputs:     evaluatedInputs,
-					Context:    parsedContext,
+					StepID:       stepID,
+					StepName:     stepDisplayName,
+					ActionDir:    actCtx.ActionDir,
+					PostScript:   postScript,
+					PostIf:       postIf,
+					StepFailed:   stepFailed,
+					ContainerJob: job.Container != nil,
+					Env:          hookEnv,
+					State:        stepState,
+					Inputs:       hookInputs,
+					Context:      snapshotPostHookContext(parsedContext),
 				})
 			}
 		} else {
@@ -1238,18 +911,42 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 			if stepScript == "" && isCheckoutStep(step) {
 				checkout := step
 				checkout.Inputs = evaluatedInputs
-				stepScript = generateCheckoutScript(checkout, stepEnv)
+				checkoutRepo := ""
+				checkoutRef := ""
+				checkoutPath := ""
+				if checkout.Inputs != nil {
+					checkoutRepo = checkout.Inputs["repository"]
+					checkoutRef = checkout.Inputs["ref"]
+					checkoutPath = checkout.Inputs["path"]
+				}
+				if checkoutRepo == "" {
+					checkoutRepo = stepEnv["GITHUB_REPOSITORY"]
+				}
+				if err := validateCheckoutInputs(checkoutRepo, checkoutRef, checkoutPath); err != nil {
+					stepErr = err
+					res = &driver.StepResult{ExitCode: 1, Error: err}
+				} else if checkoutPath != "" {
+					if err := verifyContainedPath(jobWorkspace, filepath.Join(jobWorkspace, checkoutPath)); err != nil {
+						stepErr = fmt.Errorf("checkout path %q escapes job workspace: %w", checkoutPath, err)
+						res = &driver.StepResult{ExitCode: 1, Error: stepErr}
+					}
+				}
+				if stepErr == nil {
+					stepScript = generateCheckoutScript(checkout, stepEnv)
+				}
 			}
 
-			spec := &driver.StepSpec{
-				ID:               stepID,
-				Name:             step.Name,
-				WorkingDirectory: stepWorkDir,
-				Environment:      stepEnv,
-				Script:           stepScript,
-			}
+			if stepErr == nil {
+				spec := &driver.StepSpec{
+					ID:               stepID,
+					Name:             step.Name,
+					WorkingDirectory: stepWorkDir,
+					Environment:      stepEnv,
+					Script:           stepScript,
+				}
 
-			res, _, stepErr = c.executeStep(stepCtx, d, jobID, spec, stepLogger, stepDisplayName, jobMasker, jobSampler)
+				res, _, stepErr = c.executeStep(stepCtx, d, jobID, spec, stepLogger, stepDisplayName, jobMasker, jobSampler)
+			}
 		}
 
 		if stepCtx.Err() != nil {
@@ -1287,7 +984,7 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		}
 
 		// Step succeeded: parse environment, output, and path files
-		if err := IngestEnvFile(envPath, cumulativeEnv); err != nil {
+		if err := c.ingestStepCommandFiles(cmdFiles, jobID, stepID, step.Name, cumulativeEnv, outputs, parsedContext, jobMasker); err != nil {
 			stepResults = append(stepResults, protocol.StepResult{
 				ID:         stepID,
 				Conclusion: "failure",
@@ -1300,63 +997,6 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 			}
 			continue
 		}
-
-		newOutputs, err := ParseEnvAndOutputFile(outputPath)
-		if err != nil {
-			stepResults = append(stepResults, protocol.StepResult{
-				ID:         stepID,
-				Conclusion: "failure",
-				ExitCode:   1,
-			})
-			cleanupStepFiles()
-			jobFailed = true
-			if conclusion == "success" {
-				conclusion = "failure"
-			}
-			continue
-		}
-		stepOutputsMap := make(map[string]any)
-		for k, v := range newOutputs {
-			stepOutputsMap[k] = v
-			// Outputs are sent to GitHub. Its own runner leaves out what contains a secret, too.
-			if jobMasker.Mask(v) != v {
-				c.logSecurityNotice(jobID, stepID, "Skip output '"+k+"' since it may contain a secret.")
-				continue
-			}
-			outputs[k] = v
-		}
-		stepsMap, ok := parsedContext["steps"].(map[string]any)
-		if !ok {
-			stepsMap = make(map[string]any)
-			parsedContext["steps"] = stepsMap
-		}
-		stepsMap[stepID] = map[string]any{"outputs": stepOutputsMap}
-		if step.Name != "" {
-			stepsMap[step.Name] = map[string]any{"outputs": stepOutputsMap}
-		}
-
-		pathKey := "PATH"
-		for k := range cumulativeEnv {
-			if strings.EqualFold(k, "PATH") {
-				pathKey = k
-				break
-			}
-		}
-		updatedPath, err := IngestPathFile(pathFilePath, cumulativeEnv[pathKey])
-		if err != nil {
-			stepResults = append(stepResults, protocol.StepResult{
-				ID:         stepID,
-				Conclusion: "failure",
-				ExitCode:   1,
-			})
-			cleanupStepFiles()
-			jobFailed = true
-			if conclusion == "success" {
-				conclusion = "failure"
-			}
-			continue
-		}
-		cumulativeEnv[pathKey] = updatedPath
 
 		stepResults = append(stepResults, protocol.StepResult{
 			ID:         stepID,
@@ -1413,12 +1053,17 @@ func (c *Coordinator) executeStep(ctx context.Context, d driver.Driver, jobID st
 }
 
 // executeActionStep resolves, detects node runtime, and executes a JavaScript action step.
-func (c *Coordinator) executeActionStep(ctx context.Context, jobID, stepID, stepDisplayName string, ref *protocol.StepReference, actCtx *action.ActionContext, stepLogger *StepLogger, jobMasker *SecretMasker, jobSampler *monitor.TelemetrySampler) (*driver.StepResult, time.Duration, error) {
+func (c *Coordinator) executeActionStep(ctx context.Context, jobID, stepID, stepDisplayName string, ref *protocol.StepReference, actCtx *action.ActionContext, isContainerJob bool, stepLogger *StepLogger, jobMasker *SecretMasker, jobSampler *monitor.TelemetrySampler) (*driver.StepResult, time.Duration, error) {
 	scriptDesc := ""
 	if ref != nil {
 		scriptDesc = fmt.Sprintf("uses: %s@%s", ref.Name, ref.Version)
 	}
 	return c.executeWithStreams(ctx, jobID, stepID, stepDisplayName, scriptDesc, stepLogger, jobMasker, jobSampler, func(stepCtx context.Context, stdout, stderr io.Writer) (*driver.StepResult, error) {
+		if isContainerJob {
+			err := errors.New("host-side Node action execution is not permitted inside container jobs")
+			_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
+			return &driver.StepResult{ExitCode: 1, Error: err}, err
+		}
 		if actCtx == nil {
 			err := errors.New("action context is nil")
 			_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -1757,8 +1402,7 @@ func (c *Coordinator) prepareStepEnvironment(
 		stepEnv[k] = v
 	}
 	for k, v := range step.Environment {
-		cleanKey := strings.ToUpper(strings.TrimSpace(k))
-		if forbiddenEnvKeys[cleanKey] {
+		if isForbiddenEnvKey(k) {
 			continue
 		}
 		stepEnv[k] = evaluateValue(v, parsedContext)
@@ -1855,12 +1499,105 @@ func runnerArch() string {
 }
 
 func isCheckoutStep(step protocol.JobStep) bool {
-	if step.Reference != nil && strings.TrimSpace(step.Reference.Name) != "" {
-		return strings.EqualFold(strings.TrimSpace(step.Reference.Name), "actions/checkout")
+	if step.Reference != nil {
+		name := strings.TrimSpace(step.Reference.Name)
+		if name == "" {
+			return false
+		}
+		return strings.EqualFold(name, "actions/checkout")
 	}
-	lowerName := strings.ToLower(step.Name)
-	lowerID := strings.ToLower(step.ID)
-	return strings.Contains(lowerName, "checkout") || strings.Contains(lowerID, "checkout")
+	if step.Inputs != nil {
+		if uses := strings.TrimSpace(step.Inputs["uses"]); uses != "" {
+			name, _, _ := strings.Cut(uses, "@")
+			return strings.EqualFold(strings.TrimSpace(name), "actions/checkout")
+		}
+	}
+	return false
+}
+
+var checkoutRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+
+func containsControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func validateCheckoutInputs(repo, ref, subPath string) error {
+	if repo != "" {
+		if containsControlChars(repo) || strings.HasPrefix(repo, "-") || !checkoutRepoPattern.MatchString(repo) {
+			return fmt.Errorf("invalid checkout repository %q", repo)
+		}
+		owner, name, ok := strings.Cut(repo, "/")
+		if !ok || owner == "." || owner == ".." || name == "." || name == ".." {
+			return fmt.Errorf("invalid checkout repository %q", repo)
+		}
+	}
+	if ref != "" {
+		if containsControlChars(ref) || strings.HasPrefix(ref, "-") {
+			return fmt.Errorf("invalid checkout ref %q", ref)
+		}
+	}
+	if subPath != "" {
+		if containsControlChars(subPath) || strings.HasPrefix(subPath, "/") || strings.HasPrefix(subPath, "-") || strings.Contains(subPath, `\`) {
+			return fmt.Errorf("invalid checkout path %q", subPath)
+		}
+		for _, seg := range strings.Split(subPath, "/") {
+			if seg == "." || seg == ".." {
+				return fmt.Errorf("invalid checkout path segment %q in %q", seg, subPath)
+			}
+		}
+	}
+	return nil
+}
+
+func verifyContainedPath(root, target string) error {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	evalRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return err
+	}
+	evalRoot = filepath.Clean(evalRoot)
+
+	// Walk up until we find an existing ancestor so symlinked parents are caught even for new subdirectories.
+	cur := filepath.Clean(absTarget)
+	var tail []string
+	for {
+		evalCur, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			resolved := filepath.Clean(evalCur)
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			resolved = filepath.Clean(resolved)
+			if !hasPathPrefix(resolved, evalRoot) {
+				return fmt.Errorf("resolved path %q escapes root %q", resolved, evalRoot)
+			}
+			return nil
+		}
+		if !os.IsNotExist(err) {
+			return err
+		}
+		if fi, lerr := os.Lstat(cur); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("dangling symlink %q: %w", cur, err)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return err
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func generateCheckoutScript(step protocol.JobStep, env map[string]string) string {
@@ -1890,7 +1627,7 @@ func generateCheckoutScript(step protocol.JobStep, env map[string]string) string
 TARGET_DIR="${GITHUB_WORKSPACE}"
 if [ -n "$ACTR_CHECKOUT_PATH" ]; then
     case "$ACTR_CHECKOUT_PATH" in
-        /*|../*|*/../*|*/..|..|*\\*)
+        /*|-*|.|..|./*|../*|*/./*|*/../*|*/.|*/..|*\\*)
             echo "Error: invalid checkout path traversal: $ACTR_CHECKOUT_PATH" >&2
             exit 1
             ;;
@@ -1911,10 +1648,16 @@ if [ -z "$REPO_NAME" ]; then
     exit 1
 fi
 
-if ! echo "$REPO_NAME" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$'; then
+if ! printf '%s' "$REPO_NAME" | grep -Eq '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$'; then
     echo "Error: invalid repository name format: $REPO_NAME" >&2
     exit 1
 fi
+case "$REPO_NAME" in
+    */.|*/..)
+        echo "Error: invalid repository name format: $REPO_NAME" >&2
+        exit 1
+        ;;
+esac
 
 CLONE_URL="https://github.com/${REPO_NAME}.git"
 ASKPASS_FILE=""
@@ -2034,12 +1777,24 @@ func IngestPathFile(filePath string, currentPath string) (string, error) {
 		return currentPath, nil
 	}
 
-	data, err := os.ReadFile(filePath)
+	f, err := os.Open(filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return currentPath, nil
 		}
 		return currentPath, err
+	}
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > maxCommandFileBytes {
+		_ = f.Close()
+		return currentPath, fmt.Errorf("path file exceeds maximum size of %d bytes", maxCommandFileBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxCommandFileBytes+1))
+	_ = f.Close()
+	if err != nil {
+		return currentPath, err
+	}
+	if int64(len(data)) > maxCommandFileBytes {
+		return currentPath, fmt.Errorf("path file exceeds maximum size of %d bytes", maxCommandFileBytes)
 	}
 
 	if err := os.Truncate(filePath, 0); err != nil {
@@ -2052,7 +1807,7 @@ func IngestPathFile(filePath string, currentPath string) (string, error) {
 
 	var newPaths []string
 	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), maxCommandFileBytes)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -2060,6 +1815,9 @@ func IngestPathFile(filePath string, currentPath string) (string, error) {
 		}
 		cleaned := filepath.Clean(line)
 		if cleaned != "" {
+			if len(newPaths) >= maxCommandFileEntries {
+				return currentPath, fmt.Errorf("path file exceeds maximum entry count of %d", maxCommandFileEntries)
+			}
 			newPaths = append(newPaths, cleaned)
 		}
 	}
@@ -2078,6 +1836,11 @@ func IngestPathFile(filePath string, currentPath string) (string, error) {
 	return prefix + string(filepath.ListSeparator) + currentPath, nil
 }
 
+var forbiddenEnvPrefixes = []string{
+	"GIT_CONFIG_",
+	"ACTR_",
+}
+
 var forbiddenEnvKeys = map[string]bool{
 	"NODE_OPTIONS":          true,
 	"LD_PRELOAD":            true,
@@ -2094,6 +1857,31 @@ var forbiddenEnvKeys = map[string]bool{
 	"GITHUB_PATH":           true,
 	"GITHUB_WORKSPACE":      true,
 	"GITHUB_ACTION_PATH":    true,
+	"BASH_ENV":              true,
+	"ENV":                   true,
+	"IFS":                   true,
+	"SHELLOPTS":             true,
+	"BASHOPTS":              true,
+	"GIT_SSH_COMMAND":       true,
+	"GIT_ASKPASS":           true,
+	"GIT_EXEC_PATH":         true,
+	"GIT_CONFIG_GLOBAL":     true,
+	"GIT_CONFIG_COUNT":      true,
+	"PYTHONPATH":            true,
+	"PYTHONSTARTUP":         true,
+	"RUBYOPT":               true,
+	"PERL5OPT":              true,
+	"JAVA_TOOL_OPTIONS":     true,
+}
+
+func isForbiddenEnvKey(key string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	for _, prefix := range forbiddenEnvPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	return forbiddenEnvKeys[upper]
 }
 
 // IngestEnvFile reads key=value or multiline delimiter syntax from filePath,
@@ -2115,7 +1903,7 @@ func IngestEnvFile(filePath string, currentEnv map[string]string) error {
 
 	if currentEnv != nil {
 		for k, v := range newVars {
-			if forbiddenEnvKeys[strings.ToUpper(strings.TrimSpace(k))] {
+			if isForbiddenEnvKey(k) {
 				continue
 			}
 			currentEnv[k] = v
@@ -2203,20 +1991,29 @@ func (c *Coordinator) executePostHooks(ctx context.Context, jobID string, postHo
 }
 
 // resolveActionScriptPath safely resolves a relative script path within an action directory,
-// verifying that path traversal cannot escape the action directory boundary.
+// verifying that path traversal and symlinks cannot escape the action directory boundary.
 func resolveActionScriptPath(actionDir, relPath string) (string, error) {
 	if strings.TrimSpace(relPath) == "" {
 		return "", errors.New("action script path cannot be empty")
+	}
+	if filepath.IsAbs(relPath) {
+		return "", fmt.Errorf("action script %q must be relative to action directory %s", relPath, actionDir)
 	}
 	cleanDir := filepath.Clean(actionDir)
 	cleanPath := filepath.Clean(filepath.Join(cleanDir, relPath))
 	if !strings.HasPrefix(cleanPath, cleanDir+string(filepath.Separator)) && cleanPath != cleanDir {
 		return "", fmt.Errorf("action script %q escapes action directory %s", relPath, actionDir)
 	}
+	if err := verifyContainedPath(cleanDir, cleanPath); err != nil {
+		return "", fmt.Errorf("action script %q escapes action directory %s: %w", relPath, actionDir, err)
+	}
 	return cleanPath, nil
 }
 
 func (c *Coordinator) executeSinglePostHook(ctx context.Context, jobID string, hook PostStepHook, nodePath string, stepLogger *StepLogger, jobMasker *SecretMasker) error {
+	if hook.ContainerJob {
+		return errors.New("host-side Node action post-hook execution is not permitted inside container jobs")
+	}
 	postEnv := make(map[string]string, len(hook.Env)+len(hook.State)+10)
 	for k, v := range hook.Env {
 		postEnv[k] = v
@@ -2271,22 +2068,23 @@ func (c *Coordinator) executeSinglePostHook(ctx context.Context, jobID string, h
 	}
 
 	if tempDir != "" {
-		if sf, err := os.CreateTemp(tempDir, fmt.Sprintf("post_state_%s_*.txt", hook.StepID)); err == nil {
+		safeStepID := driver.SanitizeFileComponent(hook.StepID, "step")
+		if sf, err := os.CreateTemp(tempDir, fmt.Sprintf("post_state_%s_*.txt", safeStepID)); err == nil {
 			actCtx.StatePath = sf.Name()
 			_ = sf.Close()
 			defer func() { _ = os.Remove(actCtx.StatePath) }()
 		}
-		if of, err := os.CreateTemp(tempDir, fmt.Sprintf("post_out_%s_*.txt", hook.StepID)); err == nil {
+		if of, err := os.CreateTemp(tempDir, fmt.Sprintf("post_out_%s_*.txt", safeStepID)); err == nil {
 			actCtx.OutputFilePath = of.Name()
 			_ = of.Close()
 			defer func() { _ = os.Remove(actCtx.OutputFilePath) }()
 		}
-		if ef, err := os.CreateTemp(tempDir, fmt.Sprintf("post_env_%s_*.txt", hook.StepID)); err == nil {
+		if ef, err := os.CreateTemp(tempDir, fmt.Sprintf("post_env_%s_*.txt", safeStepID)); err == nil {
 			actCtx.EnvFilePath = ef.Name()
 			_ = ef.Close()
 			defer func() { _ = os.Remove(actCtx.EnvFilePath) }()
 		}
-		if pf, err := os.CreateTemp(tempDir, fmt.Sprintf("post_path_%s_*.txt", hook.StepID)); err == nil {
+		if pf, err := os.CreateTemp(tempDir, fmt.Sprintf("post_path_%s_*.txt", safeStepID)); err == nil {
 			actCtx.PathFilePath = pf.Name()
 			_ = pf.Close()
 			defer func() { _ = os.Remove(actCtx.PathFilePath) }()
@@ -2412,4 +2210,487 @@ func hasPathPrefix(p, prefix string) bool {
 	}
 	sep := string(filepath.Separator)
 	return strings.HasPrefix(cp, strings.TrimSuffix(cpref, sep)+sep)
+}
+
+type stepCommandFiles struct {
+	envPath      string
+	outputPath   string
+	pathFilePath string
+	statePath    string
+}
+
+func (f stepCommandFiles) cleanup() {
+	if f.envPath != "" {
+		_ = os.Remove(f.envPath)
+	}
+	if f.outputPath != "" {
+		_ = os.Remove(f.outputPath)
+	}
+	if f.pathFilePath != "" {
+		_ = os.Remove(f.pathFilePath)
+	}
+	if f.statePath != "" {
+		_ = os.Remove(f.statePath)
+	}
+}
+
+func createStepCommandFiles(runnerTemp, stepID string) (stepCommandFiles, error) {
+	safeStepID := driver.SanitizeFileComponent(stepID, "step")
+	var files stepCommandFiles
+
+	create := func(prefix, label string) (string, error) {
+		f, err := os.CreateTemp(runnerTemp, fmt.Sprintf("%s_%s_*.txt", prefix, safeStepID))
+		if err != nil {
+			return "", fmt.Errorf("create %s file: %w", label, err)
+		}
+		name := f.Name()
+		_ = f.Close()
+		return name, nil
+	}
+
+	var err error
+	if files.envPath, err = create("env", "GITHUB_ENV"); err != nil {
+		return stepCommandFiles{}, err
+	}
+	if files.outputPath, err = create("output", "GITHUB_OUTPUT"); err != nil {
+		files.cleanup()
+		return stepCommandFiles{}, err
+	}
+	if files.pathFilePath, err = create("path", "GITHUB_PATH"); err != nil {
+		files.cleanup()
+		return stepCommandFiles{}, err
+	}
+	if files.statePath, err = create("state", "GITHUB_STATE"); err != nil {
+		files.cleanup()
+		return stepCommandFiles{}, err
+	}
+	return files, nil
+}
+
+func snapshotPostHookContext(src map[string]any) map[string]any {
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		switch k {
+		case "env", "inputs":
+			if m, ok := v.(map[string]string); ok {
+				cp := make(map[string]string, len(m))
+				for mk, mv := range m {
+					cp[mk] = mv
+				}
+				dst[k] = cp
+				continue
+			}
+			if m, ok := v.(map[string]any); ok {
+				cp := make(map[string]any, len(m))
+				for mk, mv := range m {
+					cp[mk] = mv
+				}
+				dst[k] = cp
+				continue
+			}
+		case "steps":
+			if m, ok := v.(map[string]any); ok {
+				cp := make(map[string]any, len(m))
+				for mk, mv := range m {
+					cp[mk] = mv
+				}
+				dst[k] = cp
+				continue
+			}
+		}
+		dst[k] = v
+	}
+	return dst
+}
+
+func resolveJobEnvToken(job *protocol.JobSpecification) string {
+	if job == nil {
+		return ""
+	}
+	if strings.TrimSpace(job.JobToken) != "" {
+		return job.JobToken
+	}
+	if job.Variables != nil {
+		if jt := job.Variables["system.accessToken"]; strings.TrimSpace(jt) != "" {
+			return jt
+		}
+		if jt := job.Variables["ACTIONS_RUNTIME_TOKEN"]; strings.TrimSpace(jt) != "" {
+			return jt
+		}
+	}
+	return ""
+}
+
+func hydrateJobEnvironment(
+	job *protocol.JobSpecification,
+	baseWorkDir, jobWorkspace, runnerTemp, runnerToolCache, runServiceURL, defaultRepo, runnerName, workflowName string,
+) (map[string]string, map[string]any, string) {
+	cumulativeEnv := make(map[string]string)
+	if hostPath := os.Getenv("PATH"); hostPath != "" {
+		cumulativeEnv["PATH"] = hostPath
+	}
+	homeDir := os.Getenv("HOME")
+	if homeDir == "" {
+		homeDir, _ = os.UserHomeDir()
+	}
+	standardToolDirs := []string{
+		"/opt/homebrew/bin",
+		"/opt/homebrew/sbin",
+		"/usr/local/bin",
+	}
+	if homeDir != "" {
+		standardToolDirs = append(standardToolDirs,
+			filepath.Join(homeDir, ".cargo", "bin"),
+			filepath.Join(homeDir, ".bun", "bin"),
+			filepath.Join(homeDir, ".local", "bin"),
+			filepath.Join(homeDir, ".local", "share", "fnm", "aliases", "default", "bin"),
+			filepath.Join(homeDir, ".fnm", "current", "bin"),
+		)
+	}
+	currentPath := cumulativeEnv["PATH"]
+	for _, p := range standardToolDirs {
+		if _, err := os.Stat(p); err == nil {
+			if !strings.Contains(":"+currentPath+":", ":"+p+":") {
+				currentPath = p + ":" + currentPath
+			}
+		}
+	}
+	cumulativeEnv["PATH"] = currentPath
+
+	if job.Variables != nil {
+		for k, v := range job.Variables {
+			cumulativeEnv[k] = v
+			lowerK := strings.ToLower(k)
+			if strings.HasPrefix(lowerK, "system.github.") {
+				sub := lowerK[len("system.github."):]
+				switch sub {
+				case "runid":
+					sub = "run_id"
+				case "runnumber":
+					sub = "run_number"
+				case "runattempt":
+					sub = "run_attempt"
+				}
+				upperKey := "GITHUB_" + strings.ToUpper(sub)
+				if cumulativeEnv[upperKey] == "" {
+					cumulativeEnv[upperKey] = v
+				}
+			} else if strings.HasPrefix(lowerK, "system.") {
+				sub := lowerK[len("system."):]
+				switch sub {
+				case "runid", "run_id":
+					if cumulativeEnv["GITHUB_RUN_ID"] == "" {
+						cumulativeEnv["GITHUB_RUN_ID"] = v
+					}
+				case "runnumber", "run_number":
+					if cumulativeEnv["GITHUB_RUN_NUMBER"] == "" {
+						cumulativeEnv["GITHUB_RUN_NUMBER"] = v
+					}
+				case "runattempt", "run_attempt":
+					if cumulativeEnv["GITHUB_RUN_ATTEMPT"] == "" {
+						cumulativeEnv["GITHUB_RUN_ATTEMPT"] = v
+					}
+				}
+			}
+		}
+	}
+
+	if cumulativeEnv["GITHUB_REPOSITORY"] == "" && defaultRepo != "" {
+		cumulativeEnv["GITHUB_REPOSITORY"] = defaultRepo
+	}
+	if cumulativeEnv["GITHUB_EVENT_NAME"] == "" {
+		cumulativeEnv["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+	}
+
+	jobEnvToken := resolveJobEnvToken(job)
+	if cumulativeEnv["GITHUB_TOKEN"] == "" && jobEnvToken != "" {
+		cumulativeEnv["GITHUB_TOKEN"] = jobEnvToken
+	}
+
+	for _, ep := range job.Endpoints {
+		if strings.EqualFold(ep.Name, "SystemVssConnection") || strings.EqualFold(ep.Type, "SystemVssConnection") {
+			if ep.URL != "" && cumulativeEnv["ACTIONS_RUNTIME_URL"] == "" {
+				cumulativeEnv["ACTIONS_RUNTIME_URL"] = strings.TrimRight(ep.URL, "/") + "/"
+			}
+			if ep.Authorization != nil && ep.Authorization.Parameters != nil {
+				for _, paramKey := range []string{"AccessToken", "accesstoken", "Token", "token"} {
+					if tok, ok := ep.Authorization.Parameters[paramKey]; ok && tok != "" {
+						if cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] == "" {
+							cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] = tok
+						}
+						break
+					}
+				}
+			}
+		}
+		for k, v := range ep.Data {
+			if strings.EqualFold(k, "ResultsServiceUrl") && v != "" {
+				cumulativeEnv["ACTIONS_RESULTS_URL"] = v
+			} else if strings.EqualFold(k, "CacheServerUrl") && v != "" {
+				cumulativeEnv["ACTIONS_CACHE_URL"] = v
+			} else if strings.EqualFold(k, "GenerateIdTokenUrl") && v != "" {
+				cumulativeEnv["ACTIONS_ID_TOKEN_REQUEST_URL"] = v
+			}
+		}
+	}
+
+	if cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] == "" && jobEnvToken != "" {
+		cumulativeEnv["ACTIONS_RUNTIME_TOKEN"] = jobEnvToken
+	}
+	if cumulativeEnv["ACTIONS_RUNTIME_URL"] == "" && strings.TrimSpace(runServiceURL) != "" {
+		cumulativeEnv["ACTIONS_RUNTIME_URL"] = strings.TrimRight(strings.TrimSpace(runServiceURL), "/") + "/"
+	}
+	if cumulativeEnv["ACTIONS_CACHE_URL"] == "" && cumulativeEnv["ACTIONS_RUNTIME_URL"] != "" {
+		cumulativeEnv["ACTIONS_CACHE_URL"] = cumulativeEnv["ACTIONS_RUNTIME_URL"]
+	}
+
+	var parsedContext map[string]any
+	if job.ContextData != nil {
+		if m, ok := parseContextData(job.ContextData).(map[string]any); ok {
+			parsedContext = m
+		}
+	}
+	if parsedContext == nil {
+		parsedContext = make(map[string]any)
+	}
+	ghCtx, _ := parsedContext["github"].(map[string]any)
+	if ghCtx == nil {
+		ghCtx = make(map[string]any)
+		parsedContext["github"] = ghCtx
+	}
+	githubEnvPairs := []struct {
+		ctxKey string
+		envKey string
+	}{
+		{"token", "GITHUB_TOKEN"},
+		{"sha", "GITHUB_SHA"},
+		{"ref", "GITHUB_REF"},
+		{"ref_name", "GITHUB_REF_NAME"},
+		{"ref_type", "GITHUB_REF_TYPE"},
+		{"repository", "GITHUB_REPOSITORY"},
+		{"repository_owner", "GITHUB_REPOSITORY_OWNER"},
+		{"event_name", "GITHUB_EVENT_NAME"},
+		{"server_url", "GITHUB_SERVER_URL"},
+		{"api_url", "GITHUB_API_URL"},
+		{"graphql_url", "GITHUB_GRAPHQL_URL"},
+		{"run_id", "GITHUB_RUN_ID"},
+		{"run_number", "GITHUB_RUN_NUMBER"},
+		{"run_attempt", "GITHUB_RUN_ATTEMPT"},
+		{"actor", "GITHUB_ACTOR"},
+		{"workflow", "GITHUB_WORKFLOW"},
+		{"workflow_ref", "GITHUB_WORKFLOW_REF"},
+		{"job", "GITHUB_JOB"},
+	}
+	for _, pair := range githubEnvPairs {
+		if ghCtx[pair.ctxKey] == nil && cumulativeEnv[pair.envKey] != "" {
+			ghCtx[pair.ctxKey] = cumulativeEnv[pair.envKey]
+		}
+		if cumulativeEnv[pair.envKey] == "" && ghCtx[pair.ctxKey] != nil {
+			cumulativeEnv[pair.envKey] = fmt.Sprint(ghCtx[pair.ctxKey])
+		}
+	}
+
+	if cumulativeEnv["GITHUB_SERVER_URL"] == "" {
+		cumulativeEnv["GITHUB_SERVER_URL"] = "https://github.com"
+	}
+	if cumulativeEnv["GITHUB_API_URL"] == "" {
+		cumulativeEnv["GITHUB_API_URL"] = "https://api.github.com"
+	}
+	if cumulativeEnv["GITHUB_GRAPHQL_URL"] == "" {
+		cumulativeEnv["GITHUB_GRAPHQL_URL"] = "https://api.github.com/graphql"
+	}
+	if ghCtx["server_url"] == nil {
+		ghCtx["server_url"] = cumulativeEnv["GITHUB_SERVER_URL"]
+	}
+	if ghCtx["api_url"] == nil {
+		ghCtx["api_url"] = cumulativeEnv["GITHUB_API_URL"]
+	}
+	if ghCtx["graphql_url"] == nil {
+		ghCtx["graphql_url"] = cumulativeEnv["GITHUB_GRAPHQL_URL"]
+	}
+
+	if cumulativeEnv["ACTIONS_RESULTS_URL"] == "" {
+		serverURL := cumulativeEnv["GITHUB_SERVER_URL"]
+		if serverURL == "" || serverURL == "https://github.com" {
+			cumulativeEnv["ACTIONS_RESULTS_URL"] = "https://results-receiver.actions.githubusercontent.com/"
+		} else if cumulativeEnv["ACTIONS_RUNTIME_URL"] != "" {
+			cumulativeEnv["ACTIONS_RESULTS_URL"] = cumulativeEnv["ACTIONS_RUNTIME_URL"]
+		}
+	}
+	if runnerName == "" {
+		runnerName = "actr"
+	}
+	if job.Variables != nil {
+		if rn, ok := job.Variables["RUNNER_NAME"]; ok && rn != "" {
+			runnerName = rn
+		}
+	}
+
+	cumulativeEnv["RUNNER_NAME"] = runnerName
+	cumulativeEnv["RUNNER_OS"] = runnerOS()
+	cumulativeEnv["RUNNER_ARCH"] = runnerArch()
+	cumulativeEnv["RUNNER_WORKSPACE"] = baseWorkDir
+	cumulativeEnv["RUNNER_TEMP"] = runnerTemp
+	cumulativeEnv["RUNNER_TOOL_CACHE"] = runnerToolCache
+	cumulativeEnv["AGENT_TOOLSDIRECTORY"] = runnerToolCache
+	cumulativeEnv["RUNNER_ENVIRONMENT"] = "self-hosted"
+	if u := os.Getenv("USER"); u != "" {
+		cumulativeEnv["RUNNER_USER"] = u
+	}
+	cumulativeEnv["GITHUB_WORKSPACE"] = jobWorkspace
+	cumulativeEnv["CI"] = "true"
+	cumulativeEnv["GITHUB_ACTIONS"] = "true"
+	if cumulativeEnv["GIT_TERMINAL_PROMPT"] == "" {
+		cumulativeEnv["GIT_TERMINAL_PROMPT"] = "0"
+	}
+	if cumulativeEnv["GCM_INTERACTIVE"] == "" {
+		cumulativeEnv["GCM_INTERACTIVE"] = "never"
+	}
+	if cumulativeEnv["DEBIAN_FRONTEND"] == "" {
+		cumulativeEnv["DEBIAN_FRONTEND"] = "noninteractive"
+	}
+	if job.JobName != "" {
+		cumulativeEnv["GITHUB_JOB"] = job.JobName
+	} else if job.JobID != "" {
+		cumulativeEnv["GITHUB_JOB"] = job.JobID
+	}
+
+	runnerCtx, _ := parsedContext["runner"].(map[string]any)
+	if runnerCtx == nil {
+		runnerCtx = make(map[string]any)
+		parsedContext["runner"] = runnerCtx
+	}
+	runnerCtx["name"] = runnerName
+	runnerCtx["os"] = runnerOS()
+	runnerCtx["arch"] = runnerArch()
+	runnerCtx["temp"] = runnerTemp
+	runnerCtx["workspace"] = baseWorkDir
+	runnerCtx["tool_cache"] = runnerToolCache
+	runnerCtx["environment"] = "self-hosted"
+
+	if ghCtx["workspace"] == nil {
+		ghCtx["workspace"] = jobWorkspace
+	}
+	if ghCtx["run_id"] == nil && cumulativeEnv["GITHUB_RUN_ID"] != "" {
+		ghCtx["run_id"] = cumulativeEnv["GITHUB_RUN_ID"]
+	}
+
+	if job.Environment != nil {
+		for k, v := range job.Environment {
+			if isForbiddenEnvKey(k) {
+				continue
+			}
+			cumulativeEnv[k] = evaluateValue(v, parsedContext)
+		}
+	}
+	parsedContext["env"] = cumulativeEnv
+
+	if workflowName == "" && job.Variables != nil {
+		workflowName = job.Variables["GITHUB_WORKFLOW"]
+	}
+	return cumulativeEnv, parsedContext, workflowName
+}
+
+func (c *Coordinator) startLeaseRenewal(
+	ctx context.Context,
+	job *protocol.JobSpecification,
+	jobID, runServiceURL, token string,
+	renewInterval time.Duration,
+	cancelExec context.CancelFunc,
+) func() {
+	if c.runClient == nil || strings.TrimSpace(runServiceURL) == "" || strings.TrimSpace(job.PlanID) == "" || strings.TrimSpace(job.JobID) == "" {
+		return func() {}
+	}
+	renewCtx, cancelRenew := context.WithCancel(ctx)
+	var renewWg sync.WaitGroup
+	renewWg.Add(1)
+	go func() {
+		defer renewWg.Done()
+		ticker := time.NewTicker(renewInterval)
+		defer ticker.Stop()
+		consecutiveUnauthorized := 0
+		for {
+			select {
+			case <-renewCtx.Done():
+				return
+			case <-ticker.C:
+				reqCtx, reqCancel := context.WithTimeout(renewCtx, 30*time.Second)
+				_, renewErr := c.runClient.RenewJob(reqCtx, runServiceURL, job.PlanID, job.JobID, token)
+				reqCancel()
+				if renewErr == nil {
+					consecutiveUnauthorized = 0
+					continue
+				}
+				if protocol.IsJobCancelledOrGoneError(renewErr) {
+					c.NotifyJobStepLog(jobID, "", fmt.Sprintf("::warning::Job lease lost or cancelled on server (%v); cancelling execution", renewErr))
+					cancelExec()
+					return
+				}
+				if protocol.IsUnauthorizedError(renewErr) {
+					consecutiveUnauthorized++
+					if consecutiveUnauthorized >= 3 {
+						c.NotifyJobStepLog(jobID, "", fmt.Sprintf("::warning::Job lease authorization rejected repeatedly (%v); cancelling execution", renewErr))
+						cancelExec()
+						return
+					}
+				} else {
+					consecutiveUnauthorized = 0
+				}
+			}
+		}
+	}()
+	return func() {
+		cancelRenew()
+		renewWg.Wait()
+	}
+}
+
+func (c *Coordinator) ingestStepCommandFiles(
+	files stepCommandFiles,
+	jobID, stepID, stepName string,
+	cumulativeEnv, outputs map[string]string,
+	parsedContext map[string]any,
+	jobMasker *SecretMasker,
+) error {
+	if err := IngestEnvFile(files.envPath, cumulativeEnv); err != nil {
+		return err
+	}
+
+	newOutputs, err := ParseEnvAndOutputFile(files.outputPath)
+	if err != nil {
+		return err
+	}
+	stepOutputsMap := make(map[string]any, len(newOutputs))
+	for k, v := range newOutputs {
+		stepOutputsMap[k] = v
+		// Outputs are sent to GitHub. Its own runner leaves out what contains a secret, too.
+		if jobMasker != nil && jobMasker.Mask(v) != v {
+			c.logSecurityNotice(jobID, stepID, "Skip output '"+k+"' since it may contain a secret.")
+			continue
+		}
+		outputs[k] = v
+	}
+	stepsMap, ok := parsedContext["steps"].(map[string]any)
+	if !ok {
+		stepsMap = make(map[string]any)
+		parsedContext["steps"] = stepsMap
+	}
+	stepsMap[stepID] = map[string]any{"outputs": stepOutputsMap}
+	if stepName != "" {
+		stepsMap[stepName] = map[string]any{"outputs": stepOutputsMap}
+	}
+
+	pathKey := "PATH"
+	for k := range cumulativeEnv {
+		if strings.EqualFold(k, "PATH") {
+			pathKey = k
+			break
+		}
+	}
+	updatedPath, err := IngestPathFile(files.pathFilePath, cumulativeEnv[pathKey])
+	if err != nil {
+		return err
+	}
+	cumulativeEnv[pathKey] = updatedPath
+	return nil
 }

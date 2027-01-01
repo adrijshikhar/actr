@@ -278,3 +278,36 @@ func TestSaveSupervisorConfig_Permissions0600(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
+
+func TestVerifyDirContained_SymlinkWithMissingLeaf(t *testing.T) {
+	baseDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	// Symlink to existing outside dir, with non-existent leaf appended
+	escapeLink := filepath.Join(baseDir, "escape")
+	require.NoError(t, os.Symlink(outsideDir, escapeLink))
+	err := verifyDirContained(baseDir, filepath.Join(escapeLink, "missing", "leaf"))
+	require.Error(t, err)
+
+	// Dangling symlink pointing outside base dir
+	danglingLink := filepath.Join(baseDir, "dangling")
+	require.NoError(t, os.Symlink(filepath.Join(outsideDir, "nonexistent"), danglingLink))
+	err = verifyDirContained(baseDir, filepath.Join(danglingLink, "leaf"))
+	require.Error(t, err)
+
+	// Valid non-existent nested dir under base dir
+	err = verifyDirContained(baseDir, filepath.Join(baseDir, "repos", "new-repo", "sub"))
+	require.NoError(t, err)
+}
+
+func TestWriteFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.json")
+	require.NoError(t, WriteFileAtomic(path, []byte(`{"ok":true}`), 0o600))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, `{"ok":true}`, string(data))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}

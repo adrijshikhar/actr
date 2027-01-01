@@ -4,7 +4,13 @@
   "packages": {
     ".": {
       "release-type": "go",
-      "package-name": "actr"
+      "package-name": "actr",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "install.sh"
+        }
+      ]
     }
   }
 }

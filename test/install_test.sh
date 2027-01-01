@@ -36,19 +36,38 @@ else
 fi
 echo "$HASH  $TARBALL" > "$TEST_DIR/fixture/checksums.txt"
 
-# 4. Start local HTTP server
-PORT=18392
-(cd "$TEST_DIR/fixture" && python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
+# 4. Start local HTTP server on an OS-assigned ephemeral port
+PORT_FILE="$TEST_DIR/server.port"
+python3 -c '
+import functools, http.server, sys
+port_file, directory = sys.argv[1], sys.argv[2]
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+handler = functools.partial(QuietHandler, directory=directory)
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+with open(port_file, "w") as f:
+    f.write(str(server.server_address[1]))
+server.serve_forever()
+' "$PORT_FILE" "$TEST_DIR/fixture" &
 SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$TEST_DIR"' EXIT INT TERM
+trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -rf "$TEST_DIR"' EXIT INT TERM
 
-# Wait for server to start
-for _ in {1..20}; do
-  if curl -fs "http://127.0.0.1:$PORT/checksums.txt" >/dev/null 2>&1; then
-    break
+# Wait for server to start and report its port
+PORT=""
+for _ in {1..50}; do
+  if [ -s "$PORT_FILE" ]; then
+    PORT="$(cat "$PORT_FILE")"
+    if curl -fs "http://127.0.0.1:$PORT/checksums.txt" >/dev/null 2>&1; then
+      break
+    fi
   fi
   sleep 0.1
 done
+if [ -z "$PORT" ]; then
+  echo "Error: Test HTTP server failed to start" >&2
+  exit 1
+fi
 
 # 5. Execute install.sh test
 DEST_DIR="$TEST_DIR/dest"

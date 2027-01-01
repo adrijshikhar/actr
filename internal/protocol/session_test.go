@@ -199,14 +199,26 @@ func TestDecryptAESKey_RejectsInvalidAESKeyLength(t *testing.T) {
 		t.Fatalf("generate RSA: %v", err)
 	}
 	badAESKey := make([]byte, 10) // not 16, 24, or 32
-	enc, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, &key.PublicKey, badAESKey, nil)
+	encOAEP, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, &key.PublicKey, badAESKey, nil)
 	if err != nil {
 		t.Fatalf("encrypt OAEP: %v", err)
 	}
-	_, err = DecryptAESKeyOAEP(key, enc)
+	_, err = DecryptAESKeyOAEP(key, encOAEP)
 	assert.Error(t, err)
-	_, err = DecryptAESKey(key, enc)
-	assert.Error(t, err)
+	_, errBadLenOAEP := DecryptAESKey(key, encOAEP)
+	assert.EqualError(t, errBadLenOAEP, "failed to decrypt AES session key")
+
+	//nolint:staticcheck // testing PKCS#1 v1.5 fallback error normalization
+	encPKCS, err := rsa.EncryptPKCS1v15(rand.Reader, &key.PublicKey, badAESKey)
+	if err != nil {
+		t.Fatalf("encrypt PKCS1v15: %v", err)
+	}
+	_, errBadLenPKCS := DecryptAESKey(key, encPKCS)
+	assert.EqualError(t, errBadLenPKCS, "failed to decrypt AES session key")
+
+	corrupt := make([]byte, key.Size())
+	_, errDecrypt := DecryptAESKey(key, corrupt)
+	assert.EqualError(t, errDecrypt, "failed to decrypt AES session key")
 }
 
 func TestPKCS7Unpad_ConstantErrorMessage(t *testing.T) {

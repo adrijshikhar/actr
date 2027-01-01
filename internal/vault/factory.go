@@ -10,6 +10,7 @@ import (
 	"runtime"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/logger"
 )
 
 const (
@@ -36,16 +37,13 @@ func NewProviderFromConfig(cfg *config.VaultYAMLConfig, defaultDir string) (Prov
 			if _, vErr := os.Stat(vaultPath); vErr == nil {
 				if _, kErr := os.Stat(keyPath); os.IsNotExist(kErr) {
 					if legacyFp, err := NewFileProvider(vaultPath, []byte(legacyDefaultVaultKey)); err == nil {
-						newKey, err := loadOrCreateDefaultVaultKey(defaultDir)
-						if err == nil {
-							legacyFp.mu.Lock()
-							legacyFp.passphrase = append([]byte(nil), newKey...)
-							saveErr := legacyFp.save()
-							legacyFp.mu.Unlock()
-							if saveErr == nil {
-								return legacyFp, nil
-							}
+						migrated, err := migrateLegacyDefaultVault(legacyFp, defaultDir, vaultPath, keyPath, func(fp *FileVaultProvider) error {
+							return fp.save()
+						})
+						if err != nil {
+							return nil, err
 						}
+						return migrated, nil
 					}
 				}
 			}
@@ -80,8 +78,7 @@ func NewProviderFromConfig(cfg *config.VaultYAMLConfig, defaultDir string) (Prov
 			passphrase, err := resolveFileVaultPassphrase(pcfg.Auth)
 			if err != nil {
 				if len(cfg.Providers) > 1 {
-					// In a chained configuration, skip missing passphrase provider with a warning
-					// so remaining providers still operate.
+					logger.Warn("skipping encrypted-file vault provider without passphrase in multi-provider config", "path", p, "error", err)
 					continue
 				}
 				return nil, err
@@ -111,6 +108,26 @@ func NewProviderFromConfig(cfg *config.VaultYAMLConfig, defaultDir string) (Prov
 		return providers[0], nil
 	}
 	return NewChainedProvider(providers...), nil
+}
+
+func migrateLegacyDefaultVault(legacyFp *FileVaultProvider, defaultDir, vaultPath, keyPath string, saveFn func(*FileVaultProvider) error) (*FileVaultProvider, error) {
+	newKey, err := loadOrCreateDefaultVaultKey(defaultDir)
+	if err != nil {
+		logger.Warn("failed to create vault key for legacy vault migration", "path", vaultPath, "error", err)
+		return nil, fmt.Errorf("migrate legacy encrypted vault: %w", err)
+	}
+	legacyFp.mu.Lock()
+	legacyFp.passphrase = append([]byte(nil), newKey...)
+	saveErr := saveFn(legacyFp)
+	legacyFp.mu.Unlock()
+	if saveErr != nil {
+		if rmErr := os.Remove(keyPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			logger.Warn("failed to remove vault key after legacy migration failure", "path", keyPath, "error", rmErr)
+		}
+		logger.Warn("failed to migrate legacy encrypted vault", "path", vaultPath, "error", saveErr)
+		return nil, fmt.Errorf("migrate legacy encrypted vault: %w", saveErr)
+	}
+	return legacyFp, nil
 }
 
 func resolveFileVaultPassphrase(auth map[string]string) ([]byte, error) {
@@ -173,7 +190,9 @@ func loadOrCreateDefaultVaultKey(defaultDir string) ([]byte, error) {
 	if err := tmpFile.Close(); err != nil {
 		return nil, fmt.Errorf("close default vault key: %w", err)
 	}
-	_ = os.Chmod(tmpName, 0o600)
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return nil, fmt.Errorf("chmod default vault key: %w", err)
+	}
 
 	if err := os.Link(tmpName, keyPath); err != nil {
 		if errors.Is(err, os.ErrExist) {

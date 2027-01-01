@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -56,6 +57,7 @@ type RepoWorker struct {
 	brokerClient     BrokerClientInterface
 	runServiceClient RunServiceClientInterface
 	coordinator      JobExecutor
+	dockerCloser     io.Closer
 	tracer           *telemetry.Manager
 	powerMgr         *power.Manager
 	repoSem          chan struct{}
@@ -160,6 +162,7 @@ func NewRepoWorker(alias string, repoCfg config.RepoConfig, resMgr *ResourceMana
 			if err != nil {
 				return nil, fmt.Errorf("initialize docker client for repo %q: %w", alias, err)
 			}
+			w.dockerCloser = cli
 			dockerDrv = docker.NewDriver(cli, true)
 			primaryDriver = dockerDrv
 		}
@@ -239,6 +242,28 @@ func (w *RepoWorker) getRunServiceClient() RunServiceClientInterface {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.runServiceClient
+}
+
+// SetMonitorServer updates the IPC monitor server reference on the worker and its coordinator.
+func (w *RepoWorker) SetMonitorServer(srv *monitor.Server) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.monServer = srv
+	if c, ok := w.coordinator.(*engine.Coordinator); ok {
+		c.SetMonitorServer(srv)
+	}
+}
+
+// Close releases resources owned by the worker (such as its Docker client).
+func (w *RepoWorker) Close() error {
+	w.mu.Lock()
+	closer := w.dockerCloser
+	w.dockerCloser = nil
+	w.mu.Unlock()
+	if closer != nil {
+		return closer.Close()
+	}
+	return nil
 }
 
 // SetCoordinator overrides the JobExecutor (useful for testing and mocking).
@@ -512,7 +537,8 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 	broker := w.getBrokerClient()
 	if broker != nil {
 		if err := broker.AcknowledgeMessage(ctx, ref.RunnerRequestID); err != nil {
-			logger.Error("failed to ack message", "repo", w.repoAlias, "error", err)
+			logger.Error("failed to ack message", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID, "error", err)
+			return fmt.Errorf("acknowledge message %s: %w", ref.RunnerRequestID, err)
 		}
 	}
 
@@ -535,9 +561,11 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 
 	jobSpec, err := runClient.AcquireJob(ctx, runServiceURL, ref.RunnerRequestID, ref.BillingOwnerID, token)
 	if err != nil {
+		logger.Error("failed to acquire job after message acknowledgement", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID, "error", err)
 		return fmt.Errorf("acquire job: %w", err)
 	}
 	if jobSpec == nil {
+		logger.Error("acquire job returned nil specification after message acknowledgement", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID)
 		return fmt.Errorf("acquire job returned nil specification")
 	}
 

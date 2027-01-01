@@ -287,12 +287,14 @@ func TestDashboardModel_HandleEvents(t *testing.T) {
 		t.Fatalf("expected telemetry PID 1234, got %+v", m.telemetry.Sample())
 	}
 
-	// Send EventStepLog
+	// Send EventStepLog (coalesced via logFlushTickMsg)
 	newModel, _ = m.Update(EventMsg(monitor.Event{
 		Type:    monitor.EventStepLog,
 		StepID:  "step-1",
 		LogLine: "compiling package main",
 	}))
+	m = newModel.(*DashboardModel)
+	newModel, _ = m.Update(logFlushTickMsg{})
 	m = newModel.(*DashboardModel)
 
 	if !strings.Contains(m.viewport.View(), "compiling package main") {
@@ -1871,13 +1873,15 @@ func TestDashboard_LogSearch_ActivationAndNavigation(t *testing.T) {
 	assert.Equal(t, 1, m.CurrentMatchIdx())
 	assert.Contains(t, m.View(), "(Match 2 of 3)")
 
-	// 6. Test streaming new log event while search active: adds match without breaking current index
+	// 6. Test streaming new log event while search active: adds match on flush without breaking current index
 	newModel, _ = m.Update(EventMsg(monitor.Event{
 		Type:    monitor.EventStepLog,
 		JobID:   "job-1",
 		StepID:  "step-1",
 		LogLine: "line 50: test_error: appended stream log",
 	}))
+	m = newModel.(*DashboardModel)
+	newModel, _ = m.Update(logFlushTickMsg{})
 	m = newModel.(*DashboardModel)
 	assert.Equal(t, 1, m.CurrentMatchIdx())
 	assert.Equal(t, []int{2, 25, 45, 50}, m.SearchMatches())
@@ -2949,9 +2953,22 @@ func TestDashboard_HistoricalJobMetricsAndExpansion(t *testing.T) {
 	assert.Contains(t, view, "192 MB")
 	assert.Contains(t, view, "expand (e)")
 
-	// Press 'e' to toggle expanded
+	// Press 'e' to toggle expanded without recorded samples: honest empty state
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 	assert.True(t, m.telemetry.IsExpanded())
+	emptyExpanded := m.telemetry.View(100)
+	assert.Contains(t, emptyExpanded, "collapse (e)")
+	assert.Contains(t, emptyExpanded, "No historical telemetry samples recorded")
+	assert.NotContains(t, emptyExpanded, "CPU Profile")
+
+	// Deliver real recorded samples: charts render from real data
+	_, _ = m.Update(historicalTelemetryLoadedMsg{
+		runID: "job-linux-1",
+		samples: []*monitor.TelemetrySample{
+			{Timestamp: time.Now().Add(-2 * time.Second), StepCPU: 32.0, StepRSSBytes: 96 * 1024 * 1024, NetRxRate: 1024, DiskWriteRate: 2048},
+			{Timestamp: time.Now().Add(-1 * time.Second), StepCPU: 68.4, StepRSSBytes: 192 * 1024 * 1024, NetRxRate: 2048, DiskWriteRate: 4096},
+		},
+	})
 	expandedView := m.telemetry.View(100)
 	assert.Contains(t, expandedView, "collapse (e)")
 	assert.Contains(t, expandedView, "CPU Profile")
@@ -3049,4 +3066,10 @@ func TestDashboardModel_StoreStepLogs_LRUEvictionAndProtection(t *testing.T) {
 	assert.NotContains(t, m.stepLogs, "step-1")
 	assert.Contains(t, m.stepLogs, "step-0")
 	assert.Contains(t, m.stepLogs, "active-step")
+}
+
+func TestSanitizeLogLine_AllowsSGRAndStripsUnsafeSequences(t *testing.T) {
+	input := "\x1b[1;32mPASS\x1b[0m \x1b]52;c;ZXZpbA==\x07\x1b[2J\x1bP1+q\x1b\\ok\x07\x1b]0;unterminated"
+	got := sanitizeLogLine(input)
+	assert.Equal(t, "\x1b[1;32mPASS\x1b[0m ok", got)
 }

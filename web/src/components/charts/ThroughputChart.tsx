@@ -12,17 +12,8 @@ import {
 } from 'recharts';
 import { HardDrive, ArrowDown, ArrowUp } from 'lucide-react';
 import type { TelemetrySample } from '@/lib/api';
-import { cn } from '@/lib/utils';
+import { cn, formatRate } from '@/lib/utils';
 import { formatElapsed } from './VitalsAreaChart';
-
-export function formatRate(bytesPerSec: number, decimals = 1): string {
-  if (!bytesPerSec || bytesPerSec <= 0) return '0 B/s';
-  const k = 1024;
-  const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
-  const i = Math.floor(Math.log(bytesPerSec) / Math.log(k));
-  const safeI = Math.max(0, Math.min(i, sizes.length - 1));
-  return `${parseFloat((bytesPerSec / Math.pow(k, safeI)).toFixed(decimals))} ${sizes[safeI]}`;
-}
 
 export interface ThroughputChartProps {
   data?: TelemetrySample[];
@@ -158,7 +149,7 @@ export function ThroughputChart({
         raw: d,
       };
     });
-  }, [data]);
+  }, [data, hasElapsed]);
 
   const latestSample = chartData[chartData.length - 1];
 

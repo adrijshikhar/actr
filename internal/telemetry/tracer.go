@@ -387,7 +387,6 @@ func (m *Manager) RecordJobCompletion(ctx context.Context, jobID, workflow, repo
 		return
 	}
 	attrs := []attribute.KeyValue{
-		attribute.String("actr.job_id", jobID),
 		attribute.String("actr.workflow", workflow),
 		attribute.String("actr.repo", repo),
 		attribute.String("actr.status", status),
@@ -410,8 +409,6 @@ func (m *Manager) RecordStepCompletion(ctx context.Context, stepID, stepName, st
 		return
 	}
 	attrs := []attribute.KeyValue{
-		attribute.String("actr.step_id", stepID),
-		attribute.String("actr.step_name", stepName),
 		attribute.String("actr.status", status),
 		attribute.Int("actr.step_exit_code", exitCode),
 	}
@@ -438,11 +435,7 @@ func (m *Manager) RecordTelemetrySample(ctx context.Context, jobID, repo string,
 		return
 	}
 	attrs := []attribute.KeyValue{
-		attribute.String("actr.job_id", jobID),
 		attribute.String("actr.repo", repo),
-	}
-	if sample.ActiveStepName != "" {
-		attrs = append(attrs, attribute.String("actr.step_name", sample.ActiveStepName))
 	}
 
 	opt := metric.WithAttributes(attrs...)
