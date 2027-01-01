@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -973,4 +974,86 @@ func TestWebCmd_ServiceStatusAndStopFallback(t *testing.T) {
 	require.NoError(t, cmdStop.Execute())
 	assert.True(t, stopCalled)
 	assert.Contains(t, buf.String(), "actr web dashboard service stopped")
+}
+
+func TestWebCmd_StopManagedServiceBeforePIDWithLivePID(t *testing.T) {
+	origStatus := webStatusFunc
+	origStop := webStopFunc
+	t.Cleanup(func() {
+		webStatusFunc = origStatus
+		webStopFunc = origStop
+	})
+
+	tmpDir := t.TempDir()
+	t.Setenv("ACTR_CONFIG_DIR", tmpDir)
+
+	child := exec.Command("sleep", "30")
+	require.NoError(t, child.Start())
+	t.Cleanup(func() {
+		if child.Process != nil {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+	})
+
+	require.NoError(t, writeWebPID(tmpDir, child.Process.Pid, 18490))
+
+	webStatusFunc = func() (string, error) { return "running", nil }
+	stopCalls := 0
+	webStopFunc = func() error {
+		stopCalls++
+		if stopCalls == 1 {
+			return fmt.Errorf("mock service stop failure")
+		}
+		return nil
+	}
+
+	// If stopping the OS service fails, error is returned without deleting web.pid or killing the child PID.
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{"web", "stop"}, &stdout, &stderr)
+	require.Equal(t, 1, code)
+	assert.Equal(t, 1, stopCalls)
+	assert.Contains(t, stderr.String(), "mock service stop failure")
+	assert.FileExists(t, filepath.Join(tmpDir, "web.pid"))
+	assert.True(t, isProcessAlive(child.Process.Pid), "child should still be alive when service stop fails")
+
+	// When stopping the OS service succeeds, webStopFunc runs without calling terminateProcess on the child PID.
+	stdout.Reset()
+	stderr.Reset()
+	code = dispatchWithContext(context.Background(), []string{"web", "stop"}, &stdout, &stderr)
+	require.Equal(t, 0, code, "stderr: %s", stderr.String())
+	assert.Equal(t, 2, stopCalls)
+	assert.Contains(t, stdout.String(), "actr web dashboard service stopped")
+	assert.NoFileExists(t, filepath.Join(tmpDir, "web.pid"))
+	assert.True(t, isProcessAlive(child.Process.Pid), "managed service path should run instead of directly killing PID")
+}
+
+func TestWebCmd_StartManagedServiceIgnoresStalePID(t *testing.T) {
+	origStatus := webStatusFunc
+	origStart := webStartFunc
+	t.Cleanup(func() {
+		webStatusFunc = origStatus
+		webStartFunc = origStart
+	})
+
+	tmpDir := t.TempDir()
+	t.Setenv("ACTR_CONFIG_DIR", tmpDir)
+
+	const deadPID = 9999999
+	require.False(t, isProcessAlive(deadPID))
+	require.NoError(t, writeWebPID(tmpDir, deadPID, 18490))
+
+	webStatusFunc = func() (string, error) { return "installed/stopped", nil }
+	startCalled := false
+	webStartFunc = func() error {
+		startCalled = true
+		return nil
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{"web", "start"}, &stdout, &stderr)
+	require.Equal(t, 0, code, "stderr: %s", stderr.String())
+	assert.True(t, startCalled, "webStartFunc should be called when web.pid is stale")
+	assert.Contains(t, stdout.String(), "actr web dashboard service started")
+	assert.NoFileExists(t, filepath.Join(tmpDir, "web.pid"))
 }

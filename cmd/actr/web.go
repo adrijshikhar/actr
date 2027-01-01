@@ -259,11 +259,14 @@ func configureWebStartCmd(cmd *cobra.Command) {
 			!cmd.Flags().Changed("dev") &&
 			!cmd.Flags().Changed("demo") &&
 			!cmd.Flags().Changed("sock") {
-			if _, pidErr := readWebPID(cfgDir); pidErr != nil {
+			if info, pidErr := readWebPID(cfgDir); pidErr != nil || info == nil || !isProcessAlive(info.PID) {
 				if svcStatus, svcErr := webStatusFunc(); svcErr == nil && (svcStatus == "installed/stopped" || svcStatus == "running") {
 					if svcStatus == "running" {
 						fmt.Fprintln(cmd.OutOrStdout(), "🚀 actr web dashboard service is already running")
 						return nil
+					}
+					if pidErr == nil {
+						_ = removeWebPID(cfgDir)
 					}
 					if err := webStartFunc(); err != nil {
 						return fmt.Errorf("start web service: %w", err)
@@ -408,6 +411,20 @@ func newWebStartCmd() *cobra.Command {
 	return cmd
 }
 
+func isManagedWebServiceRunning() bool {
+	svcStatus, svcErr := webStatusFunc()
+	return svcErr == nil && svcStatus == "running"
+}
+
+func stopManagedWebService(cmd *cobra.Command, cfgDir string) error {
+	if err := webStopFunc(); err != nil {
+		return fmt.Errorf("stop web service: %w", err)
+	}
+	_ = removeWebPID(cfgDir)
+	fmt.Fprintln(cmd.OutOrStdout(), "🛑 actr web dashboard service stopped")
+	return nil
+}
+
 func newWebStopCmd() *cobra.Command {
 	var configDirFlag string
 
@@ -416,7 +433,11 @@ func newWebStopCmd() *cobra.Command {
 		Short: "Stop the background actr web dashboard server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
+			configDirChanged := cmd.Flags().Changed("config-dir")
+			cfgDir := resolveConfigDir(configDirFlag, configDirChanged)
+			if !configDirChanged && isManagedWebServiceRunning() {
+				return stopManagedWebService(cmd, cfgDir)
+			}
 			info, err := readWebPID(cfgDir)
 			if err == nil && isProcessAlive(info.PID) {
 				if err := terminateProcess(info.PID); err != nil {
@@ -427,12 +448,8 @@ func newWebStopCmd() *cobra.Command {
 				return nil
 			}
 			_ = removeWebPID(cfgDir)
-			if svcStatus, svcErr := webStatusFunc(); svcErr == nil && svcStatus == "running" {
-				if err := webStopFunc(); err != nil {
-					return fmt.Errorf("stop web service: %w", err)
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), "🛑 actr web dashboard service stopped")
-				return nil
+			if configDirChanged && isManagedWebServiceRunning() {
+				return stopManagedWebService(cmd, cfgDir)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "actr web dashboard is not running.")
 			return nil //nolint:nilerr // Dashboard is already stopped, stopping is a no-op success
