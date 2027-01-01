@@ -1,4 +1,7 @@
 import { AppShell } from '@/components/shell/AppShell';
+import { StopDaemonDialog, shouldConfirmStop } from '@/components/dialogs/StopDaemonDialog';
+import { SettingsDialog } from '@/components/settings/SettingsDialog';
+import { AppToastViewport } from '@/components/toasts/AppToastViewport';
 import { AppProvider, useAppContext, type AppShellSlots, type NavTab } from '@/context/AppContext';
 import {
   DashboardView,
@@ -12,6 +15,7 @@ import {
 function ActiveView() {
   const ctx = useAppContext();
   const { status, runs, runners, secrets, activeTab, setActiveTab, activeRunId, openRunDetail } = ctx;
+  const activeJobs = status?.active_jobs ?? 0;
 
   switch (activeTab) {
     case 'dashboard':
@@ -22,9 +26,17 @@ function ActiveView() {
           runners={runners}
           onSelectRun={openRunDetail}
           onNavigateTab={(tab) => setActiveTab(tab as NavTab)}
-          onToggleService={() =>
-            status?.daemon_connected ? ctx.handleStopDaemon() : ctx.handleStartDaemon()
-          }
+          onToggleService={() => {
+            if (status?.daemon_connected) {
+              if (shouldConfirmStop(activeJobs)) {
+                ctx.setStopModalOpen(true);
+              } else {
+                void ctx.handleStopDaemon();
+              }
+            } else {
+              void ctx.handleStartDaemon();
+            }
+          }}
           serviceActionLoading={ctx.serviceActionPending}
           onRefresh={ctx.refreshAll}
         />
@@ -42,10 +54,16 @@ function ActiveView() {
   }
 }
 
+const APP_SLOTS: AppShellSlots = {
+  renderSettingsDialog: () => <SettingsDialog />,
+  renderStopDialog: () => <StopDaemonDialog />,
+  renderToastViewport: () => <AppToastViewport />,
+};
+
 export default function App() {
   return (
     <AppProvider>
-      <AppShell>
+      <AppShell slots={APP_SLOTS}>
         <ActiveView />
       </AppShell>
     </AppProvider>

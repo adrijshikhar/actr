@@ -234,7 +234,15 @@ function useDaemonActions(props: SettingsDaemonSectionProps) {
   return { localAction, startError, triggerStart, triggerStop, triggerRestart };
 }
 
-function ConnectedToAndVersion({ dashboardOrigin, versionText }: { dashboardOrigin: string; versionText: string }) {
+function ConnectedToAndVersion({
+  dashboardOrigin,
+  daemonSocket,
+  versionText,
+}: {
+  dashboardOrigin: string;
+  daemonSocket?: string;
+  versionText: string;
+}) {
   return (
     <>
       <div className="space-y-2">
@@ -244,7 +252,12 @@ function ConnectedToAndVersion({ dashboardOrigin, versionText }: { dashboardOrig
             <span className="text-[13px] leading-[20px] font-medium text-actr-heading">This dashboard</span>
             <CommandCopy command={dashboardOrigin} />
           </div>
-          {/* Phase 3: Lead will add Daemon socket row here once /api/service returns daemon_socket. */}
+          {daemonSocket && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <span className="text-[13px] leading-[20px] font-medium text-actr-heading">Daemon socket</span>
+              <CommandCopy command={daemonSocket} />
+            </div>
+          )}
         </div>
       </div>
       <div className="space-y-2">
@@ -314,7 +327,11 @@ export function SettingsDaemonSection(props: SettingsDaemonSectionProps) {
           </p>
         )}
       </div>
-      <ConnectedToAndVersion dashboardOrigin={dashboardOrigin} versionText={versionText} />
+      <ConnectedToAndVersion
+        dashboardOrigin={dashboardOrigin}
+        daemonSocket={props.serviceStatus?.daemon_socket}
+        versionText={versionText}
+      />
       <RestartConfirmDialog
         open={restartConfirmOpen}
         activeJobs={activeJobs}
