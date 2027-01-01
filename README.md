@@ -54,7 +54,7 @@ actr doctor                # check prerequisites, git, node, and toolchain depen
 
 ### Installation
 
-#### Option 1: Standalone Installer (macOS & Linux, Recommended)
+#### Option 1: Standalone Installer (macOS, Linux & Android/Termux arm64, Recommended)
 Run the one-line POSIX installer to automatically verify SHA256 checksums, install the binary to `/usr/local/bin` (or `~/.local/bin`), and configure shell completions for Zsh, Bash, and Fish:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/adrijshikhar/actr/main/install.sh | sh
@@ -73,6 +73,7 @@ Download the latest pre-compiled archive for your OS and architecture from [GitH
 - macOS Intel: `actr_<version>_darwin_amd64.tar.gz`
 - Linux ARM64: `actr_<version>_linux_arm64.tar.gz`
 - Linux x86_64: `actr_<version>_linux_amd64.tar.gz`
+- Android (Termux) ARM64: `actr_<version>_android_arm64.tar.gz`
 
 Extract and move the binary to your `PATH`:
 ```bash

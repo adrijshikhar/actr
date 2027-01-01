@@ -33,8 +33,14 @@ error() {
 OS="$(uname -s)"
 case "$OS" in
   Darwin*) OS="darwin" ;;
-  Linux*)  OS="linux" ;;
-  *)       error "Unsupported operating system: $OS. actr currently supports macOS (darwin) and Linux." ;;
+  Linux*)
+    if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null || echo '')" = "Android" ]; then
+      OS="android"
+    else
+      OS="linux"
+    fi
+    ;;
+  *)       error "Unsupported operating system: $OS. actr currently supports macOS (darwin), Linux, and Android (Termux)." ;;
 esac
 
 # 2. Detect Architecture
@@ -42,8 +48,17 @@ ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64|amd64)   ARCH="amd64" ;;
   arm64|aarch64)  ARCH="arm64" ;;
-  *)              error "Unsupported architecture: $ARCH. actr supports amd64 and arm64." ;;
+  *)
+    if [ "$OS" = "android" ]; then
+      error "Unsupported Android architecture: $ARCH. actr currently publishes android/arm64 builds only."
+    fi
+    error "Unsupported architecture: $ARCH. actr supports amd64 and arm64."
+    ;;
 esac
+
+if [ "$OS" = "android" ] && [ "$ARCH" != "arm64" ]; then
+  error "Unsupported Android architecture: $ARCH. actr currently publishes android/arm64 builds only."
+fi
 
 # 3. Resolve Target Version
 REPO="${ACTR_REPO:-adrijshikhar/actr}"
@@ -205,6 +220,8 @@ fi
 # 8. Determine Installation Directory
 if [ -n "${ACTR_INSTALL_DIR:-}" ]; then
   DEST_DIR="$ACTR_INSTALL_DIR"
+elif [ "$OS" = "android" ] && [ -n "${PREFIX:-}" ] && [ -d "${PREFIX}/bin" ] && [ -w "${PREFIX}/bin" ]; then
+  DEST_DIR="${PREFIX}/bin"
 elif [ -w "/usr/local/bin" ]; then
   DEST_DIR="/usr/local/bin"
 else
@@ -253,6 +270,22 @@ case ":$PATH:" in
     printf "    %sexport PATH=\"%s:\$PATH\"%s\n\n" "$BOLD" "$DEST_DIR" "$RESET"
     ;;
 esac
+
+if [ "$OS" = "android" ] && command -v sv >/dev/null 2>&1; then
+  SV_BASE="${SVDIR:-${PREFIX:+${PREFIX}/var/service}}"
+  RESTART_SERVICES=""
+  if [ -n "$SV_BASE" ]; then
+    for svc in actr-runner actr-web; do
+      if [ -d "${SV_BASE}/${svc}" ]; then
+        RESTART_SERVICES="${RESTART_SERVICES:+${RESTART_SERVICES} }${svc}"
+      fi
+    done
+  fi
+  if [ -n "$RESTART_SERVICES" ]; then
+    info "Existing Termux services detected; restart them to pick up the new binary:"
+    printf "  %ssv restart %s%s\n\n" "$BOLD" "$RESTART_SERVICES" "$RESET"
+  fi
+fi
 
 printf "\n%s%sactr (GitHub Actions Runner Daemon) successfully installed!%s\n" "$GREEN" "$BOLD" "$RESET"
 printf "Run %sactr register%s to connect a runner, or %sactr --help%s for commands.\n" "$BOLD" "$RESET" "$BOLD" "$RESET"

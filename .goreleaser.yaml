@@ -24,6 +24,22 @@ builds:
     ldflags:
       - -s -w -X main.Version={{.Version}} -X main.Commit={{.Commit}} -X main.Date={{.Date}}
 
+  - id: actr-android
+    main: ./cmd/actr
+    binary: actr
+    skip: '{{ not (index .Env "ANDROID_CC") }}'
+    env:
+      - CGO_ENABLED=1
+      - CC={{ index .Env "ANDROID_CC" }}
+    flags:
+      - -trimpath
+    goos:
+      - android
+    goarch:
+      - arm64
+    ldflags:
+      - -s -w -X main.Version={{.Version}} -X main.Commit={{.Commit}} -X main.Date={{.Date}}
+
 archives:
   - id: default
     formats:
