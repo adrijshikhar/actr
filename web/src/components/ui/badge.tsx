@@ -3,27 +3,26 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 const badgeVariants = cva(
-  'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0070f3]',
+  'inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-[12px] leading-4 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 whitespace-nowrap',
   {
     variants: {
       variant: {
-        default:
-          'border-transparent bg-primary text-primary-foreground',
-        secondary:
-          'border-border bg-secondary text-secondary-foreground',
-        destructive:
-          'border-status-danger-border bg-status-danger-bg text-status-danger-text',
-        outline: 'border-border text-foreground',
-        success:
-          'border-status-success-border bg-status-success-bg text-status-success-text',
-        warning:
-          'border-status-warning-border bg-status-warning-bg text-status-warning-text',
-        info:
-          'border-status-info-border bg-status-info-bg text-status-info-text',
+        ok: 'border-status-ok/40 bg-status-ok-bg text-status-ok',
+        warn: 'border-status-warn/40 bg-status-warn-bg text-status-warn',
+        err: 'border-status-err/40 bg-status-err-bg text-status-err',
+        info: 'border-accent-foreground/40 bg-selection text-accent-foreground',
+        neutral: 'border-border-strong bg-surface-2 text-foreground-secondary',
+        /* Transitional aliases */
+        success: 'border-status-ok/40 bg-status-ok-bg text-status-ok',
+        warning: 'border-status-warn/40 bg-status-warn-bg text-status-warn',
+        destructive: 'border-status-err/40 bg-status-err-bg text-status-err',
+        secondary: 'border-border-strong bg-surface-2 text-foreground-secondary',
+        default: 'border-transparent bg-accent-fill text-accent-on-fill',
+        outline: 'border-border-strong text-foreground',
       },
     },
     defaultVariants: {
-      variant: 'default',
+      variant: 'neutral',
     },
   }
 );
@@ -33,9 +32,7 @@ export interface BadgeProps
     VariantProps<typeof badgeVariants> {}
 
 function Badge({ className, variant, ...props }: BadgeProps) {
-  return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
-  );
+  return <div className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
 export { Badge, badgeVariants };

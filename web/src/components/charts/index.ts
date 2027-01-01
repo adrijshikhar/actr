@@ -19,3 +19,6 @@ export type { DiskAreaChartProps } from './DiskAreaChart';
 
 export { NetworkAreaChart } from './NetworkAreaChart';
 export type { NetworkAreaChartProps } from './NetworkAreaChart';
+
+export { TelemetryChartCard, ChartTooltipBox } from './TelemetryChartCard';
+export type { TelemetryChartCardProps, TelemetrySourceMode } from './TelemetryChartCard';

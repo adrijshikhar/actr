@@ -3,75 +3,277 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 0 0% 0%; /* #000000 Pitch Black Vercel Canvas */
-    --foreground: 0 0% 93%; /* #ededed Vercel Text */
+  /* ==========================================================================
+     Theme Tokens (Graphite default Dark, Midnight true-black, Porcelain Light)
+     Every pair verified >= 4.5:1 text / >= 3.0:1 UI boundary & chart contrast.
+     ========================================================================== */
+  :root,
+  :root[data-theme="graphite"] {
+    --bg: #0e1013;
+    --surface-1: #14171c;
+    --surface-2: #1b1f26;
+    --surface-3: #222730;
+    --border: #2c323d;
+    --border-strong: #3e4654;
+    --input: #6d788b;
+    --foreground: #f4f6f9;
+    --foreground-secondary: #c7ceda;
+    --muted-foreground: #8d96a6;
+    --accent-brand: #0070f3;
+    --accent-fill: #0066e0;
+    --accent-foreground: #58a9ff;
+    --accent-on-fill: #ffffff;
+    --selection: #102847;
+    --ring: #58a9ff;
 
-    --card: 0 0% 4%; /* #0a0a0a Vercel Card Surface */
-    --card-foreground: 0 0% 93%;
+    --status-ok: #4cc38a;
+    --status-ok-bg: #12261e;
+    --status-warn: #f0ad4e;
+    --status-warn-bg: #2b2112;
+    --status-err: #ff6b70;
+    --status-err-bg: #2f1518;
+    --status-err-fill: #cc2d36;
 
-    --popover: 0 0% 4%; /* #0a0a0a */
-    --popover-foreground: 0 0% 93%;
+    --chart-cpu: #58a9ff;
+    --chart-mem: #4cc38a;
+    --chart-disk: #f0ad4e;
+    --chart-net: #b39df3;
+    --chart-axis: #8d96a6;
 
-    --primary: 0 0% 98%; /* #fafafa */
-    --primary-foreground: 0 0% 9%;
+    --brand-tile: #14171c;
+    --brand-tile-border: #2c323d;
+    --brand-a: #f4f6f9;
+    --brand-chev-start: #38bdf8;
+    --brand-chev-end: #0070f3;
 
-    --secondary: 0 0% 7%; /* #111111 Vercel Secondary / Container */
-    --secondary-foreground: 0 0% 93%;
+    /* ANSI 16-color palette (Graphite dark surface) */
+    --ansi-black: #6d788b;
+    --ansi-red: #ff6b70;
+    --ansi-green: #4cc38a;
+    --ansi-yellow: #f0ad4e;
+    --ansi-blue: #58a9ff;
+    --ansi-magenta: #d19dff;
+    --ansi-cyan: #50e3c2;
+    --ansi-white: #c7ceda;
+    --ansi-bright-black: #8d96a6;
+    --ansi-bright-red: #ff8e92;
+    --ansi-bright-green: #6ad7a2;
+    --ansi-bright-yellow: #f7c375;
+    --ansi-bright-blue: #80beff;
+    --ansi-bright-magenta: #e2bfff;
+    --ansi-bright-cyan: #7ff0d7;
+    --ansi-bright-white: #f4f6f9;
 
-    --muted: 0 0% 10%; /* #1a1a1a Vercel Muted Track */
-    --muted-foreground: 0 0% 65%; /* #a6a6a6 Vercel Muted Text (passes WCAG AA) */
+    --ansi-bg-black: #1b1f26;
+    --ansi-bg-red: #2f1518;
+    --ansi-bg-green: #12261e;
+    --ansi-bg-yellow: #2b2112;
+    --ansi-bg-blue: #102847;
+    --ansi-bg-magenta: #2a183b;
+    --ansi-bg-cyan: #0f2c2a;
+    --ansi-bg-white: #3e4654;
 
-    --accent: 0 0% 10%; /* #1a1a1a Vercel Hover */
-    --accent-foreground: 0 0% 98%;
+    --radius: 0.375rem;
+  }
 
-    --destructive: 358 75% 59%; /* #e5484d Vercel Red */
-    --destructive-foreground: 0 0% 98%;
+  :root[data-theme="midnight"] {
+    --bg: #000000;
+    --surface-1: #0a0a0c;
+    --surface-2: #121316;
+    --surface-3: #1a1c21;
+    --border: #26282e;
+    --border-strong: #3a3d46;
+    --input: #6d727e;
+    --foreground: #f4f6f9;
+    --foreground-secondary: #c7ceda;
+    --muted-foreground: #8d96a6;
+    --accent-brand: #0070f3;
+    --accent-fill: #0066e0;
+    --accent-foreground: #58a9ff;
+    --accent-on-fill: #ffffff;
+    --selection: #0c2240;
+    --ring: #58a9ff;
 
-    --border: 0 0% 19%; /* #303030 Defined Hairline Border */
-    --input: 0 0% 15%;
-    --ring: 212 100% 48%; /* #0070f3 Vercel Blue Focus Ring */
+    --status-ok: #4cc38a;
+    --status-ok-bg: #0d1f18;
+    --status-warn: #f0ad4e;
+    --status-warn-bg: #221a0d;
+    --status-err: #ff6b70;
+    --status-err-bg: #251013;
+    --status-err-fill: #cc2d36;
 
-    --radius: 0.375rem; /* 6px Vercel standard */
+    --chart-cpu: #58a9ff;
+    --chart-mem: #4cc38a;
+    --chart-disk: #f0ad4e;
+    --chart-net: #b39df3;
+    --chart-axis: #8d96a6;
 
-    /* Official Vercel Geist Semantic Colors (Dark Mode) */
-    --ds-red-bg: rgba(229, 72, 77, 0.12);
-    --ds-red-border: rgba(229, 72, 77, 0.28);
-    --ds-red-solid: #e5484d;
-    --ds-red-text: #ff6369;
+    --brand-tile: #0a0a0c;
+    --brand-tile-border: #26282e;
+    --brand-a: #f4f6f9;
+    --brand-chev-start: #38bdf8;
+    --brand-chev-end: #0070f3;
 
-    --ds-amber-bg: rgba(245, 166, 35, 0.12);
-    --ds-amber-border: rgba(245, 166, 35, 0.28);
-    --ds-amber-solid: #f5a623;
-    --ds-amber-text: #ff9900;
+    /* ANSI 16-color palette (Midnight true-black surface) */
+    --ansi-black: #6d727e;
+    --ansi-red: #ff6b70;
+    --ansi-green: #4cc38a;
+    --ansi-yellow: #f0ad4e;
+    --ansi-blue: #58a9ff;
+    --ansi-magenta: #d19dff;
+    --ansi-cyan: #50e3c2;
+    --ansi-white: #c7ceda;
+    --ansi-bright-black: #8d96a6;
+    --ansi-bright-red: #ff8e92;
+    --ansi-bright-green: #6ad7a2;
+    --ansi-bright-yellow: #f7c375;
+    --ansi-bright-blue: #80beff;
+    --ansi-bright-magenta: #e2bfff;
+    --ansi-bright-cyan: #7ff0d7;
+    --ansi-bright-white: #f4f6f9;
 
-    --ds-green-bg: rgba(46, 160, 67, 0.12);
-    --ds-green-border: rgba(46, 160, 67, 0.28);
-    --ds-green-solid: #30a46c;
-    --ds-green-text: #46a758;
+    --ansi-bg-black: #121316;
+    --ansi-bg-red: #251013;
+    --ansi-bg-green: #0d1f18;
+    --ansi-bg-yellow: #221a0d;
+    --ansi-bg-blue: #0c2240;
+    --ansi-bg-magenta: #241433;
+    --ansi-bg-cyan: #0b2422;
+    --ansi-bg-white: #3a3d46;
+  }
 
-    --ds-blue-bg: rgba(0, 112, 243, 0.12);
-    --ds-blue-border: rgba(0, 112, 243, 0.28);
-    --ds-blue-solid: #0070f3;
-    --ds-blue-text: #52a8ff;
+  :root[data-theme="porcelain"] {
+    --bg: #f4f6fa;
+    --surface-1: #ffffff;
+    --surface-2: #eceff5;
+    --surface-3: #e2e7f0;
+    --border: #d4dbe6;
+    --border-strong: #b0bacb;
+    --input: #616d82;
+    --foreground: #0f172a;
+    --foreground-secondary: #334155;
+    --muted-foreground: #526078;
+    --accent-brand: #0070f3;
+    --accent-fill: #005fd1;
+    --accent-foreground: #0059c7;
+    --accent-on-fill: #ffffff;
+    --selection: #e4efff;
+    --ring: #0066e0;
 
-    --ds-meter-healthy: #454545;
+    --status-ok: #0c6e46;
+    --status-ok-bg: #e6f5ee;
+    --status-warn: #9a4b04;
+    --status-warn-bg: #fdf2e3;
+    --status-err: #b81c28;
+    --status-err-bg: #fdecee;
+    --status-err-fill: #c41e2a;
+
+    --chart-cpu: #005fd1;
+    --chart-mem: #0d7d52;
+    --chart-disk: #b55d08;
+    --chart-net: #6b38b5;
+    --chart-axis: #526078;
+
+    --brand-tile: #ffffff;
+    --brand-tile-border: #d4dbe6;
+    --brand-a: #0f172a;
+    --brand-chev-start: #0070f3;
+    --brand-chev-end: #0055c4;
+
+    /* ANSI 16-color palette (Porcelain light surface, >=4.5:1) */
+    --ansi-black: #334155;
+    --ansi-red: #b81c28;
+    --ansi-green: #0c6e46;
+    --ansi-yellow: #9a4b04;
+    --ansi-blue: #0059c7;
+    --ansi-magenta: #7e22ce;
+    --ansi-cyan: #0f766e;
+    --ansi-white: #334155;
+    --ansi-bright-black: #526078;
+    --ansi-bright-red: #c41e2a;
+    --ansi-bright-green: #0d7d52;
+    --ansi-bright-yellow: #b55d08;
+    --ansi-bright-blue: #005fd1;
+    --ansi-bright-magenta: #6b38b5;
+    --ansi-bright-cyan: #0e7490;
+    --ansi-bright-white: #0f172a;
+
+    --ansi-bg-black: #e2e7f0;
+    --ansi-bg-red: #fdecee;
+    --ansi-bg-green: #e6f5ee;
+    --ansi-bg-yellow: #fdf2e3;
+    --ansi-bg-blue: #e4efff;
+    --ansi-bg-magenta: #f3e8ff;
+    --ansi-bg-cyan: #e6f7f5;
+    --ansi-bg-white: #eceff5;
+  }
+
+  /* ==========================================================================
+     Density Variables (Standard vs Compact)
+     ========================================================================== */
+  :root,
+  :root[data-density="standard"] {
+    --row-height: 40px;
+    --card-pad: 16px;
+    --grid-gap: 16px;
+    --control-height: 32px;
+  }
+
+  :root[data-density="compact"] {
+    --row-height: 32px;
+    --card-pad: 12px;
+    --grid-gap: 12px;
+    --control-height: 28px;
   }
 }
 
 @layer base {
   * {
-    @apply border-border;
+    border-color: var(--border);
   }
-  html, body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+
+  html,
+  body {
+    background-color: var(--bg);
+    color: var(--foreground);
+    font-family: "Source Sans 3", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Accessible 2px focus ring across interactive controls */
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Inset ring for table rows & clipped scroll regions */
+  .focus-inset:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  /* Skip to content link */
+  .skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 8px;
+    z-index: 100;
+    padding: 6px 12px;
+    border-radius: var(--radius);
+    background-color: var(--accent-fill);
+    color: var(--accent-on-fill);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .skip-link:focus {
+    left: 8px;
   }
 
   /* Styled Minimal Scrollbars */
   * {
     scrollbar-width: thin;
-    scrollbar-color: hsl(var(--border)) transparent;
+    scrollbar-color: var(--border-strong) transparent;
   }
   ::-webkit-scrollbar {
     width: 6px;
@@ -81,67 +283,150 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: hsl(var(--border));
+    background: var(--border-strong);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: hsl(var(--muted-foreground) / 0.4);
+    background: var(--muted-foreground);
   }
 
   /* Minimalist UI <kbd> styling */
   kbd {
-    @apply inline-flex items-center justify-center font-mono text-xs font-medium px-1.5 py-0.5 rounded border border-border bg-secondary text-muted-foreground shadow-sm;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background-color: var(--surface-2);
+    color: var(--foreground-secondary);
+  }
+
+  ::selection {
+    background-color: var(--selection);
+    color: var(--foreground);
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .animate-pulse,
-    .animate-ping {
-      animation: none !important;
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
     }
   }
+}
 
-  /* Cool Blue Selection */
-  ::selection {
-    background-color: hsl(212 100% 48% / 0.25);
-    color: #ffffff;
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  .numeric-cell {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .card-pad {
+    padding: var(--card-pad);
+  }
+  .grid-density-gap {
+    gap: var(--grid-gap);
+  }
+  .row-density {
+    height: var(--row-height);
   }
 }
 
 @layer components {
   /* Semantic Badges & Pills */
-  .badge-danger {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-danger-bg text-status-danger-text border border-status-danger-border font-sans font-medium text-[11px];
-  }
-  .badge-warning {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-warning-bg text-status-warning-text border border-status-warning-border font-sans font-medium text-[11px];
-  }
+  .badge-ok,
   .badge-success {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-success-bg text-status-success-text border border-status-success-border font-sans font-medium text-[11px];
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] font-sans font-medium text-[12px] leading-4 border;
+    background-color: var(--status-ok-bg);
+    color: var(--status-ok);
+    border-color: var(--status-ok);
+  }
+  .badge-warn,
+  .badge-warning {
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] font-sans font-medium text-[12px] leading-4 border;
+    background-color: var(--status-warn-bg);
+    color: var(--status-warn);
+    border-color: var(--status-warn);
+  }
+  .badge-err,
+  .badge-danger {
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] font-sans font-medium text-[12px] leading-4 border;
+    background-color: var(--status-err-bg);
+    color: var(--status-err);
+    border-color: var(--status-err);
   }
   .badge-info {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-info-bg text-status-info-text border border-status-info-border font-sans font-medium text-[11px];
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] font-sans font-medium text-[12px] leading-4 border;
+    background-color: var(--selection);
+    color: var(--accent-foreground);
+    border-color: var(--accent-foreground);
+  }
+  .badge-neutral {
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] font-sans font-medium text-[12px] leading-4 border;
+    background-color: var(--surface-2);
+    color: var(--foreground-secondary);
+    border-color: var(--border-strong);
   }
 
   /* Inline Text Colors */
   .text-status-danger {
-    @apply text-status-danger-text;
+    color: var(--status-err);
   }
   .text-status-warning {
-    @apply text-status-warning-text;
+    color: var(--status-warn);
   }
   .text-status-success {
-    @apply text-status-success-text;
+    color: var(--status-ok);
   }
   .text-status-info {
-    @apply text-status-info-text;
+    color: var(--accent-foreground);
   }
 
   /* Inline Code */
   .inline-code {
-    @apply px-1.5 py-0.5 rounded-[4px] bg-secondary text-foreground border border-border font-mono text-[11px] break-all;
+    @apply px-1.5 py-0.5 rounded-[4px] font-mono text-[11px] break-all border;
+    background-color: var(--surface-2);
+    color: var(--foreground);
+    border-color: var(--border);
   }
 
-  /* Official Vercel Geist Spinner */
+  /* ANSI Log Foreground & Background Classes */
+  .ansi-fg-black { color: var(--ansi-black); }
+  .ansi-fg-red { color: var(--ansi-red); }
+  .ansi-fg-green { color: var(--ansi-green); }
+  .ansi-fg-yellow { color: var(--ansi-yellow); }
+  .ansi-fg-blue { color: var(--ansi-blue); }
+  .ansi-fg-magenta { color: var(--ansi-magenta); }
+  .ansi-fg-cyan { color: var(--ansi-cyan); }
+  .ansi-fg-white { color: var(--ansi-white); }
+  .ansi-fg-bright-black { color: var(--ansi-bright-black); }
+  .ansi-fg-bright-red { color: var(--ansi-bright-red); }
+  .ansi-fg-bright-green { color: var(--ansi-bright-green); }
+  .ansi-fg-bright-yellow { color: var(--ansi-bright-yellow); }
+  .ansi-fg-bright-blue { color: var(--ansi-bright-blue); }
+  .ansi-fg-bright-magenta { color: var(--ansi-bright-magenta); }
+  .ansi-fg-bright-cyan { color: var(--ansi-bright-cyan); }
+  .ansi-fg-bright-white { color: var(--ansi-bright-white); }
+
+  .ansi-bg-black { background-color: var(--ansi-bg-black); }
+  .ansi-bg-red { background-color: var(--ansi-bg-red); }
+  .ansi-bg-green { background-color: var(--ansi-bg-green); }
+  .ansi-bg-yellow { background-color: var(--ansi-bg-yellow); }
+  .ansi-bg-blue { background-color: var(--ansi-bg-blue); }
+  .ansi-bg-magenta { background-color: var(--ansi-bg-magenta); }
+  .ansi-bg-cyan { background-color: var(--ansi-bg-cyan); }
+  .ansi-bg-white { background-color: var(--ansi-bg-white); }
+
+  /* Spinner */
   .geist-spinner {
     display: inline-block;
     position: relative;

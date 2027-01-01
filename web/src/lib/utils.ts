@@ -50,7 +50,7 @@ export function formatRelativeTime(dateStr: string): string {
 }
 
 export function formatAppVersion(raw?: string): { display: string; full: string } {
-  if (!raw || raw === 'dev') return { display: 'v0.2.0-dev', full: raw || 'dev' };
+  if (!raw || raw === 'dev') return { display: 'dev', full: raw || 'dev' };
   let clean = raw;
   while (clean.startsWith('vv')) {
     clean = clean.slice(1);

@@ -4,11 +4,11 @@ import { cn } from '@/lib/utils';
 export interface ActrLogoProps {
   /** Size in pixels (default: 28) */
   size?: number;
-  /** Whether to render inside the dark squircle background (default: true) */
+  /** Whether to render inside the squircle background (default: true) */
   showSquircle?: boolean;
   /** Additional CSS class names */
   className?: string;
-  /** Whether to render subtle electric cyan/blue neon glow on the action chevron */
+  /** Whether to render subtle glow on the action chevron (default: false) */
   showGlow?: boolean;
 }
 
@@ -16,7 +16,8 @@ export interface ActrLogoProps {
  * ActrLogo - Official Brand Identity Glyph for actr.
  *
  * Geometric "a⟩" emblem fusing the actr monogram 'a' with a forward-pointing
- * action runner chevron '⟩', embodying kinetic velocity and pipeline dispatch.
+ * action runner chevron '⟩'. Uses CSS variables so Graphite, Midnight, and
+ * Porcelain themes adapt automatically with zero hardcoded hexes.
  */
 export function ActrLogo({
   size = 28,
@@ -41,27 +42,33 @@ export function ActrLogo({
     >
       <defs>
         <linearGradient id={gradId} x1="19.5" y1="10.5" x2="25" y2="21.5" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#38bdf8" />
-          <stop offset="100%" stopColor="#0070f3" />
+          <stop offset="0%" stopColor="var(--brand-chev-start)" />
+          <stop offset="100%" stopColor="var(--brand-chev-end)" />
         </linearGradient>
 
         {showGlow && (
           <filter id={glowId} x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy="0" stdDeviation="1.5" floodColor="#0070f3" floodOpacity="0.6" />
+            <feDropShadow
+              dx="0"
+              dy="0"
+              stdDeviation="1.5"
+              floodColor="var(--accent-brand)"
+              floodOpacity="0.6"
+            />
           </filter>
         )}
       </defs>
 
       {showSquircle && (
         <rect
-          x="0.75"
-          y="0.75"
-          width="30.5"
-          height="30.5"
+          x="0.5"
+          y="0.5"
+          width="31"
+          height="31"
           rx="7"
-          fill="#141414"
-          stroke="#2a2a2a"
-          strokeWidth="1.2"
+          fill="var(--brand-tile)"
+          stroke="var(--brand-tile-border)"
+          strokeWidth="1"
         />
       )}
 
@@ -70,12 +77,12 @@ export function ActrLogo({
         cx="12.5"
         cy="16.5"
         r="4.5"
-        stroke="#FFFFFF"
+        stroke="var(--brand-a)"
         strokeWidth="2.2"
       />
       <path
         d="M17 12V21"
-        stroke="#FFFFFF"
+        stroke="var(--brand-a)"
         strokeWidth="2.2"
         strokeLinecap="round"
       />
@@ -84,7 +91,7 @@ export function ActrLogo({
       <path
         d="M19.5 10.5L25 16L19.5 21.5"
         stroke={`url(#${gradId})`}
-        strokeWidth="2.6"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
         filter={showGlow ? `url(#${glowId})` : undefined}

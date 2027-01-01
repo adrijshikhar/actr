@@ -14,6 +14,7 @@ async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const res = await fetch(url, {
     ...options,
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
       'X-Actr-Web': '1',
@@ -123,6 +124,7 @@ export interface FetchLogsOptions {
   maxLines?: number;
   offset?: number;
   tail?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface TelemetrySample {
@@ -159,6 +161,11 @@ export interface TelemetrySample {
 
 export type RunnerMetrics = TelemetrySample;
 
+export interface MetricsHistoryParams {
+  run_id?: string;
+  limit?: number;
+}
+
 export interface SecretMetadata {
   key: string;
   provider: string;
@@ -181,15 +188,18 @@ export interface ServiceActionResponse {
 
 // REST API calls
 
-export async function fetchStatus(): Promise<StatusResponse> {
-  return request<StatusResponse>('/api/status');
+export async function fetchStatus(signal?: AbortSignal): Promise<StatusResponse> {
+  return request<StatusResponse>('/api/status', { signal });
 }
 
-export async function fetchRunners(): Promise<RunnerInfo[]> {
-  return request<RunnerInfo[]>('/api/runners');
+export async function fetchRunners(signal?: AbortSignal): Promise<RunnerInfo[]> {
+  return request<RunnerInfo[]>('/api/runners', { signal });
 }
 
-export async function fetchRuns(params?: RunsQueryParams): Promise<RunsListResponse> {
+export async function fetchRuns(
+  params?: RunsQueryParams,
+  signal?: AbortSignal
+): Promise<RunsListResponse> {
   const query = new URLSearchParams();
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
   if (params?.offset !== undefined) query.set('offset', String(params.offset));
@@ -198,17 +208,18 @@ export async function fetchRuns(params?: RunsQueryParams): Promise<RunsListRespo
   if (params?.q) query.set('q', params.q);
 
   const qs = query.toString();
-  return request<RunsListResponse>(`/api/runs${qs ? `?${qs}` : ''}`);
+  return request<RunsListResponse>(`/api/runs${qs ? `?${qs}` : ''}`, { signal });
 }
 
-export async function fetchRun(id: string): Promise<RunRecord> {
-  return request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`);
+export async function fetchRun(id: string, signal?: AbortSignal): Promise<RunRecord> {
+  return request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`, { signal });
 }
 
 export async function fetchLogs(
   id: string,
   stepId?: string,
-  options?: FetchLogsOptions
+  options?: FetchLogsOptions,
+  signal?: AbortSignal
 ): Promise<LogsResponse> {
   const query = new URLSearchParams();
   if (stepId) query.set('step_id', stepId);
@@ -216,50 +227,102 @@ export async function fetchLogs(
   if (options?.offset !== undefined) query.set('offset', String(options.offset));
   if (options?.tail !== undefined) query.set('tail', String(options.tail));
   const qs = query.toString();
-  return request<LogsResponse>(`/api/runs/${encodeURIComponent(id)}/logs${qs ? `?${qs}` : ''}`);
+  return request<LogsResponse>(`/api/runs/${encodeURIComponent(id)}/logs${qs ? `?${qs}` : ''}`, {
+    signal: signal ?? options?.signal,
+  });
 }
 
-export async function fetchRunMetrics(id: string): Promise<TelemetrySample[]> {
-  return request<TelemetrySample[]>(`/api/runs/${encodeURIComponent(id)}/metrics`);
+export async function fetchRunMetrics(
+  id: string,
+  signal?: AbortSignal
+): Promise<TelemetrySample[]> {
+  return request<TelemetrySample[]>(`/api/runs/${encodeURIComponent(id)}/metrics`, { signal });
 }
 
-export async function fetchCurrentMetrics(): Promise<RunnerMetrics> {
-  return request<RunnerMetrics>('/api/metrics/current');
+export async function fetchCurrentMetrics(signal?: AbortSignal): Promise<RunnerMetrics> {
+  return request<RunnerMetrics>('/api/metrics/current', { signal });
 }
 
-export async function fetchSecrets(): Promise<SecretMetadata[]> {
-  return request<SecretMetadata[]>('/api/secrets');
+export async function fetchMetricsHistory(
+  params?: MetricsHistoryParams,
+  signal?: AbortSignal
+): Promise<TelemetrySample[]> {
+  const query = new URLSearchParams();
+  if (params?.run_id) query.set('run_id', params.run_id);
+  if (params?.limit !== undefined) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return request<TelemetrySample[]>(`/api/metrics/history${qs ? `?${qs}` : ''}`, { signal });
+}
+
+export async function fetchSecrets(signal?: AbortSignal): Promise<SecretMetadata[]> {
+  return request<SecretMetadata[]>('/api/secrets', { signal });
 }
 
 export async function createSecret(
   key: string,
   value: string,
-  scope?: string
+  scope?: string,
+  signal?: AbortSignal
 ): Promise<SecretMutationResponse> {
   return request<SecretMutationResponse>('/api/secrets', {
     method: 'POST',
     body: JSON.stringify({ key, value, scope: scope || '' }),
+    signal,
   });
 }
 
-export async function deleteSecret(key: string): Promise<SecretMutationResponse> {
+export async function deleteSecret(
+  key: string,
+  signal?: AbortSignal
+): Promise<SecretMutationResponse> {
   return request<SecretMutationResponse>(`/api/secrets/${encodeURIComponent(key)}`, {
     method: 'DELETE',
+    signal,
   });
 }
 
-export async function fetchServiceStatus(): Promise<ServiceStatusResponse> {
-  return request<ServiceStatusResponse>('/api/service');
+export async function fetchServiceStatus(signal?: AbortSignal): Promise<ServiceStatusResponse> {
+  return request<ServiceStatusResponse>('/api/service', { signal });
 }
 
-export async function startService(): Promise<ServiceActionResponse> {
+export async function startService(signal?: AbortSignal): Promise<ServiceActionResponse> {
   return request<ServiceActionResponse>('/api/service/start', {
     method: 'POST',
+    signal,
   });
 }
 
-export async function stopService(): Promise<ServiceActionResponse> {
+export async function stopService(signal?: AbortSignal): Promise<ServiceActionResponse> {
   return request<ServiceActionResponse>('/api/service/stop', {
     method: 'POST',
+    signal,
   });
+}
+
+/**
+ * Validates the bearer token against /api/status and exchanges it on GET /?token=...
+ * so the server sets the HttpOnly SameSite=Strict actr_token cookie for subsequent
+ * REST and EventSource requests.
+ */
+export async function exchangeAuthToken(
+  token: string,
+  signal?: AbortSignal
+): Promise<StatusResponse> {
+  const trimmed = token.trim();
+  const status = await request<StatusResponse>('/api/status', {
+    signal,
+    headers: {
+      Authorization: `Bearer ${trimmed}`,
+    },
+  });
+
+  // Establish HttpOnly cookie via non-API GET navigation endpoint
+  await fetch(`/?token=${encodeURIComponent(trimmed)}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    redirect: 'manual',
+    signal,
+  });
+
+  return status;
 }

@@ -1,4 +1,4 @@
-import { useMemo, useId } from 'react';
+import { useMemo, useId, useCallback } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -11,8 +11,14 @@ import {
 } from 'recharts';
 import { Network } from 'lucide-react';
 import type { TelemetrySample } from '@/lib/api';
-import { cn, formatRate } from '@/lib/utils';
-import { formatElapsed } from './VitalsAreaChart';
+import { formatRate } from '@/lib/utils';
+import { useTheme, readThemeColors } from '@/lib/theme';
+import { useTelemetrySeries, type BaseTelemetryPoint } from '@/hooks/useTelemetrySeries';
+import {
+  TelemetryChartCard,
+  ChartTooltipBox,
+  type TelemetrySourceMode,
+} from './TelemetryChartCard';
 
 export interface NetworkAreaChartProps {
   data?: TelemetrySample[];
@@ -21,15 +27,13 @@ export interface NetworkAreaChartProps {
   title?: string;
   description?: string;
   showCard?: boolean;
+  dataSource?: TelemetrySourceMode;
+  unavailableReason?: string | null;
 }
 
-interface ProcessedNetworkPoint {
-  elapsedSec: number;
-  elapsedLabel: string;
-  timeFormatted: string;
+interface ProcessedNetworkPoint extends BaseTelemetryPoint {
   netRxRate: number;
   netTxRate: number;
-  raw: TelemetrySample;
 }
 
 interface CustomTooltipProps {
@@ -50,36 +54,36 @@ function NetworkTooltip({ active, payload }: CustomTooltipProps) {
   const total = point.netRxRate + point.netTxRate;
 
   return (
-    <div className="rounded-geist bg-geist-surface/95 backdrop-blur-md border border-geist-hairline p-3 shadow-2xl text-xs font-mono space-y-1.5 min-w-[210px]">
-      <div className="flex items-center justify-between pb-1.5 border-b border-geist-hairline text-geist-faint text-[10px]">
-        <span className="text-white font-semibold flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-geist-blue" />
+    <ChartTooltipBox className="min-w-[210px]">
+      <div className="flex items-center justify-between pb-1.5 border-b border-border text-muted-foreground text-[10px]">
+        <span className="text-foreground font-semibold flex items-center gap-1.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-chart-net" />
           Network Socket I/O
         </span>
         <span>{point.timeFormatted}</span>
       </div>
 
       <div className="flex items-center justify-between text-xs">
-        <div className="flex items-center gap-1.5 text-geist-secondary">
-          <span className="w-2 h-2 rounded-full bg-[#50e3c2]" />
+        <div className="flex items-center gap-1.5 text-foreground-secondary">
+          <span className="w-2 h-2 rounded-full bg-chart-mem" />
           <span>Ingress (RX)</span>
         </div>
-        <span className="font-semibold text-white">{formatRate(point.netRxRate)}</span>
+        <span className="font-semibold text-foreground">{formatRate(point.netRxRate)}</span>
       </div>
 
       <div className="flex items-center justify-between text-xs">
-        <div className="flex items-center gap-1.5 text-geist-secondary">
-          <span className="w-2 h-2 rounded-full bg-[#a78bfa]" />
+        <div className="flex items-center gap-1.5 text-foreground-secondary">
+          <span className="w-2 h-2 rounded-full bg-chart-net" />
           <span>Egress (TX)</span>
         </div>
-        <span className="font-semibold text-white">{formatRate(point.netTxRate)}</span>
+        <span className="font-semibold text-foreground">{formatRate(point.netTxRate)}</span>
       </div>
 
-      <div className="flex items-center justify-between text-[11px] text-geist-faint pt-1 border-t border-geist-hairline/60">
+      <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border">
         <span>Aggregate Traffic</span>
-        <span className="font-semibold text-white">{formatRate(total)}</span>
+        <span className="font-semibold text-foreground">{formatRate(total)}</span>
       </div>
-    </div>
+    </ChartTooltipBox>
   );
 }
 
@@ -90,165 +94,139 @@ export function NetworkAreaChart({
   title = 'Network Bandwidth',
   description = 'Network interface socket throughput (RX / TX)',
   showCard = true,
+  dataSource,
+  unavailableReason,
 }: NetworkAreaChartProps) {
   const reactId = useId().replace(/:/g, '');
   const rxGradientId = `net-rx-${reactId}`;
   const txGradientId = `net-tx-${reactId}`;
-  const heightClass = height <= 200 ? 'h-48' : height <= 240 ? 'h-56' : 'h-64';
+  const { resolvedTheme } = useTheme();
+  const colors = useMemo(() => readThemeColors(), [resolvedTheme]);
 
-  const hasElapsed = useMemo(() => {
-    return Boolean(data && data.some((d) => (d.step_elapsed_sec ?? 0) > 0));
-  }, [data]);
+  const mapSample = useCallback(
+    (d: TelemetrySample, base: BaseTelemetryPoint): ProcessedNetworkPoint => ({
+      ...base,
+      netRxRate: d.net_rx_rate || 0,
+      netTxRate: d.net_tx_rate || 0,
+    }),
+    []
+  );
 
-  const chartData = useMemo<ProcessedNetworkPoint[]>(() => {
-    if (!data || data.length === 0) return [];
-    const startMs = data[0]?.timestamp ? new Date(data[0].timestamp).getTime() : 0;
-
-    return data.map((d) => {
-      let elapsedSec = d.step_elapsed_sec ?? 0;
-      if (!hasElapsed && startMs > 0 && d.timestamp) {
-        const currentMs = new Date(d.timestamp).getTime();
-        elapsedSec = Math.max(0, Math.floor((currentMs - startMs) / 1000));
-      }
-
-      const timeFormatted = d.timestamp
-        ? new Date(d.timestamp).toLocaleTimeString([], { hour12: false })
-        : `T+${elapsedSec}s`;
-
-      return {
-        elapsedSec,
-        elapsedLabel: formatElapsed(elapsedSec),
-        timeFormatted,
-        netRxRate: d.net_rx_rate || 0,
-        netTxRate: d.net_tx_rate || 0,
-        raw: d,
-      };
-    });
-  }, [data, hasElapsed]);
-
+  const { points: chartData, hasElapsed } = useTelemetrySeries(data, mapSample);
   const latestSample = chartData[chartData.length - 1];
   const totalLatestRate = latestSample ? latestSample.netRxRate + latestSample.netTxRate : 0;
 
-  const content = (
-    <>
-      <div className="flex items-center justify-between gap-2 mb-3 min-w-0">
-        <div className="min-w-0 pr-2">
-          <div className="flex items-center gap-1.5">
-            <Network className="w-3.5 h-3.5 text-geist-blue flex-shrink-0" />
-            <h3 className="text-xs font-semibold text-white tracking-tight truncate">{title}</h3>
-          </div>
-          {description && (
-            <p className="text-[11px] text-geist-faint truncate mt-0.5">{description}</p>
-          )}
-        </div>
-
-        {latestSample && (
-          <div className="flex items-center gap-2.5 text-[11px] font-mono tracking-tight whitespace-nowrap flex-shrink-0 tabular-nums">
+  return (
+    <TelemetryChartCard
+      title={title}
+      description={description}
+      icon={<Network className="w-3.5 h-3.5 text-chart-net flex-shrink-0" />}
+      dataSource={dataSource}
+      unavailableReason={unavailableReason}
+      isEmpty={chartData.length === 0}
+      emptyIcon={<Network className="w-6 h-6 text-muted-foreground mb-2 opacity-60" />}
+      emptyTitle="No network traffic recorded"
+      emptyDescription="Metrics stream every second via SSE"
+      height={height}
+      showCard={showCard}
+      className={className}
+      headerRight={
+        latestSample ? (
+          <>
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#50e3c2] flex-shrink-0" />
-              <span className="text-geist-faint">RX:</span>
-              <span className="text-white font-medium">{formatRate(latestSample.netRxRate)}</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-chart-mem flex-shrink-0" />
+              <span className="text-muted-foreground">RX:</span>
+              <span className="text-foreground font-medium">
+                {formatRate(latestSample.netRxRate)}
+              </span>
             </span>
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#a78bfa] flex-shrink-0" />
-              <span className="text-geist-faint">TX:</span>
-              <span className="text-white font-medium">{formatRate(latestSample.netTxRate)}</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-chart-net flex-shrink-0" />
+              <span className="text-muted-foreground">TX:</span>
+              <span className="text-foreground font-medium">
+                {formatRate(latestSample.netTxRate)}
+              </span>
             </span>
-            <span className="text-geist-faint text-[10px] hidden sm:inline whitespace-nowrap">
+            <span className="text-muted-foreground text-[10px] hidden sm:inline whitespace-nowrap">
               ({formatRate(totalLatestRate)})
             </span>
-          </div>
-        )}
-      </div>
+          </>
+        ) : null
+      }
+    >
+      <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+        <AreaChart data={chartData} margin={{ top: 8, right: 24, left: 0, bottom: 0 }}>
+          <defs>
+            <linearGradient id={rxGradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor={colors.chartMem} stopOpacity={0.28} />
+              <stop offset="95%" stopColor={colors.chartMem} stopOpacity={0.0} />
+            </linearGradient>
+            <linearGradient id={txGradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor={colors.chartNet} stopOpacity={0.24} />
+              <stop offset="95%" stopColor={colors.chartNet} stopOpacity={0.0} />
+            </linearGradient>
+          </defs>
 
-      {chartData.length === 0 ? (
-        <div className={cn('w-full flex flex-col items-center justify-center text-center rounded-geist bg-geist-canvas border border-geist-hairlineSoft select-none', heightClass)}>
-          <Network className="w-6 h-6 text-geist-faint mb-2 opacity-50" />
-          <p className="text-xs font-medium text-geist-body">No network traffic recorded</p>
-          <p className="text-[11px] text-geist-faint mt-0.5">Metrics stream every second via SSE</p>
-        </div>
-      ) : (
-        <div className={cn('w-full', heightClass)}>
-          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-            <AreaChart data={chartData} margin={{ top: 8, right: 28, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id={rxGradientId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#50e3c2" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#50e3c2" stopOpacity={0.0} />
-                </linearGradient>
-                <linearGradient id={txGradientId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#a78bfa" stopOpacity={0.25} />
-                  <stop offset="95%" stopColor="#a78bfa" stopOpacity={0.0} />
-                </linearGradient>
-              </defs>
+          <CartesianGrid stroke={colors.border} strokeDasharray="3 3" vertical={false} />
 
-              <CartesianGrid stroke="#1f1f1f" strokeDasharray="3 3" vertical={false} />
+          <XAxis
+            dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'}
+            stroke={colors.chartAxis}
+            fontSize={11}
+            fontFamily="IBM Plex Mono, monospace"
+            tickLine={false}
+            axisLine={{ stroke: colors.border }}
+            minTickGap={45}
+          />
 
-              <XAxis
-                dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'}
-                stroke="#666666"
-                fontSize={11}
-                fontFamily="Geist Mono, monospace"
-                tickLine={false}
-                axisLine={{ stroke: '#262626' }}
-                minTickGap={45}
-              />
+          <YAxis
+            domain={[
+              0,
+              (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.2) : 1024 * 1024),
+            ]}
+            stroke={colors.chartAxis}
+            fontSize={11}
+            fontFamily="IBM Plex Mono, monospace"
+            tickFormatter={(v: number) => formatRate(v, 0)}
+            tickLine={false}
+            axisLine={{ stroke: colors.border }}
+            width={52}
+          />
 
-              <YAxis
-                domain={[0, (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.2) : 1024 * 1024)]}
-                stroke="#666666"
-                fontSize={11}
-                fontFamily="Geist Mono, monospace"
-                tickFormatter={(v: number) => formatRate(v, 0)}
-                tickLine={false}
-                axisLine={{ stroke: '#262626' }}
-                width={52}
-              />
+          <Tooltip content={<NetworkTooltip />} />
 
-              <Tooltip content={<NetworkTooltip />} />
+          <Legend
+            verticalAlign="top"
+            align="right"
+            className="pb-2 text-[11px] font-mono"
+            formatter={(value) => (
+              <span className="text-foreground-secondary text-[11px]">{value}</span>
+            )}
+          />
 
-              <Legend
-                verticalAlign="top"
-                align="right"
-                className="pb-2 text-[11px] font-mono"
-                formatter={(value) => <span className="text-geist-secondary text-[11px]">{value}</span>}
-              />
+          <Area
+            type="monotone"
+            dataKey="netRxRate"
+            name="RX Ingress"
+            stroke={colors.chartMem}
+            strokeWidth={1.75}
+            fillOpacity={1}
+            fill={`url(#${rxGradientId})`}
+            isAnimationActive={false}
+          />
 
-              <Area
-                type="monotone"
-                dataKey="netRxRate"
-                name="RX Ingress"
-                stroke="#50e3c2"
-                strokeWidth={1.5}
-                fillOpacity={1}
-                fill={`url(#${rxGradientId})`}
-                isAnimationActive={false}
-              />
-
-              <Area
-                type="monotone"
-                dataKey="netTxRate"
-                name="TX Egress"
-                stroke="#a78bfa"
-                strokeWidth={1.5}
-                fillOpacity={1}
-                fill={`url(#${txGradientId})`}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-    </>
-  );
-
-  if (!showCard) {
-    return <div className={className}>{content}</div>;
-  }
-
-  return (
-    <div className={cn('rounded-geist bg-geist-surface border border-geist-hairline p-4 flex flex-col', className)}>
-      {content}
-    </div>
+          <Area
+            type="monotone"
+            dataKey="netTxRate"
+            name="TX Egress"
+            stroke={colors.chartNet}
+            strokeWidth={1.75}
+            fillOpacity={1}
+            fill={`url(#${txGradientId})`}
+            isAnimationActive={false}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </TelemetryChartCard>
   );
 }

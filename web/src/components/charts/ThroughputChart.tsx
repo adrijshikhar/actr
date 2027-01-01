@@ -1,4 +1,4 @@
-import { useMemo, useId } from 'react';
+import { useMemo, useId, useCallback } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -12,8 +12,14 @@ import {
 } from 'recharts';
 import { HardDrive, ArrowDown, ArrowUp } from 'lucide-react';
 import type { TelemetrySample } from '@/lib/api';
-import { cn, formatRate } from '@/lib/utils';
-import { formatElapsed } from './VitalsAreaChart';
+import { formatRate } from '@/lib/utils';
+import { useTheme, readThemeColors } from '@/lib/theme';
+import { useTelemetrySeries, type BaseTelemetryPoint } from '@/hooks/useTelemetrySeries';
+import {
+  TelemetryChartCard,
+  ChartTooltipBox,
+  type TelemetrySourceMode,
+} from './TelemetryChartCard';
 
 export interface ThroughputChartProps {
   data?: TelemetrySample[];
@@ -23,17 +29,15 @@ export interface ThroughputChartProps {
   description?: string;
   showLegend?: boolean;
   showCard?: boolean;
+  dataSource?: TelemetrySourceMode;
+  unavailableReason?: string | null;
 }
 
-interface ProcessedThroughputPoint {
-  elapsedSec: number;
-  elapsedLabel: string;
-  timeFormatted: string;
+interface ProcessedThroughputPoint extends BaseTelemetryPoint {
   diskWriteRate: number;
   netRxRate: number;
   netTxRate: number;
   stepName?: string;
-  raw: TelemetrySample;
 }
 
 interface CustomTooltipProps {
@@ -49,20 +53,19 @@ interface CustomTooltipProps {
 
 function ThroughputTooltip({ active, payload }: CustomTooltipProps) {
   if (!active || !payload || payload.length === 0) return null;
-
   const point = payload[0]?.payload;
   if (!point) return null;
 
   return (
-    <div className="rounded-geist bg-geist-surface/95 backdrop-blur-md border border-geist-hairline p-3 shadow-2xl text-xs font-mono space-y-2 min-w-[210px]">
-      <div className="flex items-center justify-between pb-1.5 border-b border-geist-hairline">
+    <ChartTooltipBox className="min-w-[210px]">
+      <div className="flex items-center justify-between pb-1.5 border-b border-border">
         <div className="flex items-center gap-1.5 truncate max-w-[130px]">
-          <span className="w-1.5 h-1.5 rounded-full bg-geist-warning flex-shrink-0" />
-          <span className="font-semibold text-white truncate text-[11px]">
+          <span className="w-1.5 h-1.5 rounded-full bg-chart-disk flex-shrink-0" />
+          <span className="font-semibold text-foreground truncate text-[11px]">
             {point.stepName || 'Host Node'}
           </span>
         </div>
-        <div className="text-[10px] text-geist-faint flex items-center gap-1">
+        <div className="text-[10px] text-muted-foreground flex items-center gap-1">
           <span>{point.elapsedLabel}</span>
           <span>•</span>
           <span>{point.timeFormatted}</span>
@@ -71,36 +74,36 @@ function ThroughputTooltip({ active, payload }: CustomTooltipProps) {
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-geist-secondary">
-            <span className="w-2 h-2 rounded-full bg-[#f5a623]" />
+          <div className="flex items-center gap-1.5 text-foreground-secondary">
+            <span className="w-2 h-2 rounded-full bg-chart-disk" />
             <span>Disk Write</span>
           </div>
-          <span className="font-semibold text-white">{formatRate(point.diskWriteRate)}</span>
+          <span className="font-semibold text-foreground">{formatRate(point.diskWriteRate)}</span>
         </div>
 
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-geist-secondary">
-            <span className="w-2 h-2 rounded-full bg-[#50e3c2]" />
+          <div className="flex items-center gap-1.5 text-foreground-secondary">
+            <span className="w-2 h-2 rounded-full bg-chart-mem" />
             <div className="flex items-center gap-0.5">
               <span>Net RX</span>
-              <ArrowDown className="w-3 h-3 text-[#50e3c2]" />
+              <ArrowDown className="w-3 h-3 text-chart-mem" />
             </div>
           </div>
-          <span className="font-semibold text-white">{formatRate(point.netRxRate)}</span>
+          <span className="font-semibold text-foreground">{formatRate(point.netRxRate)}</span>
         </div>
 
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-geist-secondary">
-            <span className="w-2 h-2 rounded-full bg-[#0070f3]" />
+          <div className="flex items-center gap-1.5 text-foreground-secondary">
+            <span className="w-2 h-2 rounded-full bg-chart-net" />
             <div className="flex items-center gap-0.5">
               <span>Net TX</span>
-              <ArrowUp className="w-3 h-3 text-[#0070f3]" />
+              <ArrowUp className="w-3 h-3 text-chart-net" />
             </div>
           </div>
-          <span className="font-semibold text-white">{formatRate(point.netTxRate)}</span>
+          <span className="font-semibold text-foreground">{formatRate(point.netTxRate)}</span>
         </div>
       </div>
-    </div>
+    </ChartTooltipBox>
   );
 }
 
@@ -112,214 +115,175 @@ export function ThroughputChart({
   description,
   showLegend = true,
   showCard = true,
+  dataSource,
+  unavailableReason,
 }: ThroughputChartProps) {
   const reactId = useId().replace(/:/g, '');
   const diskGradientId = `throughput-disk-${reactId}`;
   const netGradientId = `throughput-net-${reactId}`;
-  const heightClass = height <= 200 ? 'h-52' : 'h-60';
+  const { resolvedTheme } = useTheme();
+  const colors = useMemo(() => readThemeColors(), [resolvedTheme]);
 
-  const hasElapsed = useMemo(() => {
-    return Boolean(data && data.some((d) => (d.step_elapsed_sec ?? 0) > 0));
-  }, [data]);
-
-  const chartData = useMemo<ProcessedThroughputPoint[]>(() => {
-    if (!data || data.length === 0) return [];
-
-    const startMs = data[0]?.timestamp ? new Date(data[0].timestamp).getTime() : 0;
-
-    return data.map((d) => {
-      let elapsedSec = d.step_elapsed_sec ?? 0;
-      if (!hasElapsed && startMs > 0 && d.timestamp) {
-        const currentMs = new Date(d.timestamp).getTime();
-        elapsedSec = Math.max(0, Math.floor((currentMs - startMs) / 1000));
-      }
-
-      const timeFormatted = d.timestamp
-        ? new Date(d.timestamp).toLocaleTimeString([], { hour12: false })
-        : `T+${elapsedSec}s`;
-
-      return {
-        elapsedSec,
-        elapsedLabel: formatElapsed(elapsedSec),
-        timeFormatted,
-        diskWriteRate: d.disk_write_rate || 0,
-        netRxRate: d.net_rx_rate || 0,
-        netTxRate: d.net_tx_rate || 0,
-        stepName: d.active_step_name || undefined,
-        raw: d,
-      };
-    });
-  }, [data, hasElapsed]);
-
-  const latestSample = chartData[chartData.length - 1];
-
-  const content = (
-    <>
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <HardDrive className="w-4 h-4 text-geist-warning" />
-            <h3 className="text-xs font-semibold text-white tracking-tight">{title}</h3>
-          </div>
-          {description && (
-            <p className="text-[11px] text-geist-faint mt-0.5">{description}</p>
-          )}
-        </div>
-
-        {latestSample && (
-          <div className="flex items-center gap-3 text-xs font-mono">
-            <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#f5a623]" />
-              <span className="text-geist-secondary">Disk:</span>
-              <span className="text-white font-medium">{formatRate(latestSample.diskWriteRate)}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#50e3c2]" />
-              <span className="text-geist-secondary">RX:</span>
-              <span className="text-white font-medium">{formatRate(latestSample.netRxRate)}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#0070f3]" />
-              <span className="text-geist-secondary">TX:</span>
-              <span className="text-white font-medium">{formatRate(latestSample.netTxRate)}</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {chartData.length === 0 ? (
-        <div className={cn("w-full flex flex-col items-center justify-center text-center rounded-geist bg-geist-canvas border border-geist-hairlineSoft select-none", heightClass)}>
-          <HardDrive className="w-7 h-7 text-geist-faint mb-2 opacity-50" />
-          <p className="text-xs font-medium text-geist-body">No throughput data recorded</p>
-          <p className="text-[11px] text-geist-faint mt-0.5">
-            Disk and network I/O rates will appear here during runner execution
-          </p>
-        </div>
-      ) : (
-        <div className={cn("w-full", heightClass)}>
-          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-            <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
-              <defs>
-                <linearGradient id={diskGradientId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#f5a623" stopOpacity={0.25} />
-                  <stop offset="95%" stopColor="#f5a623" stopOpacity={0.0} />
-                </linearGradient>
-                <linearGradient id={netGradientId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#50e3c2" stopOpacity={0.25} />
-                  <stop offset="95%" stopColor="#50e3c2" stopOpacity={0.0} />
-                </linearGradient>
-              </defs>
-
-              <CartesianGrid
-                stroke="#1f1f1f"
-                strokeDasharray="3 3"
-                vertical={false}
-              />
-
-              <XAxis
-                dataKey={hasElapsed ? "elapsedLabel" : "timeFormatted"}
-                stroke="#666666"
-                fontSize={11}
-                fontFamily="Geist Mono, monospace"
-                tickLine={false}
-                axisLine={{ stroke: '#262626' }}
-                minTickGap={50}
-              />
-
-              {/* Left Y-Axis: Disk Write Rate */}
-              <YAxis
-                yAxisId="disk"
-                orientation="left"
-                domain={[0, (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.15) : 1024 * 1024)]}
-                stroke="#666666"
-                fontSize={11}
-                fontFamily="Geist Mono, monospace"
-                tickFormatter={(v: number) => formatRate(v, 0)}
-                tickLine={false}
-                axisLine={{ stroke: '#262626' }}
-              />
-
-              {/* Right Y-Axis: Network I/O Rate */}
-              <YAxis
-                yAxisId="net"
-                orientation="right"
-                domain={[0, (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.15) : 1024 * 1024)]}
-                stroke="#666666"
-                fontSize={11}
-                fontFamily="Geist Mono, monospace"
-                tickFormatter={(v: number) => formatRate(v, 0)}
-                tickLine={false}
-                axisLine={{ stroke: '#262626' }}
-              />
-
-              <Tooltip content={<ThroughputTooltip />} />
-
-              {showLegend && (
-                <Legend
-                  verticalAlign="top"
-                  align="right"
-                  className="pb-2 text-[11px] font-mono"
-                  formatter={(value) => <span className="text-geist-secondary text-[11px]">{value}</span>}
-                />
-              )}
-
-              {/* Disk Write Rate step area */}
-              <Area
-                yAxisId="disk"
-                type="stepAfter"
-                dataKey="diskWriteRate"
-                name="Disk Write"
-                stroke="#f5a623"
-                strokeWidth={1.5}
-                fillOpacity={1}
-                fill={`url(#${diskGradientId})`}
-                isAnimationActive={false}
-              />
-
-              {/* Net RX Rate step area */}
-              <Area
-                yAxisId="net"
-                type="stepAfter"
-                dataKey="netRxRate"
-                name="Net RX"
-                stroke="#50e3c2"
-                strokeWidth={1.5}
-                fillOpacity={1}
-                fill={`url(#${netGradientId})`}
-                isAnimationActive={false}
-              />
-
-              {/* Net TX Rate step line */}
-              <Line
-                yAxisId="net"
-                type="stepAfter"
-                dataKey="netTxRate"
-                name="Net TX"
-                stroke="#0070f3"
-                strokeWidth={1.5}
-                strokeDasharray="3 3"
-                dot={false}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-    </>
+  const mapSample = useCallback(
+    (d: TelemetrySample, base: BaseTelemetryPoint): ProcessedThroughputPoint => ({
+      ...base,
+      diskWriteRate: d.disk_write_rate || 0,
+      netRxRate: d.net_rx_rate || 0,
+      netTxRate: d.net_tx_rate || 0,
+      stepName: d.active_step_name || undefined,
+    }),
+    []
   );
 
-  if (!showCard) {
-    return <div className={className}>{content}</div>;
-  }
+  const { points: chartData, hasElapsed } = useTelemetrySeries(data, mapSample);
+  const latestSample = chartData[chartData.length - 1];
 
   return (
-    <div
-      className={cn(
-        'rounded-geist bg-geist-surface border border-geist-hairline p-4 flex flex-col',
-        className
-      )}
+    <TelemetryChartCard
+      title={title}
+      description={description}
+      icon={<HardDrive className="w-4 h-4 text-chart-disk flex-shrink-0" />}
+      dataSource={dataSource}
+      unavailableReason={unavailableReason}
+      isEmpty={chartData.length === 0}
+      emptyIcon={<HardDrive className="w-7 h-7 text-muted-foreground mb-2 opacity-60" />}
+      emptyTitle="No throughput data recorded"
+      emptyDescription="Disk and network I/O rates will appear here during runner execution"
+      height={height}
+      showCard={showCard}
+      className={className}
+      headerRight={
+        latestSample ? (
+          <div className="flex items-center gap-3 text-xs font-mono">
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-chart-disk" />
+              <span className="text-foreground-secondary">Disk:</span>
+              <span className="text-foreground font-medium">
+                {formatRate(latestSample.diskWriteRate)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-chart-mem" />
+              <span className="text-foreground-secondary">RX:</span>
+              <span className="text-foreground font-medium">
+                {formatRate(latestSample.netRxRate)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-chart-net" />
+              <span className="text-foreground-secondary">TX:</span>
+              <span className="text-foreground font-medium">
+                {formatRate(latestSample.netTxRate)}
+              </span>
+            </div>
+          </div>
+        ) : null
+      }
     >
-      {content}
-    </div>
+      <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+        <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+          <defs>
+            <linearGradient id={diskGradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor={colors.chartDisk} stopOpacity={0.25} />
+              <stop offset="95%" stopColor={colors.chartDisk} stopOpacity={0.0} />
+            </linearGradient>
+            <linearGradient id={netGradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor={colors.chartMem} stopOpacity={0.25} />
+              <stop offset="95%" stopColor={colors.chartMem} stopOpacity={0.0} />
+            </linearGradient>
+          </defs>
+
+          <CartesianGrid stroke={colors.border} strokeDasharray="3 3" vertical={false} />
+
+          <XAxis
+            dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'}
+            stroke={colors.chartAxis}
+            fontSize={11}
+            fontFamily="IBM Plex Mono, monospace"
+            tickLine={false}
+            axisLine={{ stroke: colors.border }}
+            minTickGap={50}
+          />
+
+          <YAxis
+            yAxisId="disk"
+            orientation="left"
+            domain={[
+              0,
+              (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.15) : 1024 * 1024),
+            ]}
+            stroke={colors.chartAxis}
+            fontSize={11}
+            fontFamily="IBM Plex Mono, monospace"
+            tickFormatter={(v: number) => formatRate(v, 0)}
+            tickLine={false}
+            axisLine={{ stroke: colors.border }}
+          />
+
+          <YAxis
+            yAxisId="net"
+            orientation="right"
+            domain={[
+              0,
+              (dataMax: number) => (dataMax > 0 ? Math.ceil(dataMax * 1.15) : 1024 * 1024),
+            ]}
+            stroke={colors.chartAxis}
+            fontSize={11}
+            fontFamily="IBM Plex Mono, monospace"
+            tickFormatter={(v: number) => formatRate(v, 0)}
+            tickLine={false}
+            axisLine={{ stroke: colors.border }}
+          />
+
+          <Tooltip content={<ThroughputTooltip />} />
+
+          {showLegend && (
+            <Legend
+              verticalAlign="top"
+              align="right"
+              className="pb-2 text-[11px] font-mono"
+              formatter={(value) => (
+                <span className="text-foreground-secondary text-[11px]">{value}</span>
+              )}
+            />
+          )}
+
+          <Area
+            yAxisId="disk"
+            type="monotone"
+            dataKey="diskWriteRate"
+            name="Disk Write"
+            stroke={colors.chartDisk}
+            strokeWidth={1.75}
+            fillOpacity={1}
+            fill={`url(#${diskGradientId})`}
+            isAnimationActive={false}
+          />
+
+          <Area
+            yAxisId="net"
+            type="monotone"
+            dataKey="netRxRate"
+            name="Net RX"
+            stroke={colors.chartMem}
+            strokeWidth={1.75}
+            fillOpacity={1}
+            fill={`url(#${netGradientId})`}
+            isAnimationActive={false}
+          />
+
+          <Line
+            yAxisId="net"
+            type="monotone"
+            dataKey="netTxRate"
+            name="Net TX"
+            stroke={colors.chartNet}
+            strokeWidth={1.75}
+            dot={false}
+            isAnimationActive={false}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </TelemetryChartCard>
   );
 }

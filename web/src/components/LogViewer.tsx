@@ -11,9 +11,15 @@ import {
   ArrowDown,
   Terminal,
   RotateCcw,
+  WrapText,
+  Download,
+  AlertCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { parseAnsiLine, stripAnsi, type AnsiSegment } from '@/lib/ansi';
 import { Button } from '@/components/ui/button';
+
+export { stripAnsi };
 
 export interface LogViewerProps {
   logs: string[];
@@ -25,195 +31,6 @@ export interface LogViewerProps {
   emptyMessage?: string;
   onClear?: () => void;
   showLineNumbers?: boolean;
-}
-
-interface AnsiSegment {
-  text: string;
-  className?: string;
-  style?: React.CSSProperties;
-}
-
-/**
- * Strips ANSI color and control escape sequences.
- */
-export function stripAnsi(str: string): string {
-  // Matches standard ANSI CSI sequences, e.g. \u001b[31m, \u001b[0m, \u001b[2K, etc.
-  return str.replace(/\r/g, '').replace(/(?:\u001b|\\033|\\e)\[[0-9;]*[a-zA-Z]/g, '');
-}
-
-/**
- * Parses a single line containing ANSI escape sequences into styled segments.
- */
-function parseAnsiLine(rawLine: string): AnsiSegment[] {
-  if (!rawLine) return [{ text: '' }];
-
-  const line = rawLine.replace(/\r/g, '');
-  const regex = /(?:\u001b|\\033|\\e)\[([0-9;]*)([a-zA-Z])/g;
-  const segments: AnsiSegment[] = [];
-  let lastIndex = 0;
-
-  // Active styling state
-  let bold = false;
-  let dim = false;
-  let italic = false;
-  let underline = false;
-  let color: string | undefined = undefined;
-  let bgColor: string | undefined = undefined;
-
-  const colorMap: Record<number, string> = {
-    30: '#666666', // black / dark gray
-    31: '#ff6369', // red
-    32: '#46a758', // green
-    33: '#ff9900', // yellow
-    34: '#52a8ff', // blue
-    35: '#d175ff', // magenta
-    36: '#50e3c2', // cyan
-    37: '#ededed', // white
-    90: '#888888', // bright black
-    91: '#ff858a', // bright red
-    92: '#5ecc72', // bright green
-    93: '#ffc53d', // bright yellow
-    94: '#75baff', // bright blue
-    95: '#e288ff', // bright magenta
-    96: '#79ffe1', // bright cyan
-    97: '#ffffff', // bright white
-  };
-
-  const bgMap: Record<number, string> = {
-    40: '#111111',
-    41: '#4d1b1e',
-    42: '#13391e',
-    43: '#452b0b',
-    44: '#0d2847',
-    45: '#3b1c47',
-    46: '#0c3835',
-    47: '#333333',
-  };
-
-  /**
-   * Converts an ANSI 256-color index (0-255) to an RGB string.
-   */
-  const ansi256ToColor = (code: number): string => {
-    if (code < 16) {
-      return colorMap[code < 8 ? 30 + code : 90 + (code - 8)] || '#ededed';
-    }
-    if (code >= 16 && code <= 231) {
-      const idx = code - 16;
-      const r = Math.floor(idx / 36);
-      const g = Math.floor((idx % 36) / 6);
-      const b = idx % 6;
-      return `rgb(${r ? r * 40 + 55 : 0}, ${g ? g * 40 + 55 : 0}, ${b ? b * 40 + 55 : 0})`;
-    }
-    if (code >= 232 && code <= 255) {
-      const gray = (code - 232) * 10 + 8;
-      return `rgb(${gray}, ${gray}, ${gray})`;
-    }
-    return '#ededed';
-  };
-
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(line)) !== null) {
-    // Push preceding text segment if any
-    if (match.index > lastIndex) {
-      const text = line.substring(lastIndex, match.index);
-      if (text) {
-        segments.push({
-          text,
-          style: {
-            color,
-            backgroundColor: bgColor,
-            fontWeight: bold ? 600 : undefined,
-            opacity: dim ? 0.65 : undefined,
-            fontStyle: italic ? 'italic' : undefined,
-            textDecoration: underline ? 'underline' : undefined,
-          },
-        });
-      }
-    }
-
-    const command = match[2];
-    if (command === 'm') {
-      // Process color & text styling escape codes
-      const codeStr = match[1];
-      const codes = codeStr ? codeStr.split(';').map((c) => parseInt(c, 10)) : [0];
-
-      for (let i = 0; i < codes.length; i++) {
-        const code = isNaN(codes[i]) ? 0 : codes[i];
-        if (code === 0) {
-          // Reset
-          bold = false;
-          dim = false;
-          italic = false;
-          underline = false;
-          color = undefined;
-          bgColor = undefined;
-        } else if (code === 1) {
-          bold = true;
-        } else if (code === 2) {
-          dim = true;
-        } else if (code === 3) {
-          italic = true;
-        } else if (code === 4) {
-          underline = true;
-        } else if (code === 22) {
-          bold = false;
-          dim = false;
-        } else if (code === 23) {
-          italic = false;
-        } else if (code === 24) {
-          underline = false;
-        } else if (code === 38 && codes[i + 1] === 2 && i + 4 < codes.length) {
-          // 24-bit Truecolor foreground
-          color = `rgb(${codes[i + 2]}, ${codes[i + 3]}, ${codes[i + 4]})`;
-          i += 4;
-        } else if (code === 38 && codes[i + 1] === 5 && i + 2 < codes.length) {
-          // 256-color foreground
-          color = ansi256ToColor(codes[i + 2]);
-          i += 2;
-        } else if (code === 48 && codes[i + 1] === 2 && i + 4 < codes.length) {
-          // 24-bit Truecolor background
-          bgColor = `rgb(${codes[i + 2]}, ${codes[i + 3]}, ${codes[i + 4]})`;
-          i += 4;
-        } else if (code === 48 && codes[i + 1] === 5 && i + 2 < codes.length) {
-          // 256-color background
-          bgColor = ansi256ToColor(codes[i + 2]);
-          i += 2;
-        } else if (code >= 30 && code <= 37) {
-          color = colorMap[code];
-        } else if (code === 39) {
-          color = undefined;
-        } else if (code >= 40 && code <= 47) {
-          bgColor = bgMap[code];
-        } else if (code === 49) {
-          bgColor = undefined;
-        } else if (code >= 90 && code <= 97) {
-          color = colorMap[code];
-        }
-      }
-    }
-
-    lastIndex = regex.lastIndex;
-  }
-
-  // Push remaining text
-  if (lastIndex < line.length) {
-    const text = line.substring(lastIndex);
-    if (text) {
-      segments.push({
-        text,
-        style: {
-          color,
-          backgroundColor: bgColor,
-          fontWeight: bold ? 600 : undefined,
-          opacity: dim ? 0.65 : undefined,
-          fontStyle: italic ? 'italic' : undefined,
-          textDecoration: underline ? 'underline' : undefined,
-        },
-      });
-    }
-  }
-
-  return segments.length > 0 ? segments : [{ text: '' }];
 }
 
 const LINE_HEIGHT = 24;
@@ -230,26 +47,43 @@ export function LogViewer({
   onClear,
   showLineNumbers = true,
 }: LogViewerProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+  const copyErrorTimerRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
 
-  // States
   const [isStickyPinned, setIsStickyPinned] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [wrapLines, setWrapLines] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
-  // Virtual windowing states
   const [scrollTop, setScrollTop] = useState(0);
-  const [containerHeight, setContainerHeight] = useState(480);
+  const [containerHeight, setContainerHeight] = useState(
+    typeof height === 'number' ? height : 480
+  );
 
-  // Synchronize container height on mount/resize/fullscreen using ResizeObserver
+  // Clear timers on unmount
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      if (copyErrorTimerRef.current !== null) window.clearTimeout(copyErrorTimerRef.current);
+      if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+    };
+  }, []);
+
+  // Track container dimensions with ResizeObserver
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    setContainerHeight(el.clientHeight || 480);
+    if (el.clientHeight > 0) {
+      setContainerHeight(el.clientHeight);
+    }
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -261,46 +95,46 @@ export function LogViewer({
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [isFullscreen, height]);
+  }, [isFullscreen, height, wrapLines]);
 
-  // Search match positions: line indices matching the query
   const searchMatches = useMemo(() => {
     if (!searchQuery.trim()) return [];
     const query = searchQuery.toLowerCase();
     const matches: number[] = [];
     logs.forEach((rawLine, idx) => {
-      const clean = stripAnsi(rawLine).toLowerCase();
-      if (clean.includes(query)) {
+      if (stripAnsi(rawLine).toLowerCase().includes(query)) {
         matches.push(idx);
       }
     });
     return matches;
   }, [logs, searchQuery]);
 
-  // Reset active match index when query changes
   useEffect(() => {
     setActiveMatchIndex(0);
   }, [searchQuery]);
 
-  // Jump to active match using virtual scroll offset calculation
   useEffect(() => {
     if (searchMatches.length > 0 && searchMatches[activeMatchIndex] !== undefined) {
       const lineIdx = searchMatches[activeMatchIndex];
-      if (containerRef.current) {
-        const targetScrollTop = Math.max(0, lineIdx * LINE_HEIGHT - containerHeight / 2);
-        containerRef.current.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+      const el = containerRef.current;
+      if (el) {
+        if (wrapLines) {
+          const lineEl = el.querySelector<HTMLElement>(`#log-line-${lineIdx}`);
+          lineEl?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        } else {
+          const targetScrollTop = Math.max(0, lineIdx * LINE_HEIGHT - containerHeight / 2);
+          el.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+        }
       }
     }
-  }, [searchMatches, activeMatchIndex, containerHeight]);
+  }, [searchMatches, activeMatchIndex, containerHeight, wrapLines]);
 
-  // Sticky autoscroll on new logs
   useEffect(() => {
     if (isStickyPinned && containerRef.current) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
     }
   }, [logs, isStickyPinned]);
 
-  // Track scroll position to manage sticky pin and virtual window
   const handleScroll = useCallback(() => {
     if (!containerRef.current) return;
     const { scrollTop: st, scrollHeight, clientHeight } = containerRef.current;
@@ -317,14 +151,21 @@ export function LogViewer({
     }
   };
 
-  // Virtual windowing calculations
+  const openSearch = useCallback(() => {
+    setIsSearchOpen(true);
+    if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 30);
+  }, []);
+
+  // Virtual windowing calculations (used when wrapLines is false)
   const totalLines = logs.length;
   const totalHeight = totalLines * LINE_HEIGHT;
-  const startIndex = Math.max(0, Math.floor(scrollTop / LINE_HEIGHT) - OVERSCAN);
-  const endIndex = Math.min(
-    totalLines,
-    Math.ceil((scrollTop + containerHeight) / LINE_HEIGHT) + OVERSCAN
-  );
+  const startIndex = wrapLines ? 0 : Math.max(0, Math.floor(scrollTop / LINE_HEIGHT) - OVERSCAN);
+  const endIndex = wrapLines
+    ? totalLines
+    : Math.min(totalLines, Math.ceil((scrollTop + containerHeight) / LINE_HEIGHT) + OVERSCAN);
 
   const visibleLines = useMemo(() => {
     const result: Array<{ index: number; segments: AnsiSegment[] }> = [];
@@ -339,31 +180,61 @@ export function LogViewer({
 
   const offsetY = startIndex * LINE_HEIGHT;
 
-  // Keyboard shortcuts (Cmd+F / Ctrl+F, 'z' for zoom/fullscreen, Esc)
+  // Scoped keyboard shortcuts:
+  // - Cmd/Ctrl+F only when focus is inside this LogViewer
+  // - '/' opens search when focus is inside this LogViewer and not in an input
+  // - 'z' toggles fullscreen when not in input/select/textarea and no modal is open
+  // - 'Escape' closes search or fullscreen
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Check if user is typing in another input/textarea
-      const targetTag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      const isInput = targetTag === 'input' || targetTag === 'textarea';
+      const target = e.target as HTMLElement | null;
+      const targetTag = target?.tagName?.toLowerCase();
+      const isEditable =
+        targetTag === 'input' ||
+        targetTag === 'textarea' ||
+        targetTag === 'select' ||
+        Boolean(target?.isContentEditable);
+      const isInsideViewer = Boolean(
+        rootRef.current && target && rootRef.current.contains(target)
+      );
+      const hasOpenModal = Boolean(document.querySelector('[aria-modal="true"]'));
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setIsSearchOpen(true);
-        setTimeout(() => searchInputRef.current?.focus(), 50);
+        if (isInsideViewer || isFullscreen) {
+          e.preventDefault();
+          openSearch();
+        }
+        return;
+      }
+
+      if (e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !hasOpenModal) {
+        if (isInsideViewer || isFullscreen) {
+          e.preventDefault();
+          openSearch();
+        }
         return;
       }
 
       if (e.key === 'Escape') {
         if (isSearchOpen) {
+          e.preventDefault();
           setIsSearchOpen(false);
           setSearchQuery('');
         } else if (isFullscreen) {
+          e.preventDefault();
           setIsFullscreen(false);
         }
         return;
       }
 
-      if (e.key === 'z' && !isInput && !e.metaKey && !e.ctrlKey) {
+      if (
+        e.key === 'z' &&
+        !isEditable &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !hasOpenModal
+      ) {
         e.preventDefault();
         setIsFullscreen((prev) => !prev);
       }
@@ -371,9 +242,8 @@ export function LogViewer({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSearchOpen, isFullscreen]);
+  }, [isSearchOpen, isFullscreen, openSearch]);
 
-  // Search navigation handlers
   const handleNextMatch = () => {
     if (searchMatches.length === 0) return;
     setActiveMatchIndex((prev) => (prev + 1) % searchMatches.length);
@@ -384,25 +254,71 @@ export function LogViewer({
     setActiveMatchIndex((prev) => (prev - 1 + searchMatches.length) % searchMatches.length);
   };
 
-  // Copy logs to clipboard
   const handleCopy = async () => {
-    try {
-      const cleanText = logs.map(stripAnsi).join('\n');
-      await navigator.clipboard.writeText(cleanText);
+    const cleanText = logs.map(stripAnsi).join('\n');
+    setCopyError(null);
+    let succeeded = false;
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(cleanText);
+        succeeded = true;
+      } catch {
+        succeeded = false;
+      }
+    }
+
+    if (!succeeded) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = cleanText;
+        textarea.setAttribute('readonly', '');
+        textarea.className = 'fixed -left-[9999px] top-0 opacity-0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        succeeded = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        succeeded = false;
+      }
+    }
+
+    if (succeeded) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.warn('Failed to copy logs to clipboard:', err);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } else {
+      setCopyError('Clipboard unavailable');
+      if (copyErrorTimerRef.current !== null) window.clearTimeout(copyErrorTimerRef.current);
+      copyErrorTimerRef.current = window.setTimeout(() => setCopyError(null), 3500);
     }
   };
 
-  // Highlight search term inside text
-  const renderHighlightedText = (text: string, query: string, style?: React.CSSProperties) => {
+  const handleDownload = () => {
+    if (logs.length === 0) return;
+    const cleanText = logs.map(stripAnsi).join('\n');
+    const blob = new Blob([cleanText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'actr-logs';
+    a.href = url;
+    a.download = `${safeName}.log`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const renderHighlightedText = (seg: AnsiSegment, query: string) => {
     if (!query.trim()) {
-      return <span style={style}>{text}</span>;
+      return (
+        <span className={seg.className} style={seg.style}>
+          {seg.text}
+        </span>
+      );
     }
 
-    const lowerText = text.toLowerCase();
+    const lowerText = seg.text.toLowerCase();
     const lowerQuery = query.toLowerCase();
     const parts: React.ReactNode[] = [];
     let start = 0;
@@ -411,27 +327,27 @@ export function LogViewer({
     while (idx !== -1) {
       if (idx > start) {
         parts.push(
-          <span key={`txt-${start}`} style={style}>
-            {text.substring(start, idx)}
+          <span key={`txt-${start}`} className={seg.className} style={seg.style}>
+            {seg.text.substring(start, idx)}
           </span>
         );
       }
       parts.push(
         <mark
           key={`mark-${idx}`}
-          className="bg-[#f5a623]/35 text-white font-semibold rounded px-0.5 border border-[#f5a623]/60"
+          className="bg-status-warn-bg text-status-warn font-semibold rounded px-0.5 border border-status-warn/50"
         >
-          {text.substring(idx, idx + query.length)}
+          {seg.text.substring(idx, idx + query.length)}
         </mark>
       );
       start = idx + query.length;
       idx = lowerText.indexOf(lowerQuery, start);
     }
 
-    if (start < text.length) {
+    if (start < seg.text.length) {
       parts.push(
-        <span key={`txt-${start}`} style={style}>
-          {text.substring(start)}
+        <span key={`txt-${start}`} className={seg.className} style={seg.style}>
+          {seg.text.substring(start)}
         </span>
       );
     }
@@ -439,85 +355,137 @@ export function LogViewer({
     return parts;
   };
 
+  const resolvedHeight = typeof height === 'number' ? `${height}px` : height;
+
   return (
     <div
+      ref={rootRef}
+      tabIndex={-1}
+      style={
+        !isFullscreen
+          ? ({ '--log-viewer-height': resolvedHeight } as React.CSSProperties)
+          : undefined
+      }
       className={cn(
-        'rounded-geist bg-geist-surface border border-geist-hairline flex flex-col overflow-hidden font-mono select-text transition-all duration-200',
+        'rounded-geist bg-surface-1 border border-border flex flex-col overflow-hidden font-mono select-text transition-colors duration-150 focus:outline-none',
         isFullscreen
-          ? 'fixed inset-0 z-50 rounded-none border-none bg-geist-canvas h-screen w-screen p-4'
-          : 'h-[520px]',
+          ? 'fixed inset-0 z-50 rounded-none border-none bg-background h-screen w-screen p-4'
+          : 'h-[var(--log-viewer-height,480px)]',
         className
       )}
     >
       {/* Top Console Toolbar */}
-      <div className="h-10 px-3 bg-geist-elevated border-b border-geist-hairline flex items-center justify-between flex-shrink-0 select-none">
-        <div className="flex items-center gap-2">
-          <Terminal className="w-3.5 h-3.5 text-geist-blue" />
-          <span className="text-xs font-semibold text-white tracking-tight">{title}</span>
+      <div className="h-10 px-3 bg-surface-2 border-b border-border flex items-center justify-between gap-2 flex-shrink-0 select-none">
+        <div className="flex items-center gap-2 min-w-0">
+          <Terminal className="w-3.5 h-3.5 text-accent-foreground flex-shrink-0" />
+          <span className="text-[12px] font-semibold text-foreground tracking-tight truncate">
+            {title}
+          </span>
           {isStreaming && (
-            <span className="flex items-center gap-1.5 ml-2 text-[10px] text-status-success-text">
-              <span className="w-1.5 h-1.5 rounded-full bg-status-success-solid animate-pulse" />
+            <span className="flex items-center gap-1.5 ml-1 text-[11px] text-status-ok flex-shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-status-ok animate-pulse" />
               Live
             </span>
           )}
-          <span className="text-[11px] text-geist-faint ml-1">
-            ({logs.length} line{logs.length === 1 ? '' : 's'})
+          <span className="text-[11px] text-muted-foreground tabular-nums flex-shrink-0">
+            ({logs.length.toLocaleString()} line{logs.length === 1 ? '' : 's'})
           </span>
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-1">
-          {/* Search Trigger */}
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {copyError && (
+            <span
+              role="alert"
+              className="inline-flex items-center gap-1 text-[11px] text-status-err px-1.5"
+            >
+              <AlertCircle className="w-3 h-3" />
+              <span className="hidden sm:inline">{copyError}</span>
+            </span>
+          )}
+
           <Button
+            type="button"
             variant="ghost"
             size="sm"
             onClick={() => {
-              setIsSearchOpen((prev) => !prev);
-              if (!isSearchOpen) {
-                setTimeout(() => searchInputRef.current?.focus(), 50);
+              if (isSearchOpen) {
+                setIsSearchOpen(false);
+                setSearchQuery('');
+              } else {
+                openSearch();
               }
             }}
             className={cn(
-              'h-8 px-2.5 text-xs text-geist-secondary hover:text-white',
-              isSearchOpen && 'bg-geist-hover text-white'
+              'h-7 px-2 text-xs',
+              isSearchOpen && 'bg-selection text-accent-foreground'
             )}
-            title="Search logs (Cmd+F)"
+            title="Search logs (Cmd+F or /)"
             aria-label="Search logs"
           >
             <Search className="w-3.5 h-3.5" />
           </Button>
 
-          {/* Copy Button */}
           <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setWrapLines((prev) => !prev)}
+            className={cn(
+              'h-7 px-2 text-xs',
+              wrapLines && 'bg-selection text-accent-foreground'
+            )}
+            title={wrapLines ? 'Disable line wrap' : 'Wrap long lines'}
+            aria-label={wrapLines ? 'Disable line wrap' : 'Enable line wrap'}
+            aria-pressed={wrapLines}
+          >
+            <WrapText className="w-3.5 h-3.5" />
+          </Button>
+
+          <Button
+            type="button"
             variant="ghost"
             size="sm"
             onClick={handleCopy}
             disabled={logs.length === 0}
-            className="h-8 px-2.5 text-xs text-geist-secondary hover:text-white gap-1"
+            className="h-7 px-2 text-xs gap-1"
             title="Copy all logs"
             aria-label="Copy logs to clipboard"
           >
             {copied ? (
               <>
-                <Check className="w-3.5 h-3.5 text-status-success-text" />
-                <span className="text-[10px] text-status-success-text">Copied</span>
+                <Check className="w-3.5 h-3.5 text-status-ok" />
+                <span className="text-[11px] text-status-ok hidden sm:inline">Copied</span>
               </>
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5" />
-                <span className="text-[10px] hidden sm:inline">Copy</span>
+                <span className="text-[11px] hidden sm:inline">Copy</span>
               </>
             )}
           </Button>
 
-          {/* Clear Logs if callback provided */}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleDownload}
+            disabled={logs.length === 0}
+            className="h-7 px-2 text-xs"
+            title="Download log file"
+            aria-label="Download log file"
+          >
+            <Download className="w-3.5 h-3.5" />
+          </Button>
+
           {onClear && (
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               onClick={onClear}
               disabled={logs.length === 0}
-              className="h-8 px-2.5 text-xs text-geist-secondary hover:text-white"
+              className="h-7 px-2 text-xs"
               title="Clear output"
               aria-label="Clear log output"
             >
@@ -525,25 +493,29 @@ export function LogViewer({
             </Button>
           )}
 
-          {/* Fullscreen Zoom Toggle */}
           <Button
+            type="button"
             variant="ghost"
             size="sm"
             onClick={() => setIsFullscreen((prev) => !prev)}
-            className="h-8 px-2.5 text-xs text-geist-secondary hover:text-white"
+            className="h-7 px-2 text-xs"
             title={isFullscreen ? 'Exit full screen (z / Esc)' : 'Full screen (z)'}
             aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
           >
-            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
           </Button>
         </div>
       </div>
 
       {/* Embedded Search Bar */}
       {isSearchOpen && (
-        <div className="h-9 px-3 bg-geist-surface border-b border-geist-hairline flex items-center justify-between gap-2 flex-shrink-0 animate-in fade-in slide-in-from-top-1 duration-150">
-          <div className="flex items-center gap-2 flex-1">
-            <Search className="w-3.5 h-3.5 text-geist-faint flex-shrink-0" />
+        <div className="h-9 px-3 bg-surface-1 border-b border-border flex items-center justify-between gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <Search className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
             <input
               ref={searchInputRef}
               type="text"
@@ -559,50 +531,57 @@ export function LogViewer({
                   }
                 }
               }}
+              aria-label="Filter or search in console output"
               placeholder="Filter or search in console output..."
-              className="bg-transparent text-xs text-white placeholder-geist-faint focus:outline-none w-full"
+              className="bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground focus:outline-none w-full"
             />
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            <span className="text-[11px] text-geist-faint font-mono">
+            <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
               {searchQuery.trim()
                 ? searchMatches.length > 0
-                  ? `${activeMatchIndex + 1} of ${searchMatches.length} matches`
+                  ? `${activeMatchIndex + 1} of ${searchMatches.length}`
                   : 'No matches'
                 : ''}
             </span>
 
             <div className="flex items-center gap-0.5">
               <Button
+                type="button"
                 variant="ghost"
-                size="sm"
+                size="icon"
                 onClick={handlePrevMatch}
                 disabled={searchMatches.length === 0}
-                className="h-6 w-6 p-0 text-geist-secondary hover:text-white"
+                className="h-6 w-6"
                 title="Previous match (Shift+Enter)"
+                aria-label="Previous match"
               >
                 <ChevronUp className="w-3.5 h-3.5" />
               </Button>
               <Button
+                type="button"
                 variant="ghost"
-                size="sm"
+                size="icon"
                 onClick={handleNextMatch}
                 disabled={searchMatches.length === 0}
-                className="h-6 w-6 p-0 text-geist-secondary hover:text-white"
+                className="h-6 w-6"
                 title="Next match (Enter)"
+                aria-label="Next match"
               >
                 <ChevronDown className="w-3.5 h-3.5" />
               </Button>
               <Button
+                type="button"
                 variant="ghost"
-                size="sm"
+                size="icon"
                 onClick={() => {
                   setIsSearchOpen(false);
                   setSearchQuery('');
                 }}
-                className="h-6 w-6 p-0 text-geist-secondary hover:text-white ml-1"
+                className="h-6 w-6 ml-1"
                 title="Close search (Esc)"
+                aria-label="Close search"
               >
                 <X className="w-3.5 h-3.5" />
               </Button>
@@ -615,36 +594,71 @@ export function LogViewer({
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto overflow-x-auto p-3 text-xs font-mono bg-[#0a0a0a] relative select-text"
+        className="flex-1 overflow-y-auto overflow-x-auto p-3 text-[12px] font-mono bg-background relative select-text"
       >
         {logs.length === 0 ? (
-          <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center text-geist-faint space-y-2 select-none">
+          <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center text-muted-foreground space-y-2 select-none">
             {isLoading ? (
               <>
-                <div className="w-5 h-5 border-2 border-geist-hairline border-t-geist-blue rounded-full animate-spin" />
-                <p className="text-xs text-geist-secondary font-medium">Loading console stream...</p>
+                <div className="w-5 h-5 border-2 border-border border-t-accent-brand rounded-full animate-spin" />
+                <p className="text-[12px] text-foreground-secondary font-medium">
+                  Loading console stream...
+                </p>
               </>
             ) : isStreaming ? (
               <>
-                <div className="w-2 h-2 rounded-full bg-status-success-solid animate-ping" />
-                <p className="text-xs text-geist-secondary font-medium">
+                <div className="w-2 h-2 rounded-full bg-status-ok animate-ping" />
+                <p className="text-[12px] text-foreground-secondary font-medium">
                   Waiting for runner process output...
                 </p>
-                <p className="text-[11px] text-geist-faint">
+                <p className="text-[11px] text-muted-foreground">
                   Logs will stream into this console automatically.
                 </p>
               </>
             ) : (
               <>
-                <Terminal className="w-8 h-8 text-geist-hairline" />
-                <p className="text-xs text-geist-secondary">{emptyMessage}</p>
+                <Terminal className="w-8 h-8 text-border-strong" />
+                <p className="text-[12px] text-foreground-secondary">{emptyMessage}</p>
               </>
             )}
+          </div>
+        ) : wrapLines ? (
+          <div className="font-mono text-[12px] w-full space-y-0.5">
+            {visibleLines.map(({ index: lineIdx, segments }) => {
+              const isMatch = searchMatches.includes(lineIdx);
+              const isCurrentMatch =
+                searchMatches.length > 0 && searchMatches[activeMatchIndex] === lineIdx;
+
+              return (
+                <div
+                  key={lineIdx}
+                  id={`log-line-${lineIdx}`}
+                  className={cn(
+                    'flex items-start leading-6 hover:bg-surface-2/60 transition-colors duration-75',
+                    isCurrentMatch && 'bg-status-warn-bg/70',
+                    isMatch && !isCurrentMatch && 'bg-status-warn-bg/30'
+                  )}
+                >
+                  {showLineNumbers && (
+                    <div className="select-none text-right pr-3 pl-1 text-[11px] tabular-nums text-muted-foreground w-12 flex-shrink-0 border-r border-border/50 leading-6">
+                      {lineIdx + 1}
+                    </div>
+                  )}
+                  <div className="pl-3 pr-2 whitespace-pre-wrap break-all flex-1 font-mono text-foreground leading-6">
+                    {segments.map((seg, segIdx) => (
+                      <React.Fragment key={segIdx}>
+                        {renderHighlightedText(seg, searchQuery)}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div
             style={{ height: totalHeight }}
-            className="font-mono text-xs relative w-full min-w-max"
+            className="font-mono text-[12px] relative w-full min-w-max"
           >
             <div
               style={{ transform: `translateY(${offsetY}px)` }}
@@ -660,23 +674,21 @@ export function LogViewer({
                     key={lineIdx}
                     id={`log-line-${lineIdx}`}
                     className={cn(
-                      'h-6 leading-6 flex items-center hover:bg-geist-hover/60 transition-colors duration-75 text-[12px]',
-                      isCurrentMatch && 'bg-status-warning-bg/40',
-                      isMatch && !isCurrentMatch && 'bg-status-warning-bg/15'
+                      'h-6 leading-6 flex items-center hover:bg-surface-2/60 transition-colors duration-75',
+                      isCurrentMatch && 'bg-status-warn-bg/70',
+                      isMatch && !isCurrentMatch && 'bg-status-warn-bg/30'
                     )}
                   >
-                    {/* Line Number Gutter */}
                     {showLineNumbers && (
-                      <div className="select-none text-right pr-3 pl-1 text-[11px] text-geist-faint/70 w-12 flex-shrink-0 border-r border-geist-hairline/40 h-full flex items-center justify-end">
+                      <div className="select-none text-right pr-3 pl-1 text-[11px] tabular-nums text-muted-foreground w-12 flex-shrink-0 border-r border-border/50 h-full flex items-center justify-end">
                         {lineIdx + 1}
                       </div>
                     )}
 
-                    {/* Line Text Content */}
-                    <div className="pl-3 pr-2 whitespace-pre flex-1 font-mono text-geist-ink flex items-center">
+                    <div className="pl-3 pr-2 whitespace-pre flex-1 font-mono text-foreground flex items-center">
                       {segments.map((seg, segIdx) => (
                         <React.Fragment key={segIdx}>
-                          {renderHighlightedText(seg.text, searchQuery, seg.style)}
+                          {renderHighlightedText(seg, searchQuery)}
                         </React.Fragment>
                       ))}
                     </div>
@@ -687,14 +699,15 @@ export function LogViewer({
           </div>
         )}
 
-        {/* Floating Autoscroll Release / Resume Button */}
+        {/* Floating Autoscroll Resume Button */}
         {!isStickyPinned && logs.length > 10 && (
           <button
+            type="button"
             onClick={scrollToBottom}
-            className="sticky bottom-2 ml-auto mr-2 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-geist-elevated/90 hover:bg-geist-hover border border-geist-hairline text-white text-[11px] font-sans font-medium shadow-xl backdrop-blur transition-all duration-150 cursor-pointer group"
+            className="sticky bottom-2 ml-auto mr-2 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-2/95 hover:bg-surface-3 border border-border-strong text-foreground text-[11px] font-sans font-medium shadow-xl backdrop-blur transition-colors cursor-pointer group"
             aria-label="Resume autoscroll to bottom"
           >
-            <ArrowDown className="w-3.5 h-3.5 text-geist-blue transition-transform duration-200 group-hover:translate-y-0.5" />
+            <ArrowDown className="w-3.5 h-3.5 text-accent-foreground transition-transform duration-150 group-hover:translate-y-0.5" />
             <span>Resume autoscroll</span>
           </button>
         )}
