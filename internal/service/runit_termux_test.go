@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGenerateTermuxRunnerRunScript(t *testing.T) {
@@ -357,15 +358,28 @@ func TestTermuxStatus_ErrorVsUnsupervised(t *testing.T) {
 	}
 
 	// Missing supervise/ok is treated as installed/stopped.
-	unsupervisedExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "sh", "-c", `echo "warning: actr-web: unable to open supervise/ok: file does not exist"; exit 1`)
+	for _, msg := range []string{
+		`warning: actr-web: unable to open supervise/ok: file does not exist`,
+		`warning: actr-web: unable to open supervise/ok: no such file or directory`,
+	} {
+		unsupervisedExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", fmt.Sprintf(`echo %q; exit 1`, msg))
+		}
+		status, err := termuxStatusService(svBase, unsupervisedExec, svcName)
+		if err != nil {
+			t.Fatalf("expected nil error for missing supervise/ok (%q), got: %v", msg, err)
+		}
+		if status != "installed/stopped" {
+			t.Fatalf("expected installed/stopped, got %q", status)
+		}
 	}
-	status, err := termuxStatusService(svBase, unsupervisedExec, svcName)
-	if err != nil {
-		t.Fatalf("expected nil error for missing supervise/ok, got: %v", err)
+
+	// Permission denied on supervise/ok MUST propagate as error.
+	permDeniedExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "warning: demo: unable to open supervise/ok: permission denied"; exit 1`)
 	}
-	if status != "installed/stopped" {
-		t.Fatalf("expected installed/stopped, got %q", status)
+	if _, err := termuxStatusService(svBase, permDeniedExec, svcName); err == nil {
+		t.Fatal("expected error on supervise/ok permission denied")
 	}
 
 	// Unexpected sv failure propagates error.
@@ -374,6 +388,33 @@ func TestTermuxStatus_ErrorVsUnsupervised(t *testing.T) {
 	}
 	if _, err := termuxStatusService(svBase, failingExec, svcName); err == nil {
 		t.Fatal("expected error on failing sv status")
+	}
+
+	// Non-zero exit with down: output propagates error.
+	downExitOneExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "down: actr-web: 0s"; exit 1`)
+	}
+	if _, err := termuxStatusService(svBase, downExitOneExec, svcName); err == nil {
+		t.Fatal("expected error when sv status exits non-zero with down: output")
+	}
+
+	// Unexpected exit 0 output propagates error.
+	bogusExitZeroExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "unexpected"; exit 0`)
+	}
+	if _, err := termuxStatusService(svBase, bogusExitZeroExec, svcName); err == nil {
+		t.Fatal("expected error on unexpected exit 0 sv status output")
+	}
+
+	// Timeout with partial "down: ..." output returns error (not installed/stopped).
+	origTimeout := termuxSVTimeout
+	termuxSVTimeout = 40 * time.Millisecond
+	defer func() { termuxSVTimeout = origTimeout }()
+	partialTimeoutExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "down: actr-web: 0s"; sleep 2`)
+	}
+	if _, err := termuxStatusService(svBase, partialTimeoutExec, svcName); err == nil {
+		t.Fatal("expected timeout error when sv status exceeds deadline")
 	}
 
 	// Missing sv binary propagates error.
@@ -403,6 +444,50 @@ func TestTermuxUninstall_FailurePreservesDirAndIdempotent(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(svcDir, "run")); err != nil {
 		t.Fatalf("expected run script to be preserved on sv down failure: %v", err)
+	}
+
+	// 1b. Permission denied on supervise/ok must NOT delete service directory.
+	permDeniedExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "warning: demo: unable to open supervise/ok: permission denied"; exit 1`)
+	}
+	if err := termuxUninstallService(svBase, permDeniedExec, svcName); err == nil {
+		t.Fatal("expected error when sv down reports supervise/ok permission denied")
+	}
+	if _, err := os.Stat(filepath.Join(svcDir, "run")); err != nil {
+		t.Fatalf("expected run script to be preserved on permission denied: %v", err)
+	}
+
+	// 1c. Context deadline exceeded with partial output must NOT delete service directory.
+	origTimeout := termuxSVTimeout
+	termuxSVTimeout = 40 * time.Millisecond
+	partialTimeoutExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "down: actr-web: 0s"; sleep 2`)
+	}
+	err := termuxUninstallService(svBase, partialTimeoutExec, svcName)
+	termuxSVTimeout = origTimeout
+	if err == nil {
+		t.Fatal("expected error when sv down times out")
+	}
+	if _, err := os.Stat(filepath.Join(svcDir, "run")); err != nil {
+		t.Fatalf("expected run script to be preserved on timeout: %v", err)
+	}
+
+	// 1d. Non-ErrNotExist stat error on run script must fail and preserve service directory.
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(svcDir, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		err = termuxUninstallService(svBase, func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			t.Fatal("sv should not be called when stat(run) fails")
+			return nil
+		}, svcName)
+		_ = os.Chmod(svcDir, 0o700)
+		if err == nil {
+			t.Fatal("expected error when stat(run) returns permission denied")
+		}
+		if _, statErr := os.Stat(filepath.Join(svcDir, "run")); statErr != nil {
+			t.Fatalf("expected run script to be preserved after stat error: %v", statErr)
+		}
 	}
 
 	// 2. Missing supervise/ok is treated as ok and removes service directory.

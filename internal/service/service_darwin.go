@@ -16,15 +16,15 @@ import (
 )
 
 const (
-	ServiceLabel          = "com.github.actr"
-	WebServiceLabel       = "com.github.actr.web"
-	defaultCommandTimeout = 10 * time.Second
+	ServiceLabel    = "com.github.actr"
+	WebServiceLabel = "com.github.actr.web"
 )
 
 var (
-	plistPathFunc    = defaultPlistPath
-	webPlistPathFunc = defaultWebPlistPath
-	execCommand      = platform.CommandContext
+	defaultCommandTimeout = 10 * time.Second
+	plistPathFunc         = defaultPlistPath
+	webPlistPathFunc      = defaultWebPlistPath
+	execCommand           = platform.CommandContext
 )
 
 func plistPathFor(label string) (string, error) {
@@ -66,18 +66,21 @@ func statusLaunchd(label string, pathFn func() (string, error)) (string, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
 	out, err := execCommand(ctx, "launchctl", "list", label).CombinedOutput()
-	outStr := strings.TrimSpace(string(out))
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("launchctl list %s failed: %w", label, ctxErr)
 	}
+	outStr := strings.TrimSpace(string(out))
 	if err == nil {
-		if len(out) > 0 && strings.Contains(outStr, `"PID" =`) {
+		if strings.Contains(outStr, `"PID" =`) {
 			return "running", nil
 		}
-		return "installed/stopped", nil
+		if outStr != "" && strings.Contains(outStr, "Label") {
+			return "installed/stopped", nil
+		}
+		return "", fmt.Errorf("unexpected launchctl list %s output: %q", label, outStr)
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && (exitErr.ExitCode() == 113 || strings.Contains(outStr, "Could not find service")) {
+	if errors.As(err, &exitErr) && (exitErr.ExitCode() == 113 || strings.Contains(strings.ToLower(outStr), "could not find service")) {
 		return "installed/stopped", nil
 	}
 	if outStr != "" {
@@ -108,7 +111,10 @@ func startLaunchd(pathFn func() (string, error)) error {
 	return nil
 }
 
-func isLaunchdNotLoaded(err error) bool {
+func isLaunchdNotLoaded(ctx context.Context, err error, out string) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
 	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
 	}
@@ -119,38 +125,60 @@ func isLaunchdNotLoaded(err error) bool {
 	if exitErr.ExitCode() == 113 {
 		return true
 	}
-	lower := strings.ToLower(err.Error())
+	lower := strings.ToLower(out)
 	return strings.Contains(lower, "could not find specified service") ||
 		strings.Contains(lower, "could not find service") ||
 		strings.Contains(lower, "not loaded") ||
-		strings.Contains(lower, "no such process") ||
-		strings.Contains(lower, "unload failed: 5: input/output error")
+		strings.Contains(lower, "no such process")
+}
+
+func isLaunchdServiceAbsent(label string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
+	defer cancel()
+	out, err := execCommand(ctx, "launchctl", "list", label).CombinedOutput()
+	if ctx.Err() != nil || err == nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(string(out)))
+	return exitErr.ExitCode() == 113 ||
+		strings.Contains(lower, "could not find service") ||
+		strings.Contains(lower, "could not find specified service")
+}
+
+func stopLaunchdContext(ctx context.Context, pathFn func() (string, error)) (string, error) {
+	plistPath, err := pathFn()
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("service plist not found at %s: %w", plistPath, err)
+	} else if err != nil {
+		return "", fmt.Errorf("stat plist %s: %w", plistPath, err)
+	}
+	cmd := execCommand(ctx, "launchctl", "unload", plistPath)
+	out, err := cmd.CombinedOutput()
+	outStr := strings.TrimSpace(string(out))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return outStr, fmt.Errorf("launchctl unload failed: %w", ctxErr)
+	}
+	if err != nil {
+		return outStr, fmt.Errorf("launchctl unload failed: %s: %w", outStr, err)
+	}
+	return outStr, nil
 }
 
 func stopLaunchd(pathFn func() (string, error)) error {
-	plistPath, err := pathFn()
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("service plist not found at %s: %w", plistPath, err)
-	} else if err != nil {
-		return fmt.Errorf("stat plist %s: %w", plistPath, err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
-	cmd := execCommand(ctx, "launchctl", "unload", plistPath)
-	out, err := cmd.CombinedOutput()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("launchctl unload failed: %w", ctxErr)
-	}
-	if err != nil {
-		return fmt.Errorf("launchctl unload failed: %s: %w", strings.TrimSpace(string(out)), err)
-	}
-	return nil
+	_, err := stopLaunchdContext(ctx, pathFn)
+	return err
 }
 
-func uninstallLaunchd(pathFn func() (string, error)) error {
+func uninstallLaunchd(label string, pathFn func() (string, error)) error {
 	plistPath, err := pathFn()
 	if err != nil {
 		return err
@@ -160,8 +188,15 @@ func uninstallLaunchd(pathFn func() (string, error)) error {
 	} else if err != nil {
 		return fmt.Errorf("stat plist %s: %w", plistPath, err)
 	}
-	if err := stopLaunchd(pathFn); err != nil && !errors.Is(err, os.ErrNotExist) && !isLaunchdNotLoaded(err) {
-		return err
+	ctxStop, cancelStop := context.WithTimeout(context.Background(), defaultCommandTimeout)
+	defer cancelStop()
+	if outStop, errStop := stopLaunchdContext(ctxStop, pathFn); errStop != nil && !errors.Is(errStop, os.ErrNotExist) && !isLaunchdNotLoaded(ctxStop, errStop, outStop) {
+		if ctxStop.Err() == nil && strings.Contains(strings.ToLower(outStop), "unload failed: 5: input/output error") && isLaunchdServiceAbsent(label) {
+			// launchctl unload on macOS can return 5: Input/output error when the job is already unloaded;
+			// launchctl list confirmed the service is genuinely absent.
+		} else {
+			return errStop
+		}
 	}
 	if err := os.Remove(plistPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove plist file: %w", err)
@@ -199,7 +234,7 @@ func Stop() error {
 
 // Uninstall unloads and removes the runner launchd plist.
 func Uninstall() error {
-	return uninstallLaunchd(plistPathFunc)
+	return uninstallLaunchd(ServiceLabel, plistPathFunc)
 }
 
 // InstallWeb writes the launchd plist for the web dashboard service.
@@ -240,5 +275,5 @@ func StopWeb() error {
 
 // UninstallWeb unloads and removes the web dashboard launchd plist.
 func UninstallWeb() error {
-	return uninstallLaunchd(webPlistPathFunc)
+	return uninstallLaunchd(WebServiceLabel, webPlistPathFunc)
 }

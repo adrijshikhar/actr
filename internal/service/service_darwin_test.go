@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDarwinInstallAndStatus(t *testing.T) {
@@ -234,6 +235,107 @@ func TestDarwinUninstall_ShutdownFailuresAndIdempotency(t *testing.T) {
 	}
 	if err := Uninstall(); err != nil {
 		t.Fatalf("expected repeated Uninstall to be idempotent, got: %v", err)
+	}
+}
+
+func TestDarwinUninstall_InputOutputErrorChecksLaunchctlList(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+
+	// 1. unload returns exit 5 Input/output error while launchctl list fails -> error and plist preserved.
+	if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "unload" {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+		}
+		return exec.CommandContext(ctx, "sh", "-c", `echo "Operation not permitted" >&2; exit 1`)
+	}
+	if err := Uninstall(); err == nil {
+		t.Fatal("expected error when launchctl unload returns EIO and list fails")
+	}
+	if _, err := os.Stat(fakePlist); err != nil {
+		t.Fatalf("expected plist to remain when list fails: %v", err)
+	}
+
+	// 2. unload returns exit 5 Input/output error while launchctl list still shows PID -> error and plist preserved.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "unload" {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+		}
+		return exec.CommandContext(ctx, "echo", "{\n\t\"PID\" = 999;\n\t\"Label\" = \"com.github.actr\";\n}")
+	}
+	if err := Uninstall(); err == nil {
+		t.Fatal("expected error when launchctl list still shows running PID")
+	}
+	if _, err := os.Stat(fakePlist); err != nil {
+		t.Fatalf("expected plist to remain when service is still running: %v", err)
+	}
+
+	// 3. unload returns exit 5 Input/output error while launchctl list returns exit 113 -> idempotent success and plist removed.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "unload" {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+		}
+		return exec.CommandContext(ctx, "sh", "-c", `echo "Could not find service" >&2; exit 113`)
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatalf("expected Uninstall to succeed when list confirms exit 113, got: %v", err)
+	}
+	if _, err := os.Stat(fakePlist); !os.IsNotExist(err) {
+		t.Fatalf("expected plist to be removed, stat err=%v", err)
+	}
+}
+
+func TestDarwinStatus_MalformedAndTimeout(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	origTimeout := defaultCommandTimeout
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+		defaultCommandTimeout = origTimeout
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+	if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty output on exit 0 -> error.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "true")
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected error for empty launchctl list output")
+	}
+
+	// Unexpected output without Label or PID on exit 0 -> error.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "echo", "unexpected output")
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected error for malformed launchctl list output")
+	}
+
+	// Timeout with partial output -> error.
+	defaultCommandTimeout = 40 * time.Millisecond
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "\"PID\" = 123;"; sleep 2`)
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected timeout error from Status")
 	}
 }
 

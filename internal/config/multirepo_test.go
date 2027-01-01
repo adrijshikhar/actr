@@ -405,11 +405,34 @@ func TestLoadWebYAMLConfig(t *testing.T) {
 		cfg, err := LoadWebYAMLConfig(dir)
 		require.NoError(t, err)
 		assert.Equal(t, "0.0.0.0", cfg.Host)
-		assert.Equal(t, 19000, cfg.Port)
+		require.NotNil(t, cfg.Port)
+		assert.Equal(t, 19000, *cfg.Port)
 		require.NotNil(t, cfg.SecureCookie)
 		assert.False(t, *cfg.SecureCookie)
 		require.NotNil(t, cfg.NoOpen)
 		assert.True(t, *cfg.NoOpen)
+	})
+
+	t.Run("loads port 0 explicitly", func(t *testing.T) {
+		dir := t.TempDir()
+		content := "version: '1'\nglobal:\n  web:\n    port: 0\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o600))
+
+		cfg, err := LoadWebYAMLConfig(dir)
+		require.NoError(t, err)
+		require.NotNil(t, cfg.Port)
+		assert.Equal(t, 0, *cfg.Port)
+		require.NoError(t, cfg.Validate())
+	})
+
+	t.Run("validate checks port bounds", func(t *testing.T) {
+		pNeg := -1
+		pHigh := 70000
+		pMax := 65535
+		require.NoError(t, (WebYAMLConfig{}).Validate())
+		require.NoError(t, (WebYAMLConfig{Port: &pMax}).Validate())
+		require.Error(t, (WebYAMLConfig{Port: &pNeg}).Validate())
+		require.Error(t, (WebYAMLConfig{Port: &pHigh}).Validate())
 	})
 
 	t.Run("malformed YAML returns error mentioning filename", func(t *testing.T) {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/adrijshikhar/actr/internal/vault"
 	"github.com/adrijshikhar/actr/internal/web"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1141,6 +1143,7 @@ func TestWebCmd_ServiceWebCLIArgsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, cliArgs)
 	require.Equal(t, "web", cliArgs[0])
+	assert.Contains(t, cliArgs, "--managed")
 
 	cmd := newWebCmd()
 	require.NoError(t, cmd.Flags().Parse(cliArgs[1:]))
@@ -1150,6 +1153,8 @@ func TestWebCmd_ServiceWebCLIArgsRoundTrip(t *testing.T) {
 	token, _ := cmd.Flags().GetString("auth-token")
 	secure, _ := cmd.Flags().GetBool("secure-cookie")
 	noOpen, _ := cmd.Flags().GetBool("no-open")
+	managed, _ := cmd.Flags().GetBool("managed")
+	assert.True(t, managed)
 
 	require.NoError(t, applyWebYAMLDefaults(cmd, tmpDir, &port, &host, &token, &secure, &noOpen))
 	assert.False(t, secure, "explicit --secure-cookie=false from service args must override config.yaml true")
@@ -1283,4 +1288,149 @@ func TestWebCmd_StartManagedServiceIgnoresStalePID(t *testing.T) {
 	assert.True(t, startCalled, "webStartFunc should be called when web.pid is stale")
 	assert.Contains(t, stdout.String(), "actr web dashboard service started")
 	assert.NoFileExists(t, filepath.Join(tmpDir, "web.pid"))
+}
+
+func TestWebCmd_StatusStartStopPropagateManagerErrorsAndFallbackOnUnsupportedOS(t *testing.T) {
+	origStatus := webStatusFunc
+	origStartBg := startWebBackgroundFunc
+	origHeadless := isHeadlessFunc
+	t.Cleanup(func() {
+		webStatusFunc = origStatus
+		startWebBackgroundFunc = origStartBg
+		isHeadlessFunc = origHeadless
+	})
+
+	isHeadlessFunc = func() bool { return false }
+
+	t.Run("manager unavailable propagates error on status, start, and stop", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Setenv("ACTR_CONFIG_DIR", tmpDir)
+		webStatusFunc = func() (string, error) { return "", errors.New("manager unavailable") }
+		bgCalled := false
+		startWebBackgroundFunc = func(cmd *cobra.Command, opts webStartOptions) error {
+			bgCalled = true
+			return nil
+		}
+
+		for _, sub := range []string{"status", "start", "stop"} {
+			var stdout, stderr bytes.Buffer
+			code := dispatchWithContext(context.Background(), []string{"web", sub}, &stdout, &stderr)
+			assert.NotEqual(t, 0, code, "web %s should fail on manager error", sub)
+			assert.Contains(t, stderr.String(), "manager unavailable")
+		}
+		assert.False(t, bgCalled, "background startup must not run when service manager errors")
+	})
+
+	t.Run("ErrUnsupportedOS falls back to standalone mode on status, start, and stop", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Setenv("ACTR_CONFIG_DIR", tmpDir)
+		webStatusFunc = func() (string, error) { return "", service.ErrUnsupportedOS }
+		bgCalled := false
+		startWebBackgroundFunc = func(cmd *cobra.Command, opts webStartOptions) error {
+			bgCalled = true
+			return nil
+		}
+
+		var stdout, stderr bytes.Buffer
+		code := dispatchWithContext(context.Background(), []string{"web", "status"}, &stdout, &stderr)
+		require.Equal(t, 0, code, "stderr: %s", stderr.String())
+		assert.Contains(t, stdout.String(), "actr web dashboard is stopped")
+
+		stdout.Reset()
+		stderr.Reset()
+		code = dispatchWithContext(context.Background(), []string{"web", "stop"}, &stdout, &stderr)
+		require.Equal(t, 0, code, "stderr: %s", stderr.String())
+		assert.Contains(t, stdout.String(), "actr web dashboard is not running")
+
+		stdout.Reset()
+		stderr.Reset()
+		code = dispatchWithContext(context.Background(), []string{"web", "start"}, &stdout, &stderr)
+		require.Equal(t, 0, code, "stderr: %s", stderr.String())
+		assert.True(t, bgCalled, "web start should fall back to standalone background startup on ErrUnsupportedOS")
+	})
+}
+
+func TestWebCmd_ExplicitConfigDirRefusesManagedPIDStop(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	child := exec.Command("sleep", "30")
+	require.NoError(t, child.Start())
+	t.Cleanup(func() {
+		if child.Process != nil {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+	})
+
+	require.NoError(t, writeWebPIDInfo(tmpDir, webPIDInfo{
+		PID:       child.Process.Pid,
+		Port:      18490,
+		Host:      "127.0.0.1",
+		Managed:   true,
+		StartedAt: time.Now().UTC(),
+	}))
+
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{"web", "stop", "--config-dir", tmpDir}, &stdout, &stderr)
+	require.NotEqual(t, 0, code)
+	assert.Contains(t, stderr.String(), "managed by the OS service")
+	assert.Contains(t, stderr.String(), "without --config-dir")
+	assert.FileExists(t, filepath.Join(tmpDir, "web.pid"))
+	assert.True(t, isProcessAlive(child.Process.Pid), "managed child process must remain untouched")
+}
+
+func TestWebCmd_YAMLPortZeroPrecedence(t *testing.T) {
+	cases := []struct {
+		name     string
+		yaml     string
+		envPort  string
+		cliArgs  []string
+		wantPort int
+	}{
+		{
+			name:     "YAML port 0 overrides ACTR_WEB_PORT env",
+			yaml:     "version: '1'\nglobal:\n  web:\n    port: 0\n",
+			envPort:  "9999",
+			wantPort: 0,
+		},
+		{
+			name:     "YAML port 0 without env",
+			yaml:     "version: '1'\nglobal:\n  web:\n    port: 0\n",
+			envPort:  "",
+			wantPort: 0,
+		},
+		{
+			name:     "CLI --port 18490 overrides invalid YAML port 70000",
+			yaml:     "version: '1'\nglobal:\n  web:\n    port: 70000\n",
+			cliArgs:  []string{"--port", "18490"},
+			wantPort: 18490,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.yaml"), []byte(tc.yaml), 0o600))
+			t.Setenv("ACTR_WEB_PORT", tc.envPort)
+
+			cmd := newWebCmd()
+			args := append([]string{"--config-dir", tmpDir}, tc.cliArgs...)
+			require.NoError(t, cmd.Flags().Parse(args))
+			port, err := cmd.Flags().GetInt("port")
+			require.NoError(t, err)
+			host, _ := cmd.Flags().GetString("host")
+			token, _ := cmd.Flags().GetString("auth-token")
+			secure, _ := cmd.Flags().GetBool("secure-cookie")
+			noOpen, _ := cmd.Flags().GetBool("no-open")
+
+			require.NoError(t, applyWebYAMLDefaults(cmd, tmpDir, &port, &host, &token, &secure, &noOpen))
+			assert.Equal(t, tc.wantPort, port)
+		})
+	}
+
+	t.Run("managed WebOptions port 0 normalizes to 18490", func(t *testing.T) {
+		norm, err := (service.WebOptions{Port: 0}).Normalize()
+		require.NoError(t, err)
+		assert.Equal(t, service.DefaultWebPort, norm.Port)
+	})
 }

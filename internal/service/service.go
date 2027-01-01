@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/config"
 )
+
+// ErrUnsupportedOS is returned when native OS service management is not supported on the current platform.
+var ErrUnsupportedOS = errors.New("unsupported operating system for service management")
 
 const (
 	// DefaultWebHost is the default loopback interface for the managed web service.
@@ -74,6 +78,7 @@ func webCLIArgs(workDir string, opts WebOptions) []string {
 	return []string{
 		"web",
 		"--foreground",
+		"--managed",
 		"--host", opts.Host,
 		"--port", strconv.Itoa(opts.Port),
 		fmt.Sprintf("--no-open=%t", opts.NoOpen),

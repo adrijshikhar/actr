@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLinuxInstallAndStatus(t *testing.T) {
@@ -146,7 +147,7 @@ func TestLinuxUninstall_FailuresAndIdempotency(t *testing.T) {
 		t.Fatalf("expected unit file to remain after failed disable: %v", err)
 	}
 
-	// 3. Failed daemon-reload propagates error after removing unit file.
+	// 3. Failed daemon-reload restores unit file and propagates error.
 	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		for _, arg := range args {
 			if arg == "daemon-reload" {
@@ -157,6 +158,12 @@ func TestLinuxUninstall_FailuresAndIdempotency(t *testing.T) {
 	}
 	if err := Uninstall(); err == nil {
 		t.Fatal("expected error when daemon-reload fails")
+	}
+	if _, err := os.Stat(fakeUnit); err != nil {
+		t.Fatalf("expected unit file to be restored after failed daemon-reload: %v", err)
+	}
+	if _, err := os.Stat(fakeUnit + ".uninstall.bak"); !os.IsNotExist(err) {
+		t.Fatalf("expected backup unit file to be restored, stat err=%v", err)
 	}
 
 	// 4. Not-loaded unit during stop/disable still removes unit file cleanly.
@@ -173,6 +180,30 @@ func TestLinuxUninstall_FailuresAndIdempotency(t *testing.T) {
 	}
 	if err := Uninstall(); err != nil {
 		t.Fatalf("expected Uninstall to succeed for not-loaded unit, got: %v", err)
+	}
+
+	// 4b. Bus error with "No such file or directory" on stop or disable must NOT remove unit file.
+	for _, failCmd := range []string{"stop", "disable"} {
+		if err := os.WriteFile(fakeUnit, []byte("[Unit]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			for _, arg := range args {
+				if arg == failCmd {
+					return exec.CommandContext(ctx, "sh", "-c", `echo "Failed to connect to bus: No such file or directory" >&2; exit 1`)
+				}
+			}
+			return exec.CommandContext(ctx, "true")
+		}
+		if err := Uninstall(); err == nil {
+			t.Fatalf("expected Uninstall error when %s fails with bus error", failCmd)
+		}
+		if _, err := os.Stat(fakeUnit); err != nil {
+			t.Fatalf("expected unit file to remain after %s bus error: %v", failCmd, err)
+		}
+	}
+	if err := os.Remove(fakeUnit); err != nil {
+		t.Fatal(err)
 	}
 
 	// 5. Repeated uninstall is idempotent without calling systemctl.
@@ -211,4 +242,69 @@ func TestLinuxInstallWeb_CreatesWorkDir0700(t *testing.T) {
 	if info.Mode().Perm() != 0o700 {
 		t.Fatalf("expected workDir perms 0700, got %o", info.Mode().Perm())
 	}
+}
+
+func TestLinuxStatus_StatesAndTimeouts(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := unitPathFunc
+	origExec := execCommand
+	origTimeout := defaultCommandTimeout
+	defer func() {
+		unitPathFunc = origFunc
+		execCommand = origExec
+		defaultCommandTimeout = origTimeout
+	}()
+
+	fakeUnit := filepath.Join(tmpDir, "actr.service")
+	unitPathFunc = func() (string, error) { return fakeUnit, nil }
+	if err := os.WriteFile(fakeUnit, []byte("[Unit]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		script  string
+		want    string
+		wantErr bool
+	}{
+		{name: "active exit 0", script: `echo "active"; exit 0`, want: "running"},
+		{name: "inactive exit 3", script: `echo "inactive"; exit 3`, want: "installed/stopped"},
+		{name: "failed exit 3", script: `echo "failed"; exit 3`, want: "installed/stopped"},
+		{name: "deactivating exit 3", script: `echo "deactivating"; exit 3`, want: "installed/stopped"},
+		{name: "activating exit 3", script: `echo "activating"; exit 3`, want: "installed/stopped"},
+		{name: "reloading exit 3", script: `echo "reloading"; exit 3`, want: "installed/stopped"},
+		{name: "unknown exit 4", script: `echo "unknown"; exit 4`, want: "installed/stopped"},
+		{name: "inactive exit 1 rejected", script: `echo "inactive"; exit 1`, wantErr: true},
+		{name: "unknown exit 1 rejected", script: `echo "unknown"; exit 1`, wantErr: true},
+		{name: "unexpected output exit 0 rejected", script: `echo "bogus"; exit 0`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, "sh", "-c", tc.script)
+			}
+			got, err := Status()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got status=%q", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+
+	t.Run("timeout with partial output returns error", func(t *testing.T) {
+		defaultCommandTimeout = 40 * time.Millisecond
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "inactive"; sleep 2`)
+		}
+		if _, err := Status(); err == nil {
+			t.Fatal("expected timeout error")
+		}
+	})
 }

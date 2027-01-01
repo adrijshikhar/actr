@@ -210,7 +210,7 @@ func (r *RepoConfig) ParseLimits() (*LimitsConfig, error) {
 // deployments across macOS, Linux, and Android/Termux.
 type WebYAMLConfig struct {
 	Host         string `json:"host,omitempty" yaml:"host,omitempty"`
-	Port         int    `json:"port,omitempty" yaml:"port,omitempty"`
+	Port         *int   `json:"port,omitempty" yaml:"port,omitempty"`
 	SecureCookie *bool  `json:"secure_cookie,omitempty" yaml:"secure_cookie,omitempty"`
 	NoOpen       *bool  `json:"no_open,omitempty" yaml:"no_open,omitempty"`
 	AuthToken    string `json:"auth_token,omitempty" yaml:"auth_token,omitempty"`
@@ -218,8 +218,8 @@ type WebYAMLConfig struct {
 
 // Validate checks that configured web settings are within valid bounds.
 func (w WebYAMLConfig) Validate() error {
-	if w.Port < 0 || w.Port > 65535 {
-		return fmt.Errorf("invalid web port %d; must be between 1 and 65535", w.Port)
+	if w.Port != nil && (*w.Port < 0 || *w.Port > 65535) {
+		return fmt.Errorf("invalid web port %d; must be between 0 and 65535", *w.Port)
 	}
 	return nil
 }
