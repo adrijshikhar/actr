@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2244,41 +2245,198 @@ func TestServer_Service(t *testing.T) {
 
 	// 8. Fallback behavior when DaemonController is nil
 	t.Run("fallback behavior when DaemonController nil", func(t *testing.T) {
+		var statusCalls, startCalls, stopCalls atomic.Int32
 		srv := NewServer(ServerConfig{DaemonController: nil})
+		srv.serviceStatusFn = func() (string, error) {
+			statusCalls.Add(1)
+			return "running", nil
+		}
+		srv.serviceStartFn = func() error {
+			startCalls.Add(1)
+			return nil
+		}
+		srv.serviceStopFn = func() error {
+			stopCalls.Add(1)
+			return nil
+		}
 
-		// GET /api/service executes service.Status()
+		// GET /api/service executes s.serviceStatusFn()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/service", nil)
 		srv.ServeHTTP(rec, req)
-
-		// Must return either 200 OK with status string or 500 on unsupported platform (never 404 API endpoint not found)
-		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
-			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
 		}
-		if rec.Code == http.StatusOK {
-			var res map[string]string
-			if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
-				t.Fatalf("unmarshal error: %v", err)
-			}
-			if _, ok := res["status"]; !ok {
-				t.Fatalf("expected 'status' key in response: %+v", res)
-			}
+		var res map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		if res["status"] != "running" {
+			t.Fatalf("expected status running, got %q", res["status"])
+		}
+		if got := statusCalls.Load(); got != 1 {
+			t.Fatalf("expected serviceStatusFn to be called once, got %d", got)
 		}
 
-		// POST /api/service/start executes service.Start()
+		// POST /api/service/start executes s.serviceStartFn()
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
-			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		res = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		if res["status"] != "started" {
+			t.Fatalf("expected status started, got %q", res["status"])
+		}
+		if got := startCalls.Load(); got != 1 {
+			t.Fatalf("expected serviceStartFn to be called once, got %d", got)
 		}
 
-		// POST /api/service/stop executes service.Stop()
+		// POST /api/service/stop executes s.serviceStopFn()
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
-			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		res = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		if res["status"] != "stopped" {
+			t.Fatalf("expected status stopped, got %q", res["status"])
+		}
+		if got := stopCalls.Load(); got != 1 {
+			t.Fatalf("expected serviceStopFn to be called once, got %d", got)
+		}
+
+		// Error paths return 500 Internal Server Error with sanitized JSON bodies
+		srvErr := NewServer(ServerConfig{DaemonController: nil})
+		srvErr.serviceStatusFn = func() (string, error) {
+			statusCalls.Add(1)
+			return "", errors.New("status failed")
+		}
+		srvErr.serviceStartFn = func() error {
+			startCalls.Add(1)
+			return errors.New("start failed")
+		}
+		srvErr.serviceStopFn = func() error {
+			stopCalls.Add(1)
+			return errors.New("stop failed")
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/service", nil)
+		srvErr.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		var errRes map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &errRes); err != nil {
+			t.Fatalf("unmarshal error body: %v", err)
+		}
+		if errRes["error"] != "failed to get service status" {
+			t.Fatalf("expected sanitized error %q, got %q", "failed to get service status", errRes["error"])
+		}
+		if strings.Contains(rec.Body.String(), "status failed") {
+			t.Fatalf("expected raw error not to leak in response body: %s", rec.Body.String())
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
+		srvErr.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		errRes = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &errRes); err != nil {
+			t.Fatalf("unmarshal error body: %v", err)
+		}
+		if errRes["error"] != "internal error" {
+			t.Fatalf("expected sanitized error %q, got %q", "internal error", errRes["error"])
+		}
+		if strings.Contains(rec.Body.String(), "start failed") {
+			t.Fatalf("expected raw error not to leak in response body: %s", rec.Body.String())
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
+		srvErr.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		errRes = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &errRes); err != nil {
+			t.Fatalf("unmarshal error body: %v", err)
+		}
+		if errRes["error"] != "internal error" {
+			t.Fatalf("expected sanitized error %q, got %q", "internal error", errRes["error"])
+		}
+		if strings.Contains(rec.Body.String(), "stop failed") {
+			t.Fatalf("expected raw error not to leak in response body: %s", rec.Body.String())
+		}
+
+		if statusCalls.Load() != 2 || startCalls.Load() != 2 || stopCalls.Load() != 2 {
+			t.Fatalf("expected 2 calls each, got status=%d start=%d stop=%d",
+				statusCalls.Load(), startCalls.Load(), stopCalls.Load())
+		}
+	})
+
+	// 9. Concurrent requests against per-Server fallback functions
+	t.Run("concurrent fallback requests", func(t *testing.T) {
+		var statusCalls, startCalls, stopCalls atomic.Int32
+		srv := NewServer(ServerConfig{DaemonController: nil})
+		srv.serviceStatusFn = func() (string, error) {
+			statusCalls.Add(1)
+			return "running", nil
+		}
+		srv.serviceStartFn = func() error {
+			startCalls.Add(1)
+			return nil
+		}
+		srv.serviceStopFn = func() error {
+			stopCalls.Add(1)
+			return nil
+		}
+
+		const workers = 8
+		var wg sync.WaitGroup
+		errCh := make(chan string, workers*3)
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				cases := []struct {
+					method string
+					target string
+				}{
+					{http.MethodGet, "http://127.0.0.1/api/service"},
+					{http.MethodPost, "http://127.0.0.1/api/service/start"},
+					{http.MethodPost, "http://127.0.0.1/api/service/stop"},
+				}
+				for _, tc := range cases {
+					rec := httptest.NewRecorder()
+					req := httptest.NewRequest(tc.method, tc.target, nil)
+					srv.ServeHTTP(rec, req)
+					if rec.Code != http.StatusOK {
+						errCh <- fmt.Sprintf("%s %s: expected 200, got %d (%s)", tc.method, tc.target, rec.Code, rec.Body.String())
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		close(errCh)
+
+		for msg := range errCh {
+			t.Fatal(msg)
+		}
+		if statusCalls.Load() != workers || startCalls.Load() != workers || stopCalls.Load() != workers {
+			t.Fatalf("expected %d calls each, got status=%d start=%d stop=%d",
+				workers, statusCalls.Load(), startCalls.Load(), stopCalls.Load())
 		}
 	})
 }
