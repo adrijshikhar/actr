@@ -46,6 +46,7 @@ func newRootCmd(out, errOut io.Writer) *cobra.Command {
 
 	cmd.AddCommand(newDoctorCmd())
 	cmd.AddCommand(newServiceCmd())
+	cmd.AddCommand(newRunnerCmd())
 	cmd.AddCommand(newRegisterCmd())
 	cmd.AddCommand(newRunCmd())
 	cmd.AddCommand(newMonitorCmd())

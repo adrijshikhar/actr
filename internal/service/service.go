@@ -3,11 +3,89 @@ package service
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/adrijshikhar/actr/internal/config"
 )
+
+// ErrUnsupportedOS is returned when native OS service management is not supported on the current platform.
+var ErrUnsupportedOS = errors.New("unsupported operating system for service management")
+
+const (
+	// DefaultWebHost is the default loopback interface for the managed web service.
+	DefaultWebHost = "127.0.0.1"
+	// DefaultWebPort is the default TCP port for the managed web service.
+	DefaultWebPort = 18490
+)
+
+// WebOptions configures the managed actr web dashboard service.
+// Authentication tokens are intentionally excluded from service manifests so
+// secrets never appear in process arguments; configure them in config.yaml
+// (global.web.auth_token, mode 0600) or via ACTR_WEB_TOKEN.
+type WebOptions struct {
+	Host         string
+	Port         int
+	SecureCookie bool
+	NoOpen       bool
+}
+
+// Normalize fills defaults for unset fields and validates bounds.
+func (o WebOptions) Normalize() (WebOptions, error) {
+	o.Host = strings.TrimSpace(o.Host)
+	if o.Host == "" {
+		o.Host = DefaultWebHost
+	}
+	if strings.ContainsAny(o.Host, "\r\n\x00 \t") {
+		return WebOptions{}, fmt.Errorf("invalid web host %q", o.Host)
+	}
+	if o.Port == 0 {
+		o.Port = DefaultWebPort
+	}
+	if o.Port < 1 || o.Port > 65535 {
+		return WebOptions{}, fmt.Errorf("invalid web port %d; must be between 1 and 65535", o.Port)
+	}
+	return o, nil
+}
+
+func resolveWorkDir(configDirs ...string) string {
+	workDir := config.DefaultConfigDir()
+	if len(configDirs) > 0 && configDirs[0] != "" {
+		if abs, err := filepath.Abs(configDirs[0]); err == nil {
+			workDir = abs
+		} else {
+			workDir = configDirs[0]
+		}
+	}
+	return workDir
+}
+
+// WebCLIArgs returns the normalized CLI arguments used when launching the web
+// dashboard as a managed OS service.
+func WebCLIArgs(workDir string, opts WebOptions) ([]string, error) {
+	norm, err := opts.Normalize()
+	if err != nil {
+		return nil, err
+	}
+	return webCLIArgs(workDir, norm), nil
+}
+
+func webCLIArgs(workDir string, opts WebOptions) []string {
+	return []string{
+		"web",
+		"--foreground",
+		"--managed",
+		"--host", opts.Host,
+		"--port", strconv.Itoa(opts.Port),
+		fmt.Sprintf("--no-open=%t", opts.NoOpen),
+		fmt.Sprintf("--secure-cookie=%t", opts.SecureCookie),
+		"--config-dir", workDir,
+	}
+}
 
 func xmlEscape(s string) string {
 	var buf bytes.Buffer
@@ -30,8 +108,11 @@ func escapeSystemdPath(p string) string {
 	return strings.ReplaceAll(p, " ", `\x20`)
 }
 
-// GenerateDarwinPlist generates a launchd property list XML string for macOS.
-func GenerateDarwinPlist(binPath, workDir string) string {
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func darwinPathEnv() string {
 	home, _ := os.UserHomeDir()
 	pathEnv := os.Getenv("PATH")
 	if pathEnv == "" {
@@ -54,25 +135,35 @@ func GenerateDarwinPlist(binPath, workDir string) string {
 			pathEnv = p + ":" + pathEnv
 		}
 	}
+	return pathEnv
+}
 
-	binEsc := xmlEscape(binPath)
-	workEsc := xmlEscape(workDir)
-	pathEsc := xmlEscape(pathEnv)
+func generateDarwinPlist(label, binPath, workDir, logFile string, args []string) string {
+	home, _ := os.UserHomeDir()
+	pathEsc := xmlEscape(darwinPathEnv())
 	homeEsc := xmlEscape(home)
+	workEsc := xmlEscape(workDir)
+	logEsc := xmlEscape(filepath.Join(workDir, logFile))
+
+	var argXML strings.Builder
+	argXML.WriteString("        <string>")
+	argXML.WriteString(xmlEscape(binPath))
+	argXML.WriteString("</string>\n")
+	for _, arg := range args {
+		argXML.WriteString("        <string>")
+		argXML.WriteString(xmlEscape(arg))
+		argXML.WriteString("</string>\n")
+	}
 
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.github.actr</string>
+    <string>%s</string>
     <key>ProgramArguments</key>
     <array>
-        <string>%s</string>
-        <string>run</string>
-        <string>--config-dir</string>
-        <string>%s</string>
-    </array>
+%s    </array>
     <key>WorkingDirectory</key>
     <string>%s</string>
     <key>EnvironmentVariables</key>
@@ -83,9 +174,9 @@ func GenerateDarwinPlist(binPath, workDir string) string {
         <string>%s</string>
     </dict>
     <key>StandardOutPath</key>
-    <string>%s/daemon.log</string>
+    <string>%s</string>
     <key>StandardErrorPath</key>
-    <string>%s/daemon.log</string>
+    <string>%s</string>
     <key>ProcessType</key>
     <string>Standard</string>
     <key>Nice</key>
@@ -95,38 +186,94 @@ func GenerateDarwinPlist(binPath, workDir string) string {
     <key>KeepAlive</key>
     <true/>
 </dict>
-</plist>`, binEsc, workEsc, workEsc, pathEsc, homeEsc, workEsc, workEsc)
+</plist>`, xmlEscape(label), argXML.String(), workEsc, pathEsc, homeEsc, logEsc, logEsc)
 }
 
-// GenerateLinuxUnit generates a systemd service unit string for Linux.
-func GenerateLinuxUnit(binPath, workDir string) string {
+// GenerateDarwinPlist generates a launchd property list XML string for the macOS runner service.
+func GenerateDarwinPlist(binPath, workDir string) string {
+	return generateDarwinPlist(
+		"com.github.actr",
+		binPath,
+		workDir,
+		"daemon.log",
+		[]string{"run", "--config-dir", workDir},
+	)
+}
+
+// GenerateDarwinWebPlist generates a launchd property list XML string for the macOS web service.
+func GenerateDarwinWebPlist(binPath, workDir string, opts WebOptions) (string, error) {
+	norm, err := opts.Normalize()
+	if err != nil {
+		return "", err
+	}
+	return generateDarwinPlist(
+		"com.github.actr.web",
+		binPath,
+		workDir,
+		"web.log",
+		webCLIArgs(workDir, norm),
+	), nil
+}
+
+func generateLinuxUnit(description, binPath, workDir, logFile string, args []string) string {
 	home, _ := os.UserHomeDir()
 	pathEnv := os.Getenv("PATH")
 	if pathEnv == "" {
 		pathEnv = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	}
-	binClean := sanitizeSystemd(binPath)
-	workClean := sanitizeSystemd(workDir)
 	workPath := escapeSystemdPath(workDir)
 	pathClean := sanitizeSystemd(pathEnv)
 	homeClean := sanitizeSystemd(home)
+	logPath := sanitizeSystemd(filepath.Join(workDir, logFile))
+
+	quotedArgs := make([]string, 0, len(args)+1)
+	quotedArgs = append(quotedArgs, `"`+sanitizeSystemd(binPath)+`"`)
+	for _, arg := range args {
+		quotedArgs = append(quotedArgs, `"`+sanitizeSystemd(arg)+`"`)
+	}
 
 	return fmt.Sprintf(`[Unit]
-Description=actr GitHub Actions Runner
+Description=%s
 After=network.target
 
 [Service]
-ExecStart="%s" run --config-dir "%s"
+ExecStart=%s
 WorkingDirectory=%s
 Environment="PATH=%s"
 Environment="HOME=%s"
-StandardOutput=append:%s/daemon.log
-StandardError=append:%s/daemon.log
+StandardOutput=append:%s
+StandardError=append:%s
 Restart=always
 RestartSec=5
 
 [Install]
-WantedBy=default.target`, binClean, workClean, workPath, pathClean, homeClean, workClean, workClean)
+WantedBy=default.target`, sanitizeSystemd(description), strings.Join(quotedArgs, " "), workPath, pathClean, homeClean, logPath, logPath)
+}
+
+// GenerateLinuxUnit generates a systemd service unit string for the Linux runner service.
+func GenerateLinuxUnit(binPath, workDir string) string {
+	return generateLinuxUnit(
+		"actr GitHub Actions Runner",
+		binPath,
+		workDir,
+		"daemon.log",
+		[]string{"run", "--config-dir", workDir},
+	)
+}
+
+// GenerateLinuxWebUnit generates a systemd service unit string for the Linux web dashboard service.
+func GenerateLinuxWebUnit(binPath, workDir string, opts WebOptions) (string, error) {
+	norm, err := opts.Normalize()
+	if err != nil {
+		return "", err
+	}
+	return generateLinuxUnit(
+		"actr Web Dashboard",
+		binPath,
+		workDir,
+		"web.log",
+		webCLIArgs(workDir, norm),
+	), nil
 }
 
 func resolveBinPath(binPath string) (string, error) {

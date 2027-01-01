@@ -3,13 +3,12 @@ package action
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
 // ActionContext encapsulates the execution environment and metadata for an action step.
@@ -110,7 +109,7 @@ func ExecuteNodeAction(ctx context.Context, nodePath string, scriptPath string, 
 		return errors.New("script path is required")
 	}
 
-	cmd := driver.CommandContext(ctx, nodePath, scriptPath)
+	cmd := platform.CommandContext(ctx, nodePath, scriptPath)
 	if actCtx != nil && actCtx.WorkspaceDir != "" {
 		cmd.Dir = actCtx.WorkspaceDir
 	}
@@ -124,13 +123,11 @@ func ExecuteNodeAction(ctx context.Context, nodePath string, scriptPath string, 
 	cmd.WaitDelay = 5 * time.Second
 
 	// Layer sanitized host environment with built action environment
-	cmd.Env = driver.PreserveTermuxExecEnv(cmd.Env, SanitizeHostEnvironment(os.Environ()))
+	var actionEnv map[string]string
 	if actCtx != nil {
-		actionEnv := BuildActionEnvironment(actCtx)
-		for k, v := range actionEnv {
-			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
-		}
+		actionEnv = BuildActionEnvironment(actCtx)
 	}
+	platform.ApplyCommandEnv(cmd, SanitizeHostEnvironment(os.Environ()), actionEnv)
 
 	return cmd.Run()
 }
@@ -139,5 +136,5 @@ func ExecuteNodeAction(ctx context.Context, nodePath string, scriptPath string, 
 // SSH agent sockets, cloud provider credentials, and dynamic loader injection flags)
 // to prevent third-party marketplace actions from accessing host credentials.
 func SanitizeHostEnvironment(environ []string) []string {
-	return driver.SanitizeHostEnvironment(environ)
+	return platform.SanitizeHostEnv(environ)
 }

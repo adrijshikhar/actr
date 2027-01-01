@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"runtime"
 	"sync"
 	"time"
 
@@ -332,7 +331,7 @@ func (s *TelemetrySampler) Sample() (sample *RunnerMetrics) {
 	} else {
 		if targetPID > 0 || targetPGID > 0 {
 			sampled := false
-			if (runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "android") && targetPGID > 0 {
+			if supportsProcessGroupSampling && targetPGID > 0 {
 				cpuVal, rssVal, count, threads, nextSnap, err := sampleProcessGroupPlatform(targetPGID, now, s.prevProcGroup)
 				if err == nil && count > 0 {
 					sample.StepCPU = cpuVal

@@ -1,7 +1,8 @@
-package driver
+package platform
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -104,6 +105,43 @@ func wrapTermuxExec(name string, args []string, prefix, linker string) (execPath
 	}
 
 	return "", nil, "", false
+}
+
+func isAllowedTermuxPreload(key, value, prefix string) bool {
+	if key != "LD_PRELOAD" || value == "" || prefix == "" {
+		return false
+	}
+	if strings.ContainsAny(value, ": \t\r\n") || strings.Contains(value, "..") || strings.Contains(prefix, "..") {
+		return false
+	}
+	if !filepath.IsAbs(prefix) || !filepath.IsAbs(value) {
+		return false
+	}
+	cleanPrefix := filepath.Clean(prefix)
+	if !HasPathPrefix(cleanPrefix, defaultTermuxRoot) {
+		return false
+	}
+	if filepath.Clean(value) != value {
+		return false
+	}
+	if filepath.Dir(value) != filepath.Join(cleanPrefix, "lib") {
+		return false
+	}
+	base := filepath.Base(value)
+	return base == "libtermux-exec.so" || (strings.HasPrefix(base, "libtermux-exec-") && strings.HasSuffix(base, ".so") && len(base) > len("libtermux-exec-.so"))
+}
+
+func androidBrowserCommand(
+	ctx context.Context,
+	rawURL string,
+	lookPath func(string) (string, error),
+	cmdFn func(context.Context, string, ...string) *exec.Cmd,
+) (*exec.Cmd, error) {
+	bin, err := lookPath("termux-open-url")
+	if err != nil || bin == "" {
+		return nil, ErrHeadlessEnvironment
+	}
+	return cmdFn(ctx, bin, rawURL), nil
 }
 
 func statExecutable(p string) bool {
@@ -216,38 +254,4 @@ func splitShebangLine(line string) (interpreter, arg string) {
 		return line, ""
 	}
 	return line[:sepIdx], strings.TrimSpace(line[sepIdx+1:])
-}
-
-// SetEnvValue returns a copy of environ with key set to value, replacing any
-// existing entry for key.
-func SetEnvValue(environ []string, key, value string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(environ)+1)
-	replaced := false
-	for _, entry := range environ {
-		if strings.HasPrefix(entry, prefix) {
-			if !replaced {
-				out = append(out, prefix+value)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, entry)
-	}
-	if !replaced {
-		out = append(out, prefix+value)
-	}
-	return out
-}
-
-// PreserveTermuxExecEnv preserves TERMUX_EXEC__PROC_SELF_EXE from prevCmdEnv
-// when a caller replaces cmd.Env after driver.CommandContext.
-func PreserveTermuxExecEnv(prevCmdEnv, targetEnv []string) []string {
-	prefix := termuxSelfExeEnv + "="
-	for _, entry := range prevCmdEnv {
-		if strings.HasPrefix(entry, prefix) {
-			return SetEnvValue(targetEnv, termuxSelfExeEnv, strings.TrimPrefix(entry, prefix))
-		}
-	}
-	return targetEnv
 }

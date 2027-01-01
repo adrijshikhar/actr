@@ -12,92 +12,91 @@ import (
 	"strings"
 	"time"
 
-	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
 const (
-	ServiceLabel          = "com.github.actr"
-	defaultCommandTimeout = 10 * time.Second
+	ServiceLabel    = "com.github.actr"
+	WebServiceLabel = "com.github.actr.web"
 )
 
 var (
-	plistPathFunc = defaultPlistPath
-	execCommand   = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, name, args...)
-	}
+	defaultCommandTimeout = 10 * time.Second
+	plistPathFunc         = defaultPlistPath
+	webPlistPathFunc      = defaultWebPlistPath
+	execCommand           = platform.CommandContext
 )
 
-func defaultPlistPath() (string, error) {
+func plistPathFor(label string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("get user home directory: %w", err)
 	}
-	return filepath.Join(home, "Library", "LaunchAgents", ServiceLabel+".plist"), nil
+	return filepath.Join(home, "Library", "LaunchAgents", label+".plist"), nil
 }
 
-// Install writes the launchd plist to the user's LaunchAgents directory.
-func Install(binPath string, configDirs ...string) error {
-	resolvedBin, err := resolveBinPath(binPath)
-	if err != nil {
-		return err
-	}
+func defaultPlistPath() (string, error) {
+	return plistPathFor(ServiceLabel)
+}
 
-	plistPath, err := plistPathFunc()
-	if err != nil {
-		return err
-	}
+func defaultWebPlistPath() (string, error) {
+	return plistPathFor(WebServiceLabel)
+}
 
-	if err := os.MkdirAll(filepath.Dir(plistPath), 0700); err != nil {
+func writePlist(plistPath, content string) error {
+	if err := os.MkdirAll(filepath.Dir(plistPath), 0o700); err != nil {
 		return fmt.Errorf("create launchd directory: %w", err)
 	}
-
-	workDir := config.DefaultConfigDir()
-	if len(configDirs) > 0 && configDirs[0] != "" {
-		if abs, err := filepath.Abs(configDirs[0]); err == nil {
-			workDir = abs
-		} else {
-			workDir = configDirs[0]
-		}
-	}
-
-	plistContent := GenerateDarwinPlist(resolvedBin, workDir)
-	if err := os.WriteFile(plistPath, []byte(plistContent), 0600); err != nil {
+	if err := os.WriteFile(plistPath, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("write launchd plist: %w", err)
 	}
 	return nil
 }
 
-// Status checks the status of the launchd service.
-func Status() (string, error) {
-	plistPath, err := plistPathFunc()
+func statusLaunchd(label string, pathFn func() (string, error)) (string, error) {
+	plistPath, err := pathFn()
 	if err != nil {
 		return "", err
 	}
-
 	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
 		return "not installed", nil
+	} else if err != nil {
+		return "", fmt.Errorf("stat plist %s: %w", plistPath, err)
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
-	out, err := execCommand(ctx, "launchctl", "list", ServiceLabel).Output()
-	if err == nil && len(out) > 0 && strings.Contains(string(out), "\"PID\" =") {
-		return "running", nil
+	out, err := execCommand(ctx, "launchctl", "list", label).CombinedOutput()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", fmt.Errorf("launchctl list %s failed: %w", label, ctxErr)
 	}
-
-	return "installed/stopped", nil
+	outStr := strings.TrimSpace(string(out))
+	if err == nil {
+		if strings.Contains(outStr, `"PID" =`) {
+			return "running", nil
+		}
+		if outStr != "" && strings.Contains(outStr, "Label") {
+			return "installed/stopped", nil
+		}
+		return "", fmt.Errorf("unexpected launchctl list %s output: %q", label, outStr)
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && isLaunchdExitNotFound(exitErr.ExitCode(), outStr) {
+		return "installed/stopped", nil
+	}
+	if outStr != "" {
+		return "", fmt.Errorf("launchctl list %s failed: %s: %w", label, outStr, err)
+	}
+	return "", fmt.Errorf("launchctl list %s failed: %w", label, err)
 }
 
-// Start unloads any stale loaded definition and loads the launchd agent.
-func Start() error {
-	plistPath, err := plistPathFunc()
+func startLaunchd(pathFn func() (string, error)) error {
+	plistPath, err := pathFn()
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("service plist not found at %s (run install first)", plistPath)
 	}
-
 	// Best-effort unload so an updated plist (e.g. ProcessType changes) replaces any cached agent definition.
 	unloadCtx, unloadCancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	_ = execCommand(unloadCtx, "launchctl", "unload", plistPath).Run()
@@ -112,34 +111,207 @@ func Start() error {
 	return nil
 }
 
-// Stop unloads the launchd agent.
-func Stop() error {
-	plistPath, err := plistPathFunc()
+func hasLaunchdFatalError(lower string) bool {
+	for _, fatal := range []string{
+		"permission denied",
+		"operation not permitted",
+		"timed out",
+		"connection refused",
+		"input/output error",
+	} {
+		if strings.Contains(lower, fatal) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLaunchdExitNotFound(exitCode int, out string) bool {
+	if exitCode != 113 {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(out))
+	if hasLaunchdFatalError(lower) {
+		return false
+	}
+	if lower == "" {
+		return true
+	}
+	return strings.Contains(lower, "could not find specified service") ||
+		strings.Contains(lower, "could not find service")
+}
+
+func isLaunchdNotLoaded(ctx context.Context, err error, out string) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	code := exitErr.ExitCode()
+	if code < 0 {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(out))
+	if hasLaunchdFatalError(lower) {
+		return false
+	}
+	if lower == "" {
+		return code == 113
+	}
+	if code == 113 {
+		return strings.Contains(lower, "could not find specified service") ||
+			strings.Contains(lower, "could not find service")
+	}
+	return strings.Contains(lower, "could not find specified service") ||
+		strings.Contains(lower, "could not find service") ||
+		strings.Contains(lower, "not loaded") ||
+		strings.Contains(lower, "no such process")
+}
+
+func isLaunchdServiceAbsent(label string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
+	defer cancel()
+	out, err := execCommand(ctx, "launchctl", "list", label).CombinedOutput()
+	if ctx.Err() != nil || err == nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	return isLaunchdExitNotFound(exitErr.ExitCode(), string(out))
+}
+
+func stopLaunchdContext(ctx context.Context, pathFn func() (string, error)) (string, error) {
+	plistPath, err := pathFn()
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("service plist not found at %s: %w", plistPath, err)
+	} else if err != nil {
+		return "", fmt.Errorf("stat plist %s: %w", plistPath, err)
+	}
+	cmd := execCommand(ctx, "launchctl", "unload", plistPath)
+	out, err := cmd.CombinedOutput()
+	outStr := strings.TrimSpace(string(out))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return outStr, fmt.Errorf("launchctl unload failed: %w", ctxErr)
+	}
+	if err != nil {
+		return outStr, fmt.Errorf("launchctl unload failed: %s: %w", outStr, err)
+	}
+	return outStr, nil
+}
+
+func stopLaunchd(pathFn func() (string, error)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
+	defer cancel()
+	_, err := stopLaunchdContext(ctx, pathFn)
+	return err
+}
+
+func uninstallLaunchd(label string, pathFn func() (string, error)) error {
+	plistPath, err := pathFn()
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("service plist not found at %s", plistPath)
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat plist %s: %w", plistPath, err)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
-	defer cancel()
-	cmd := execCommand(ctx, "launchctl", "unload", plistPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("launchctl unload failed: %s: %w", strings.TrimSpace(string(out)), err)
-	}
-	return nil
-}
-
-// Uninstall unloads and removes the launchd plist.
-func Uninstall() error {
-	_ = Stop()
-	plistPath, err := plistPathFunc()
-	if err != nil {
-		return err
+	ctxStop, cancelStop := context.WithTimeout(context.Background(), defaultCommandTimeout)
+	defer cancelStop()
+	if outStop, errStop := stopLaunchdContext(ctxStop, pathFn); errStop != nil && !errors.Is(errStop, os.ErrNotExist) && !isLaunchdNotLoaded(ctxStop, errStop, outStop) {
+		if ctxStop.Err() == nil && strings.Contains(strings.ToLower(outStop), "unload failed: 5: input/output error") && isLaunchdServiceAbsent(label) {
+			// launchctl unload on macOS can return 5: Input/output error when the job is already unloaded;
+			// launchctl list confirmed the service is genuinely absent.
+		} else {
+			return errStop
+		}
 	}
 	if err := os.Remove(plistPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove plist file: %w", err)
 	}
 	return nil
+}
+
+// Install writes the launchd plist for the runner service to LaunchAgents.
+func Install(binPath string, configDirs ...string) error {
+	resolvedBin, err := resolveBinPath(binPath)
+	if err != nil {
+		return err
+	}
+	plistPath, err := plistPathFunc()
+	if err != nil {
+		return err
+	}
+	return writePlist(plistPath, GenerateDarwinPlist(resolvedBin, resolveWorkDir(configDirs...)))
+}
+
+// Status checks the status of the runner launchd service.
+func Status() (string, error) {
+	return statusLaunchd(ServiceLabel, plistPathFunc)
+}
+
+// Start unloads any stale definition and loads the runner launchd agent.
+func Start() error {
+	return startLaunchd(plistPathFunc)
+}
+
+// Stop unloads the runner launchd agent.
+func Stop() error {
+	return stopLaunchd(plistPathFunc)
+}
+
+// Uninstall unloads and removes the runner launchd plist.
+func Uninstall() error {
+	return uninstallLaunchd(ServiceLabel, plistPathFunc)
+}
+
+// InstallWeb writes the launchd plist for the web dashboard service.
+func InstallWeb(binPath, configDir string, opts WebOptions) error {
+	resolvedBin, err := resolveBinPath(binPath)
+	if err != nil {
+		return err
+	}
+	workDir := resolveWorkDir(configDir)
+	content, err := GenerateDarwinWebPlist(resolvedBin, workDir, opts)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return fmt.Errorf("create web working directory: %w", err)
+	}
+	plistPath, err := webPlistPathFunc()
+	if err != nil {
+		return err
+	}
+	return writePlist(plistPath, content)
+}
+
+// StatusWeb checks the status of the web dashboard launchd service.
+func StatusWeb() (string, error) {
+	return statusLaunchd(WebServiceLabel, webPlistPathFunc)
+}
+
+// StartWeb unloads any stale definition and loads the web dashboard launchd agent.
+func StartWeb() error {
+	return startLaunchd(webPlistPathFunc)
+}
+
+// StopWeb unloads the web dashboard launchd agent.
+func StopWeb() error {
+	return stopLaunchd(webPlistPathFunc)
+}
+
+// UninstallWeb unloads and removes the web dashboard launchd plist.
+func UninstallWeb() error {
+	return uninstallLaunchd(WebServiceLabel, webPlistPathFunc)
 }

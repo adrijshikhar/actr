@@ -19,11 +19,15 @@ var (
 )
 
 func newServiceCmd() *cobra.Command {
+	return newServiceLifecycleCmd("service", "Manage the background OS service daemon (launchd/systemd/runit)")
+}
+
+func newServiceLifecycleCmd(use, short string) *cobra.Command {
 	var configDirFlag string
 
 	cmd := &cobra.Command{
-		Use:       "service",
-		Short:     "Manage the background OS service daemon (launchd/systemd)",
+		Use:       use,
+		Short:     short,
 		ValidArgs: []string{"install", "start", "status", "stop", "uninstall"},
 	}
 

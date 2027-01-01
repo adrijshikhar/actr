@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const supportsProcessGroupSampling = true
+
 func sampleProcessGroupPlatform(pgid int32, now time.Time, prev *procGroupSnapshot) (cpu float64, rss uint64, count int, threads int, next *procGroupSnapshot, err error) {
 	pageSize := uint64(os.Getpagesize())
 	return sampleProcessGroupFromProc("/proc", pgid, pageSize, defaultLinuxClockTickHz, now, prev)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -412,7 +413,7 @@ func TestSanitizeHostEnviron(t *testing.T) {
 		"MALFORMED_NO_EQUALS",
 	}
 
-	sanitized := driver.SanitizeHostEnvironment(raw)
+	sanitized := platform.SanitizeHostEnv(raw)
 
 	joined := strings.Join(sanitized, "\n")
 	assert.Contains(t, joined, "PATH=/usr/bin:/bin")
@@ -479,6 +480,6 @@ func TestSanitizeHostEnviron_ExpandedKeysAndPrefixes(t *testing.T) {
 		"BASH_ENV=/evil",
 		"KEEP_ME=yes",
 	}
-	got := driver.SanitizeHostEnvironment(raw)
+	got := platform.SanitizeHostEnv(raw)
 	assert.Equal(t, []string{"KEEP_ME=yes"}, got)
 }

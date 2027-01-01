@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
@@ -324,9 +325,9 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		case "RUNNER_WORKSPACE":
 			containerEnv[k] = "/github"
 		default:
-			if hostWorkspace != "" && driver.HasPathPrefix(v, hostWorkspace) {
+			if hostWorkspace != "" && platform.HasPathPrefix(v, hostWorkspace) {
 				containerEnv[k] = translateWorkspacePath(v, hostWorkspace)
-			} else if hostTemp != "" && driver.HasPathPrefix(v, hostTemp) {
+			} else if hostTemp != "" && platform.HasPathPrefix(v, hostTemp) {
 				containerEnv[k] = translateTempPath(v, hostTemp)
 			}
 		}
@@ -502,7 +503,7 @@ func translateTempPath(hostPath, hostTemp string) string {
 	if hostPath == "" {
 		return ""
 	}
-	if hostTemp != "" && driver.HasPathPrefix(hostPath, hostTemp) {
+	if hostTemp != "" && platform.HasPathPrefix(hostPath, hostTemp) {
 		rel, err := filepath.Rel(hostTemp, hostPath)
 		if err == nil {
 			return path.Join("/github/workflow", filepath.ToSlash(rel))
@@ -522,7 +523,7 @@ func translateWorkspacePath(hostPath, hostWorkspace string) string {
 		if hostPath == hostWorkspace {
 			return "/github/workspace"
 		}
-		if driver.HasPathPrefix(hostPath, hostWorkspace) {
+		if platform.HasPathPrefix(hostPath, hostWorkspace) {
 			rel, err := filepath.Rel(hostWorkspace, hostPath)
 			if err == nil {
 				return path.Join("/github/workspace", filepath.ToSlash(rel))

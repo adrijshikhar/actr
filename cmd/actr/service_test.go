@@ -293,3 +293,31 @@ func TestServiceStart_WithConfigDirInstallsWithoutStatusCall(t *testing.T) {
 		t.Fatalf("expected install (%v) and start (%v) to be called", installCalled, startCalled)
 	}
 }
+
+func TestRunnerCommandHelpAndStatus(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{"runner", "--help"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0 from runner --help, got %d. stderr: %s", code, stderr.String())
+	}
+	for _, sub := range []string{"status", "install", "start", "stop", "uninstall"} {
+		if !strings.Contains(stdout.String(), sub) {
+			t.Errorf("expected subcommand %q in runner help output, got: %s", sub, stdout.String())
+		}
+	}
+
+	origStatus := serviceStatusFunc
+	t.Cleanup(func() { serviceStatusFunc = origStatus })
+	serviceStatusFunc = func() (string, error) {
+		return "running", nil
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = dispatchWithContext(context.Background(), []string{"runner", "status"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0 from runner status, got %d. stderr: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Service status: running") {
+		t.Errorf("expected 'Service status: running' in output, got: %s", stdout.String())
+	}
+}

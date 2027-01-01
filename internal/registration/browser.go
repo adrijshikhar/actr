@@ -2,18 +2,14 @@ package registration
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 
-	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
-var ErrHeadlessEnvironment = errors.New("headless environment: no display server available")
+var ErrHeadlessEnvironment = platform.ErrHeadlessEnvironment
 
 func validateBrowserURL(rawURL string) (string, error) {
 	trimmed := strings.TrimSpace(rawURL)
@@ -36,30 +32,13 @@ func validateBrowserURL(rawURL string) (string, error) {
 	return trimmed, nil
 }
 
-func browserCommand(goos, rawURL string) (*exec.Cmd, error) {
-	ctx := context.Background()
-	switch goos {
-	case "darwin":
-		return driver.CommandContext(ctx, "open", rawURL), nil
-	case "linux":
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return nil, ErrHeadlessEnvironment
-		}
-		return driver.CommandContext(ctx, "xdg-open", rawURL), nil
-	case "windows":
-		return driver.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", rawURL), nil
-	default:
-		return nil, fmt.Errorf("unsupported platform for browser launch: %s", goos)
-	}
-}
-
 func defaultOSBrowserLauncher(targetURL string) error {
 	validatedURL, err := validateBrowserURL(targetURL)
 	if err != nil {
 		return err
 	}
 
-	cmd, err := browserCommand(runtime.GOOS, validatedURL)
+	cmd, err := platform.BrowserCommand(context.Background(), validatedURL)
 	if err != nil {
 		return err
 	}

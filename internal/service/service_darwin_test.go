@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDarwinInstallAndStatus(t *testing.T) {
@@ -24,7 +25,10 @@ func TestDarwinInstallAndStatus(t *testing.T) {
 		return fakePlist, nil
 	}
 	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "false")
+		if len(args) > 0 && args[0] == "list" {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Could not find service" >&2; exit 113`)
+		}
+		return exec.CommandContext(ctx, "true")
 	}
 
 	// Status before install
@@ -153,4 +157,309 @@ func TestDarwinStart_UnloadsThenLoads(t *testing.T) {
 	if calls[1][0] != "launchctl" || calls[1][1] != "load" || calls[1][2] != "-w" {
 		t.Fatalf("expected second call to load -w, got %v", calls[1])
 	}
+}
+
+func TestDarwinStatus_PropagatesManagerErrors(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+	if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unexpected non-113 launchctl failure must return an error, not installed/stopped.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "Operation not permitted" >&2; exit 1`)
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected error from failing launchctl list, got nil")
+	}
+
+	// Missing launchctl binary must return an error.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "/nonexistent/launchctl-missing-binary")
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected error when launchctl binary is missing, got nil")
+	}
+}
+
+func TestDarwinUninstall_ShutdownFailuresAndIdempotency(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+	if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Genuine launchctl unload failure must preserve the plist file.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "Operation not permitted" >&2; exit 1`)
+	}
+	if err := Uninstall(); err == nil {
+		t.Fatal("expected Uninstall error when launchctl unload fails")
+	}
+	if _, err := os.Stat(fakePlist); err != nil {
+		t.Fatalf("expected plist to remain after failed unload, got stat err: %v", err)
+	}
+
+	// 2. "Not loaded" error (exit 113) is treated as ok and removes the plist.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "Could not find specified service" >&2; exit 113`)
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatalf("expected Uninstall to succeed when not loaded: %v", err)
+	}
+	if _, err := os.Stat(fakePlist); !os.IsNotExist(err) {
+		t.Fatalf("expected plist to be removed after Uninstall, stat err=%v", err)
+	}
+
+	// 3. Repeated Uninstall when plist is gone is idempotent.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		t.Fatal("launchctl should not be called when plist does not exist")
+		return nil
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatalf("expected repeated Uninstall to be idempotent, got: %v", err)
+	}
+}
+
+func TestDarwinUninstall_InputOutputErrorChecksLaunchctlList(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+
+	// 1. unload returns exit 5 Input/output error while launchctl list fails -> error and plist preserved.
+	if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "unload" {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+		}
+		return exec.CommandContext(ctx, "sh", "-c", `echo "Operation not permitted" >&2; exit 1`)
+	}
+	if err := Uninstall(); err == nil {
+		t.Fatal("expected error when launchctl unload returns EIO and list fails")
+	}
+	if _, err := os.Stat(fakePlist); err != nil {
+		t.Fatalf("expected plist to remain when list fails: %v", err)
+	}
+
+	// 2. unload returns exit 5 Input/output error while launchctl list still shows PID -> error and plist preserved.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "unload" {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+		}
+		return exec.CommandContext(ctx, "echo", "{\n\t\"PID\" = 999;\n\t\"Label\" = \"com.github.actr\";\n}")
+	}
+	if err := Uninstall(); err == nil {
+		t.Fatal("expected error when launchctl list still shows running PID")
+	}
+	if _, err := os.Stat(fakePlist); err != nil {
+		t.Fatalf("expected plist to remain when service is still running: %v", err)
+	}
+
+	// 3. unload returns exit 5 Input/output error while launchctl list returns exit 113 -> idempotent success and plist removed.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "unload" {
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+		}
+		return exec.CommandContext(ctx, "sh", "-c", `echo "Could not find service" >&2; exit 113`)
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatalf("expected Uninstall to succeed when list confirms exit 113, got: %v", err)
+	}
+	if _, err := os.Stat(fakePlist); !os.IsNotExist(err) {
+		t.Fatalf("expected plist to be removed, stat err=%v", err)
+	}
+}
+
+func TestDarwinStatus_MalformedAndTimeout(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	origTimeout := defaultCommandTimeout
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+		defaultCommandTimeout = origTimeout
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+	if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty output on exit 0 -> error.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "true")
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected error for empty launchctl list output")
+	}
+
+	// Unexpected output without Label or PID on exit 0 -> error.
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "echo", "unexpected output")
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected error for malformed launchctl list output")
+	}
+
+	// Timeout with partial output -> error.
+	defaultCommandTimeout = 40 * time.Millisecond
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `echo "\"PID\" = 123;"; sleep 2`)
+	}
+	if _, err := Status(); err == nil {
+		t.Fatal("expected timeout error from Status")
+	}
+}
+
+func TestDarwinInstallWeb_CreatesWorkDir0700(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := webPlistPathFunc
+	defer func() { webPlistPathFunc = origFunc }()
+
+	fakePlist := filepath.Join(tmpDir, "LaunchAgents", "com.github.actr.web.plist")
+	webPlistPathFunc = func() (string, error) { return fakePlist, nil }
+
+	workDir := filepath.Join(tmpDir, "web-workdir")
+	if err := InstallWeb("/usr/local/bin/actr", workDir, WebOptions{}); err != nil {
+		t.Fatalf("InstallWeb failed: %v", err)
+	}
+	info, err := os.Stat(workDir)
+	if err != nil {
+		t.Fatalf("expected workDir to be created: %v", err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("expected workDir perms 0700, got %o", info.Mode().Perm())
+	}
+}
+
+func TestDarwin_StrictExitCodeAndOutputPairing(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+
+	t.Run("status rejects exit 113 with contradictory output", func(t *testing.T) {
+		if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, script := range []string{
+			`echo "Permission denied" >&2; exit 113`,
+			`echo "Operation timed out" >&2; exit 113`,
+			`echo "Permission denied: could not find service" >&2; exit 113`,
+			`echo "unexpected failure" >&2; exit 113`,
+			`echo "Could not find service" >&2; kill -KILL $$`,
+		} {
+			execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, "sh", "-c", script)
+			}
+			if status, err := Status(); err == nil {
+				t.Fatalf("expected error for %q, got status=%q", script, status)
+			}
+		}
+
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", `exit 113`)
+		}
+		status, err := Status()
+		if err != nil {
+			t.Fatalf("expected exit 113 with empty output to succeed, got: %v", err)
+		}
+		if status != "installed/stopped" {
+			t.Fatalf("expected installed/stopped, got %q", status)
+		}
+	})
+
+	t.Run("uninstall rejects exit 113 with contradictory output and preserves plist", func(t *testing.T) {
+		for _, script := range []string{
+			`echo "Permission denied" >&2; exit 113`,
+			`echo "Operation timed out" >&2; exit 113`,
+			`echo "unexpected error" >&2; exit 113`,
+			`echo "not loaded" >&2; exit 113`,
+			`echo "Could not find specified service" >&2; kill -KILL $$`,
+		} {
+			if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, "sh", "-c", script)
+			}
+			if err := Uninstall(); err == nil {
+				t.Fatalf("expected Uninstall error for %q", script)
+			}
+			if _, err := os.Stat(fakePlist); err != nil {
+				t.Fatalf("expected plist to remain for %q: %v", script, err)
+			}
+		}
+
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", `exit 113`)
+		}
+		if err := Uninstall(); err != nil {
+			t.Fatalf("expected Uninstall to succeed for exit 113 with empty output: %v", err)
+		}
+		if _, err := os.Stat(fakePlist); !os.IsNotExist(err) {
+			t.Fatalf("expected plist to be removed, stat err=%v", err)
+		}
+	})
+
+	t.Run("isLaunchdExitNotFound rejects unsupported exit codes", func(t *testing.T) {
+		if isLaunchdExitNotFound(42, "Could not find service") {
+			t.Fatal("expected isLaunchdExitNotFound(42, \"Could not find service\") to return false")
+		}
+		if !isLaunchdExitNotFound(113, "Could not find service") {
+			t.Fatal("expected isLaunchdExitNotFound(113, \"Could not find service\") to return true")
+		}
+	})
+
+	t.Run("uninstall EIO rejects list exit 113 with contradictory output", func(t *testing.T) {
+		if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			if len(args) > 0 && args[0] == "unload" {
+				return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+			}
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Permission denied" >&2; exit 113`)
+		}
+		if err := Uninstall(); err == nil {
+			t.Fatal("expected error when launchctl list exits 113 with Permission denied")
+		}
+		if _, err := os.Stat(fakePlist); err != nil {
+			t.Fatalf("expected plist to remain: %v", err)
+		}
+	})
 }

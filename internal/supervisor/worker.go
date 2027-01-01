@@ -20,6 +20,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
 	"github.com/adrijshikhar/actr/internal/telemetry"
@@ -397,8 +398,8 @@ func (w *RepoWorker) executeWithPermit(permit Permit, fn func() error) (err erro
 // and background job dispatching.
 func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 	runnerVersion := "3.0.0"
-	osName := driver.RunnerOS()
-	archName := driver.RunnerArch()
+	osName := platform.RunnerOS()
+	archName := platform.RunnerArch()
 
 	_, _, agentName, agentID, poolID := w.getConnectionInfo()
 	if broker := w.getBrokerClient(); broker != nil && agentName != "" {

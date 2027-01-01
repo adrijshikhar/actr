@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var supportsProcessGroupSampling = runtime.GOOS == "darwin"
 
 func sampleProcessGroupPlatform(pgid int32, now time.Time, prev *procGroupSnapshot) (cpu float64, rss uint64, count int, threads int, next *procGroupSnapshot, err error) {
 	cpu, rss, count, err = sampleProcessGroupPS(pgid)

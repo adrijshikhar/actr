@@ -15,7 +15,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
 const maxExprDepth = 128
@@ -975,12 +975,12 @@ func evalHashFiles(patterns []string, ctx map[string]any) string {
 		if walkErr != nil || d.IsDir() {
 			return nil
 		}
-		if !driver.HasPathPrefix(path, absWorkspace) {
+		if !platform.HasPathPrefix(path, absWorkspace) {
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			target, err := filepath.EvalSymlinks(path)
-			if err != nil || !driver.HasPathPrefix(target, evalWorkspace) {
+			if err != nil || !platform.HasPathPrefix(target, evalWorkspace) {
 				return nil
 			}
 			if info, statErr := os.Stat(target); statErr != nil || info.IsDir() {
