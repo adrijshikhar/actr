@@ -137,6 +137,131 @@ func TestWrapTermuxExec_UnwrappedCases(t *testing.T) {
 	assert.False(t, wrapped)
 }
 
+func TestWrapTermuxExec_ShebangInterpreterValidation(t *testing.T) {
+	tmp := t.TempDir()
+	prefix := filepath.Join(tmp, "termux", "usr")
+	linker := filepath.Join(tmp, "system", "bin", "linker64")
+	writeFakeFile(t, linker, []byte("linker"), 0o755)
+
+	// Shebang pointing to a non-executable Termux file -> unwrapped
+	nonExecInterp := filepath.Join(prefix, "bin", "nonexec-sh")
+	writeFakeFile(t, nonExecInterp, []byte("\x7fELF\x02\x01\x01\x00"), 0o644)
+	scriptNonExec := filepath.Join(prefix, "bin", "call-nonexec")
+	writeFakeFile(t, scriptNonExec, []byte("#!"+nonExecInterp+"\necho hi\n"), 0o755)
+	_, _, _, wrapped := wrapTermuxExec(scriptNonExec, nil, prefix, linker)
+	assert.False(t, wrapped)
+
+	// Shebang pointing to a non-ELF / plain-text executable Termux file -> unwrapped
+	plainInterp := filepath.Join(prefix, "bin", "plain-sh")
+	writeFakeFile(t, plainInterp, []byte("echo not elf or shebang\n"), 0o755)
+	scriptPlain := filepath.Join(prefix, "bin", "call-plain")
+	writeFakeFile(t, scriptPlain, []byte("#!"+plainInterp+"\necho hi\n"), 0o755)
+	_, _, _, wrapped = wrapTermuxExec(scriptPlain, nil, prefix, linker)
+	assert.False(t, wrapped)
+
+	// Shebang pointing to a missing Termux interpreter -> unwrapped
+	missingInterp := filepath.Join(prefix, "bin", "missing-sh")
+	scriptMissing := filepath.Join(prefix, "bin", "call-missing")
+	writeFakeFile(t, scriptMissing, []byte("#!"+missingInterp+"\necho hi\n"), 0o755)
+	_, _, _, wrapped = wrapTermuxExec(scriptMissing, nil, prefix, linker)
+	assert.False(t, wrapped)
+}
+
+func TestWrapTermuxExec_NestedShebangAndDepthLimit(t *testing.T) {
+	tmp := t.TempDir()
+	prefix := filepath.Join(tmp, "termux", "usr")
+	linker := filepath.Join(tmp, "system", "bin", "linker64")
+	writeFakeFile(t, linker, []byte("linker"), 0o755)
+
+	elfInterp := filepath.Join(prefix, "bin", "elf-interp")
+	writeFakeFile(t, elfInterp, []byte("\x7fELF\x02\x01\x01\x00"), 0o755)
+
+	// Nested shebang: scriptA -> scriptB -> elfInterp
+	scriptB := filepath.Join(prefix, "bin", "scriptB")
+	writeFakeFile(t, scriptB, []byte("#!"+elfInterp+" argB\necho B\n"), 0o755)
+
+	scriptA := filepath.Join(prefix, "bin", "scriptA")
+	writeFakeFile(t, scriptA, []byte("#!"+scriptB+" argA\necho A\n"), 0o755)
+
+	execPath, argv, selfExe, wrapped := wrapTermuxExec(scriptA, []string{"user1", "user2"}, prefix, linker)
+	require.True(t, wrapped)
+	assert.Equal(t, linker, execPath)
+	assert.Equal(t, []string{scriptA, elfInterp, "argB", scriptB, "argA", scriptA, "user1", "user2"}, argv)
+	assert.Equal(t, elfInterp, selfExe)
+
+	// Deep nested shebang (> maxShebangDepth) -> unwrapped
+	prev := elfInterp
+	for i := 1; i <= maxShebangDepth+1; i++ {
+		next := filepath.Join(prefix, "bin", "chain-"+string(rune('0'+i)))
+		writeFakeFile(t, next, []byte("#!"+prev+"\n"), 0o755)
+		prev = next
+	}
+	_, _, _, wrapped = wrapTermuxExec(prev, nil, prefix, linker)
+	assert.False(t, wrapped)
+}
+
+func TestWrapTermuxExec_SymlinkHandling(t *testing.T) {
+	tmp := t.TempDir()
+	prefix := filepath.Join(tmp, "termux", "usr")
+	linker := filepath.Join(tmp, "system", "bin", "linker64")
+	writeFakeFile(t, linker, []byte("linker"), 0o755)
+
+	// Symlink inside Termux prefix pointing outside -> rejected
+	outsideELF := filepath.Join(tmp, "outside", "bin", "evil")
+	writeFakeFile(t, outsideELF, []byte("\x7fELF\x02\x01\x01\x00"), 0o755)
+	escapeLink := filepath.Join(prefix, "bin", "escape")
+	require.NoError(t, os.MkdirAll(filepath.Dir(escapeLink), 0o755))
+	require.NoError(t, os.Symlink(outsideELF, escapeLink))
+
+	_, _, _, wrapped := wrapTermuxExec(escapeLink, nil, prefix, linker)
+	assert.False(t, wrapped)
+
+	// Shebang pointing to symlink inside prefix that points outside -> rejected
+	scriptViaEscape := filepath.Join(prefix, "bin", "via-escape")
+	writeFakeFile(t, scriptViaEscape, []byte("#!"+escapeLink+"\necho hi\n"), 0o755)
+	_, _, _, wrapped = wrapTermuxExec(scriptViaEscape, nil, prefix, linker)
+	assert.False(t, wrapped)
+
+	// Dangling symlink inside Termux prefix -> rejected
+	danglingLink := filepath.Join(prefix, "bin", "dangling")
+	require.NoError(t, os.Symlink(filepath.Join(prefix, "bin", "nonexistent"), danglingLink))
+	_, _, _, wrapped = wrapTermuxExec(danglingLink, nil, prefix, linker)
+	assert.False(t, wrapped)
+
+	// Multicall symlink inside Termux prefix pointing to Termux ELF -> wrapped, preserves invoked path
+	busybox := filepath.Join(prefix, "bin", "busybox")
+	writeFakeFile(t, busybox, []byte("\x7fELF\x02\x01\x01\x00"), 0o755)
+	egrepLink := filepath.Join(prefix, "bin", "egrep")
+	require.NoError(t, os.Symlink(busybox, egrepLink))
+
+	execPath, argv, selfExe, wrapped := wrapTermuxExec(egrepLink, []string{"pat"}, prefix, linker)
+	require.True(t, wrapped)
+	assert.Equal(t, linker, execPath)
+	assert.Equal(t, []string{egrepLink, egrepLink, "pat"}, argv)
+	assert.Equal(t, egrepLink, selfExe)
+}
+
+func TestWrapTermuxExec_RelativePathNormalizedToAbs(t *testing.T) {
+	tmp := t.TempDir()
+	prefix := filepath.Join(tmp, "termux", "usr")
+	linker := filepath.Join(tmp, "system", "bin", "linker64")
+	writeFakeFile(t, linker, []byte("linker"), 0o755)
+
+	tool := filepath.Join(prefix, "bin", "tool")
+	writeFakeFile(t, tool, []byte("\x7fELF\x02\x01\x01\x00"), 0o755)
+
+	t.Chdir(prefix)
+	absTool, err := filepath.Abs("./bin/tool")
+	require.NoError(t, err)
+
+	execPath, argv, selfExe, wrapped := wrapTermuxExec("./bin/tool", []string{"--flag"}, prefix, linker)
+	require.True(t, wrapped)
+	assert.Equal(t, linker, execPath)
+	assert.True(t, filepath.IsAbs(argv[0]))
+	assert.Equal(t, []string{absTool, absTool, "--flag"}, argv)
+	assert.Equal(t, absTool, selfExe)
+}
+
 func TestPreserveTermuxExecEnv(t *testing.T) {
 	base := []string{"PATH=/bin", "TERMUX_EXEC__PROC_SELF_EXE=/old/actr", "SAFE=1"}
 	prev := []string{"PATH=/bin", "TERMUX_EXEC__PROC_SELF_EXE=/data/data/com.termux/files/usr/bin/sh"}
