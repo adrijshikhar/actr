@@ -162,9 +162,25 @@ test -x "$TERMUX_PREFIX/bin/actr"
 TERMUX_PROBE_OUT=$("$TERMUX_PREFIX/bin/actr" -v)
 echo "Verified Termux installed binary: $TERMUX_PROBE_OUT"
 
-if ! grep -q "sv restart actr-runner actr-web" <<< "$TERMUX_OUT"; then
-  echo "Error: Expected 'sv restart actr-runner actr-web' hint in Termux install output!" >&2
+if ! grep -qF "SVDIR=\"$TERMUX_PREFIX/var/service\" sv restart actr-runner actr-web" <<< "$TERMUX_OUT"; then
+  echo "Error: Expected 'SVDIR=\"$TERMUX_PREFIX/var/service\" sv restart actr-runner actr-web' hint in Termux install output!" >&2
   printf '%s\n' "$TERMUX_OUT" >&2
+  exit 1
+fi
+
+TERMUX_SVDIR_OUT=$(env -u ACTR_INSTALL_DIR \
+  SVDIR="$TERMUX_PREFIX/var/service" \
+  ACTR_VERSION="v$VERSION" \
+  ACTR_DOWNLOAD_BASE_URL="http://127.0.0.1:$PORT" \
+  HOME="$FAKE_HOME" \
+  TERMUX_VERSION="0.118.0" \
+  PREFIX="$TERMUX_PREFIX" \
+  PATH="$MOCK_BIN:$PATH" \
+  /bin/sh "$REPO_ROOT/install.sh")
+
+if ! grep -qE '(^|[[:space:]])sv restart actr-runner actr-web' <<< "$TERMUX_SVDIR_OUT" || grep -qF "SVDIR=" <<< "$TERMUX_SVDIR_OUT"; then
+  echo "Error: Expected plain 'sv restart actr-runner actr-web' hint when SVDIR is set!" >&2
+  printf '%s\n' "$TERMUX_SVDIR_OUT" >&2
   exit 1
 fi
 

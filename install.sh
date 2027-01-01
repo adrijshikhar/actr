@@ -283,7 +283,11 @@ if [ "$OS" = "android" ] && command -v sv >/dev/null 2>&1; then
   fi
   if [ -n "$RESTART_SERVICES" ]; then
     info "Existing Termux services detected; restart them to pick up the new binary:"
-    printf "  %ssv restart %s%s\n\n" "$BOLD" "$RESTART_SERVICES" "$RESET"
+    if [ -n "${SVDIR:-}" ]; then
+      printf "  %ssv restart %s%s\n\n" "$BOLD" "$RESTART_SERVICES" "$RESET"
+    else
+      printf "  %sSVDIR=\"%s\" sv restart %s%s\n\n" "$BOLD" "$SV_BASE" "$RESTART_SERVICES" "$RESET"
+    fi
   fi
 fi
 
