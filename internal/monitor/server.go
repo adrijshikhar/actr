@@ -28,19 +28,23 @@ type Server struct {
 	listener   net.Listener
 	httpServer *http.Server
 
-	mu                sync.RWMutex
-	jobs              map[string]*JobInfo
-	recentJobs        []*JobInfo
-	activeJobs        []*JobInfo
-	stepLogs          map[string]*RingBuffer
-	telemetry         *TelemetrySample
-	supervisorStatus  *SupervisorStatus
-	reloadFn          func() error
-	historyStore      HistoryStore
-	maxRuns           int
-	maxDiskBytes      int64
-	peakMetrics       map[string]*RunMetricsSummary
-	lastTelemetryTime map[string]time.Time
+	mu                    sync.RWMutex
+	jobs                  map[string]*JobInfo
+	recentJobs            []*JobInfo
+	activeJobs            []*JobInfo
+	stepLogs              map[string]*RingBuffer
+	telemetry             *TelemetrySample
+	supervisorStatus      *SupervisorStatus
+	reloadFn              func() error
+	historyStore          HistoryStore
+	maxRuns               int
+	maxDiskBytes          int64
+	maxTelemetryRows      int
+	maxTelemetryAge       time.Duration
+	peakMetrics           map[string]*RunMetricsSummary
+	lastTelemetryTime     map[string]time.Time
+	lastTelemetryPersist  map[string]time.Time
+	telemetryPersistCount int
 
 	persistMu     sync.Mutex
 	persistCond   *sync.Cond
@@ -56,17 +60,20 @@ type Server struct {
 // NewServer initializes a new Server.
 func NewServer(sockPath string, runnerName string) *Server {
 	return &Server{
-		sockPath:          sockPath,
-		runnerName:        runnerName,
-		jobs:              make(map[string]*JobInfo),
-		recentJobs:        make([]*JobInfo, 0),
-		activeJobs:        make([]*JobInfo, 0),
-		stepLogs:          make(map[string]*RingBuffer),
-		subscribers:       make(map[chan Event]struct{}),
-		maxRuns:           50,
-		maxDiskBytes:      200 * 1024 * 1024,
-		peakMetrics:       make(map[string]*RunMetricsSummary),
-		lastTelemetryTime: make(map[string]time.Time),
+		sockPath:             sockPath,
+		runnerName:           runnerName,
+		jobs:                 make(map[string]*JobInfo),
+		recentJobs:           make([]*JobInfo, 0),
+		activeJobs:           make([]*JobInfo, 0),
+		stepLogs:             make(map[string]*RingBuffer),
+		subscribers:          make(map[chan Event]struct{}),
+		maxRuns:              50,
+		maxDiskBytes:         200 * 1024 * 1024,
+		maxTelemetryRows:     250_000,
+		maxTelemetryAge:      30 * 24 * time.Hour,
+		peakMetrics:          make(map[string]*RunMetricsSummary),
+		lastTelemetryTime:    make(map[string]time.Time),
+		lastTelemetryPersist: make(map[string]time.Time),
 	}
 }
 
@@ -92,6 +99,15 @@ func (s *Server) WithRetention(maxRuns int, maxDiskBytes int64) *Server {
 	defer s.mu.Unlock()
 	s.maxRuns = maxRuns
 	s.maxDiskBytes = maxDiskBytes
+	return s
+}
+
+// WithTelemetryRetention configures maximum persisted telemetry rows and age.
+func (s *Server) WithTelemetryRetention(maxRows int, maxAge time.Duration) *Server {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxTelemetryRows = maxRows
+	s.maxTelemetryAge = maxAge
 	return s
 }
 
@@ -283,6 +299,7 @@ func (s *Server) evictJobStateLocked(jobID string) {
 	delete(s.jobs, jobID)
 	delete(s.peakMetrics, jobID)
 	delete(s.lastTelemetryTime, jobID)
+	delete(s.lastTelemetryPersist, jobID)
 	prefix := jobID + "/"
 	for k := range s.stepLogs {
 		if strings.HasPrefix(k, prefix) {
@@ -881,8 +898,13 @@ func (s *Server) Publish(ev Event) {
 			persistDone = s.enqueuePersist(func() {
 				_ = store.FinishRun(finishJobID, finishStatus, finishMetrics)
 			}, true)
+			finishMaxTelemetryRows := s.maxTelemetryRows
+			finishMaxTelemetryAge := s.maxTelemetryAge
 			s.enqueuePersist(func() {
 				_, _ = store.Prune(finishMaxRuns, finishMaxDisk)
+				if tStore, ok := store.(TelemetryStore); ok && (finishMaxTelemetryRows > 0 || finishMaxTelemetryAge > 0) {
+					_, _ = tStore.PruneTelemetry(finishMaxTelemetryRows, finishMaxTelemetryAge)
+				}
 			}, false)
 		}
 	case EventStepStart, EventStepFinish:
@@ -1028,6 +1050,38 @@ func (s *Server) Publish(ev Event) {
 					}
 				} else if ev.Telemetry.DiskWriteRate > 0 {
 					peak.TotalDiskWrittenBytes += uint64(math.Round(float64(ev.Telemetry.DiskWriteRate) * deltaSeconds))
+				}
+			}
+			if tStore, ok := store.(TelemetryStore); ok {
+				runID := ev.JobID
+				if runID == "" && len(targetJobIDs) > 0 {
+					runID = targetJobIDs[0]
+				}
+				ts := ev.Telemetry.Timestamp
+				if ts.IsZero() {
+					ts = time.Now().UTC()
+				}
+				// Throttle SQLite persistence to at most 1 Hz per run (live SSE/TUI stays full rate)
+				// to avoid saturating the single SQLite connection during verbose log bursts.
+				// Also reset if wall clock steps backward (e.g. NTP adjustment).
+				lastP := s.lastTelemetryPersist[runID]
+				if lastP.IsZero() || ts.Before(lastP) || ts.Sub(lastP) >= time.Second {
+					s.lastTelemetryPersist[runID] = ts
+					repoAlias := ev.RepoAlias
+					sampleCopy := cloneTelemetry(ev.Telemetry)
+					if sampleCopy.Timestamp.IsZero() {
+						sampleCopy.Timestamp = ts
+					}
+					s.telemetryPersistCount++
+					shouldPrune := s.telemetryPersistCount%300 == 0 && (s.maxTelemetryRows > 0 || s.maxTelemetryAge > 0)
+					pruneRows := s.maxTelemetryRows
+					pruneAge := s.maxTelemetryAge
+					s.enqueuePersist(func() {
+						_ = tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy)
+						if shouldPrune {
+							_, _ = tStore.PruneTelemetry(pruneRows, pruneAge)
+						}
+					}, false)
 				}
 			}
 			s.enforceRetentionBoundsLocked()

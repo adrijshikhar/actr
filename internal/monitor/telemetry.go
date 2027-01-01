@@ -3,12 +3,8 @@ package monitor
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
-	"os/exec"
 	"runtime"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +13,17 @@ import (
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/load"
 	"github.com/shirou/gopsutil/v4/mem"
+	gnet "github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/process"
 )
+
+type ioSnapshot struct {
+	rxBytes    uint64
+	txBytes    uint64
+	readBytes  uint64
+	writeBytes uint64
+	readAt     time.Time
+}
 
 type containerMetrics struct {
 	cpu    float64
@@ -47,6 +52,11 @@ type TelemetrySampler struct {
 	containerGen    uint64
 	cStatsMu        sync.RWMutex
 	containerStats  *containerMetrics
+
+	// Host delta snapshots (protected by sampleMu)
+	prevProcGroup *procGroupSnapshot
+	prevNetIO     *ioSnapshot
+	prevDiskIO    *ioSnapshot
 }
 
 func NewTelemetrySampler() *TelemetrySampler {
@@ -265,6 +275,23 @@ func (s *TelemetrySampler) Sample() (sample *RunnerMetrics) {
 		sample.HostLoad1m = avg.Load1
 	}
 
+	// Platform host vitals (Linux/Android sysfs thermal, battery, cpufreq, cgroup throttling)
+	vitals := collectPlatformHostVitals(targetPID)
+	sample.HostTempCelsius = vitals.HostTempCelsius
+	sample.ThermalZone = vitals.ThermalZone
+	sample.BatteryPercent = vitals.BatteryPercent
+	sample.BatteryTempCelsius = vitals.BatteryTempCelsius
+	sample.BatteryCharging = vitals.BatteryCharging
+	sample.CPUFreqMHz = vitals.CPUFreqMHz
+	sample.CPUFreqMaxMHz = vitals.CPUFreqMaxMHz
+	sample.CPUHWMaxMHz = vitals.CPUHWMaxMHz
+	sample.CPUThrottleRatio = vitals.CPUThrottleRatio
+	sample.CgroupThrottledCount = vitals.CgroupThrottledCount
+	sample.CgroupThrottledSec = vitals.CgroupThrottledSec
+	if vitals.CgroupThrottledSec > 0 && sample.CPUThrottledSec == 0 {
+		sample.CPUThrottledSec = vitals.CgroupThrottledSec
+	}
+
 	// Step Process CPU & Memory
 	if targetContainerID != "" {
 		s.cStatsMu.RLock()
@@ -280,44 +307,55 @@ func (s *TelemetrySampler) Sample() (sample *RunnerMetrics) {
 		} else {
 			sample.ProcessCount = 1
 		}
-	} else if targetPID > 0 || targetPGID > 0 {
-		sampled := false
-		if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && targetPGID > 0 {
-			cpuVal, rssVal, count, err := sampleProcessGroup(targetPGID)
-			if err == nil && count > 0 {
-				sample.StepCPU = cpuVal
-				sample.StepRSSBytes = rssVal
-				sample.ProcessCount = count
-				sampled = true
-			}
-		}
-
-		if !sampled && targetPID > 0 {
-			if p, err := process.NewProcess(targetPID); err == nil {
-				sample.ProcessCount = 1
-				if cpuPercent, err := p.CPUPercent(); err == nil {
-					sample.StepCPU = cpuPercent
-				}
-				if memInfo, err := p.MemoryInfo(); err == nil && memInfo != nil {
-					sample.StepRSSBytes = memInfo.RSS
-				}
-
-				// Aggregate all descendant processes recursively
-				descendants := getAllDescendants(p)
-				sample.ProcessCount += len(descendants)
-				for _, ch := range descendants {
-					if cCPU, err := ch.CPUPercent(); err == nil {
-						sample.StepCPU += cCPU
+	} else {
+		if targetPID > 0 || targetPGID > 0 {
+			sampled := false
+			if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && targetPGID > 0 {
+				cpuVal, rssVal, count, threads, nextSnap, err := sampleProcessGroupPlatform(targetPGID, now, s.prevProcGroup)
+				if err == nil && count > 0 {
+					sample.StepCPU = cpuVal
+					sample.StepRSSBytes = rssVal
+					sample.ProcessCount = count
+					if threads > 0 {
+						sample.ThreadCount = threads
 					}
-					if cMem, err := ch.MemoryInfo(); err == nil && cMem != nil {
-						sample.StepRSSBytes += cMem.RSS
-					}
+					s.prevProcGroup = nextSnap
+					sampled = true
 				}
 			}
+
+			if !sampled && targetPID > 0 {
+				if p, err := process.NewProcess(targetPID); err == nil {
+					sample.ProcessCount = 1
+					if cpuPercent, err := p.CPUPercent(); err == nil {
+						sample.StepCPU = cpuPercent
+					}
+					if memInfo, err := p.MemoryInfo(); err == nil && memInfo != nil {
+						sample.StepRSSBytes = memInfo.RSS
+					}
+
+					// Aggregate all descendant processes recursively
+					descendants := getAllDescendants(p)
+					sample.ProcessCount += len(descendants)
+					for _, ch := range descendants {
+						if cCPU, err := ch.CPUPercent(); err == nil {
+							sample.StepCPU += cCPU
+						}
+						if cMem, err := ch.MemoryInfo(); err == nil && cMem != nil {
+							sample.StepRSSBytes += cMem.RSS
+						}
+					}
+				}
+			}
+		} else {
+			s.prevProcGroup = nil
 		}
+
+		// Host-driver Network & Disk I/O deltas (previously only populated for Docker)
+		s.sampleHostIO(now, sample)
 	}
 
-	if sample.PID > 0 {
+	if sample.ThreadCount <= 0 && sample.PID > 0 {
 		if p, err := process.NewProcess(sample.PID); err == nil {
 			if numThreads, err := p.NumThreads(); err == nil && numThreads > 0 {
 				sample.ThreadCount = int(numThreads)
@@ -357,39 +395,68 @@ func (s *TelemetrySampler) Sample() (sample *RunnerMetrics) {
 	return sample
 }
 
-// sampleProcessGroup queries ps to aggregate CPU%, RSS bytes, and process count
-// for all processes in the specified process group (PGID).
-func sampleProcessGroup(pgid int32) (cpu float64, rss uint64, count int, err error) {
-	if pgid <= 0 {
-		return 0, 0, 0, errors.New("invalid pgid")
+// computeIORates calculates per-second throughput deltas between two cumulative IO snapshots.
+func computeIORates(prev *ioSnapshot, cur ioSnapshot) (rxRate, txRate, readRate, writeRate uint64) {
+	if prev == nil || prev.readAt.IsZero() || !cur.readAt.After(prev.readAt) {
+		return 0, 0, 0, 0
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-	defer cancel()
+	dur := cur.readAt.Sub(prev.readAt).Seconds()
+	if dur <= 0 {
+		return 0, 0, 0, 0
+	}
+	if cur.rxBytes >= prev.rxBytes {
+		rxRate = uint64(float64(cur.rxBytes-prev.rxBytes) / dur)
+	}
+	if cur.txBytes >= prev.txBytes {
+		txRate = uint64(float64(cur.txBytes-prev.txBytes) / dur)
+	}
+	if cur.readBytes >= prev.readBytes {
+		readRate = uint64(float64(cur.readBytes-prev.readBytes) / dur)
+	}
+	if cur.writeBytes >= prev.writeBytes {
+		writeRate = uint64(float64(cur.writeBytes-prev.writeBytes) / dur)
+	}
+	return rxRate, txRate, readRate, writeRate
+}
 
-	cmd := exec.CommandContext(ctx, "ps", "-eo", "pid,pgid,%cpu,rss") // #nosec G204 -- fixed args
-	out, err := cmd.Output()
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) <= 1 {
-		return 0, 0, 0, nil
-	}
-	pgidStr := strconv.Itoa(int(pgid))
-	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
-		if len(fields) < 4 || fields[1] != pgidStr {
-			continue
+func (s *TelemetrySampler) sampleHostIO(now time.Time, sample *RunnerMetrics) {
+	// Populate per-second rates only (not OS boot-cumulative totals) so monitor.Server
+	// integrates job-scoped NetRx/NetTx/DiskWritten totals accurately from rate deltas.
+	if netStats, err := gnet.IOCounters(false); err == nil && len(netStats) > 0 {
+		cur := ioSnapshot{
+			rxBytes: netStats[0].BytesRecv,
+			txBytes: netStats[0].BytesSent,
+			readAt:  now,
 		}
-		cVal, errC := strconv.ParseFloat(fields[2], 64)
-		rssKB, errM := strconv.ParseUint(fields[3], 10, 64)
-		if errC == nil && errM == nil {
-			cpu += cVal
-			rss += rssKB * 1024
-			count++
-		}
+		rxRate, txRate, _, _ := computeIORates(s.prevNetIO, cur)
+		sample.NetRxRate = rxRate
+		sample.NetTxRate = txRate
+		s.prevNetIO = &cur
 	}
-	return cpu, rss, count, nil
+
+	if diskStats, err := disk.IOCounters(); err == nil && len(diskStats) > 0 {
+		var readTotal, writeTotal uint64
+		for _, st := range diskStats {
+			readTotal += st.ReadBytes
+			writeTotal += st.WriteBytes
+		}
+		cur := ioSnapshot{
+			readBytes:  readTotal,
+			writeBytes: writeTotal,
+			readAt:     now,
+		}
+		_, _, readRate, writeRate := computeIORates(s.prevDiskIO, cur)
+		sample.StepDiskReadRate = readRate
+		sample.DiskWriteRate = writeRate
+		s.prevDiskIO = &cur
+	}
+}
+
+// sampleProcessGroup aggregates CPU%, RSS bytes, and process count for pgid using
+// direct /proc scanning on Linux and ps -eo on other Unix platforms.
+func sampleProcessGroup(pgid int32) (cpu float64, rss uint64, count int, err error) {
+	cpu, rss, count, _, _, err = sampleProcessGroupPlatform(pgid, time.Now(), nil)
+	return cpu, rss, count, err
 }
 
 // getAllDescendants recursively gathers all descendant processes of p.

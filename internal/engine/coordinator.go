@@ -1969,10 +1969,16 @@ if [ -n "$TARGET_REF" ]; then
     esac
     # Only what the server has now counts: an older copy in this folder may be a branch that is gone.
     git fetch --depth=1 "$CLONE_URL" "$TARGET_REF"
-    # "--" stands last: before a name it makes git take the name for a file.
+    # Keep refs/remotes/origin/<branch> current in reused folders.
     if [ -n "$ON_BRANCH" ]; then
+        git update-ref "refs/remotes/origin/$ON_BRANCH" FETCH_HEAD
         git checkout -f -B "$ON_BRANCH" FETCH_HEAD --
     else
+        case "$TARGET_REF" in
+            refs/heads/*)
+                git update-ref "refs/remotes/origin/${TARGET_REF#refs/heads/}" FETCH_HEAD
+                ;;
+        esac
         git checkout -f FETCH_HEAD --
     fi
 fi

@@ -145,8 +145,9 @@ func TestCheckoutScript_OtherRepositoryWithoutRefUsesItsDefaultBranch(t *testing
 		state, err = r.run(map[string]string{"repository": "owner/other"}, sha)
 		require.NoError(t, err, state)
 		assert.Equal(t, want, state)
-		// On the branch and with the right origin, a job can commit and push.
+		// On the branch and with the right origin, a job can commit and push, and origin/trunk is fresh.
 		assert.Equal(t, "refs/heads/trunk", r.gitIn(r.workspace, "symbolic-ref", "HEAD"))
+		assert.Equal(t, r.gitIn(r.workspace, "rev-parse", "HEAD"), r.gitIn(r.workspace, "rev-parse", "refs/remotes/origin/trunk"))
 		assert.Equal(t, "https://github.com/owner/other.git", r.gitIn(r.workspace, "config", "remote.origin.url"))
 	}
 }
@@ -175,4 +176,13 @@ func TestCheckoutScript_OwnRepositoryInOtherCaseUsesTheJobsCommit(t *testing.T) 
 	state, err := r.run(map[string]string{"repository": "OWNER/repo"}, sha)
 	require.NoError(t, err, state)
 	assert.Equal(t, "old", state)
+}
+
+func TestCheckoutScript_RejectsLeadingDashRef(t *testing.T) {
+	r := newCheckoutRig(t)
+	sha := r.commit("owner/repo", "only")
+
+	out, err := r.run(map[string]string{"ref": "--upload-pack=evil"}, sha)
+	require.Error(t, err)
+	assert.Contains(t, out, "invalid ref format")
 }

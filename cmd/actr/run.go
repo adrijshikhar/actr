@@ -157,17 +157,19 @@ func runnerArch() string {
 
 func newRunCmd() *cobra.Command {
 	var (
-		onceFlag         bool
-		configDirFlag    string
-		runsDirFlag      string
-		traceFlag        bool
-		limitCPUFlag     string
-		limitMemoryFlag  string
-		limitPidsFlag    int
-		driverFlag       string
-		otelEndpointFlag string
-		otelProtocolFlag string
-		otelHeadersFlag  string
+		onceFlag                  bool
+		configDirFlag             string
+		runsDirFlag               string
+		traceFlag                 bool
+		limitCPUFlag              string
+		limitMemoryFlag           string
+		limitPidsFlag             int
+		driverFlag                string
+		otelEndpointFlag          string
+		otelProtocolFlag          string
+		otelHeadersFlag           string
+		pprofAddrFlag             string
+		hostTelemetryIntervalFlag time.Duration
 	)
 
 	cmd := &cobra.Command{
@@ -244,6 +246,14 @@ func newRunCmd() *cobra.Command {
 				_ = os.Setenv("OTEL_EXPORTER_OTLP_HEADERS", otelHeadersFlag)
 			}
 
+			if pprofAddrFlag != "" {
+				_, stopPprof, pprofErr := startPprofServer(ctx, pprofAddrFlag)
+				if pprofErr != nil {
+					return fmt.Errorf("start pprof server: %w", pprofErr)
+				}
+				defer stopPprof()
+			}
+
 			// Initialize shared OpenTelemetry Manager (Traces & Metrics)
 			otelMgr, otelErr := telemetry.NewManager(ctx, "actr")
 			if otelErr != nil {
@@ -315,7 +325,12 @@ func newRunCmd() *cobra.Command {
 							maxDiskBytes = supCfg.Global.Retention.MaxDiskMB * 1024 * 1024
 						}
 						srv.WithRetention(maxRuns, maxDiskBytes)
+						applyTelemetryRetention(srv, supCfg.Global.Retention)
 					}
+				}
+
+				if hostTelemetryIntervalFlag > 0 {
+					startIdleHostTelemetry(ctx, sup.MonitorServer(), otelMgr, hostTelemetryIntervalFlag, cfgDir)
 				}
 
 				// Wire supervisor reload on monitor POST /reload
@@ -579,6 +594,15 @@ func newRunCmd() *cobra.Command {
 					}
 				}
 				monServer.WithRetention(maxRuns, maxDiskBytes)
+				if yamlCfg != nil {
+					applyTelemetryRetention(monServer, yamlCfg.Retention)
+				} else {
+					applyTelemetryRetention(monServer, config.RetentionYAMLConfig{})
+				}
+			}
+
+			if hostTelemetryIntervalFlag > 0 {
+				startIdleHostTelemetry(ctx, monServer, otelMgr, hostTelemetryIntervalFlag, cfgDir)
 			}
 
 			if err := monServer.Start(); err != nil {
@@ -733,6 +757,8 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().StringVar(&otelEndpointFlag, "otel-endpoint", "", "OpenTelemetry OTLP exporter endpoint (e.g. http://localhost:4318, for InfluxDB / Prometheus / Datadog)")
 	cmd.Flags().StringVar(&otelProtocolFlag, "otel-protocol", "", "OpenTelemetry OTLP protocol (grpc or http/protobuf)")
 	cmd.Flags().StringVar(&otelHeadersFlag, "otel-headers", "", "OpenTelemetry OTLP exporter headers (e.g. Authorization=Token <token>)")
+	cmd.Flags().StringVar(&pprofAddrFlag, "pprof-addr", "", "optional net/http/pprof listen address (e.g. 127.0.0.1:6060; disabled when empty)")
+	cmd.Flags().DurationVar(&hostTelemetryIntervalFlag, "host-telemetry-interval", 0, "optional interval for continuous host telemetry sampling (e.g. 30s; disabled when 0)")
 
 	_ = cmd.MarkFlagDirname("config-dir")
 	_ = cmd.MarkFlagDirname("runs-dir")

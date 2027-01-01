@@ -218,8 +218,10 @@ type DriverConfig struct {
 }
 
 type RetentionYAMLConfig struct {
-	MaxRuns   int   `json:"max_runs,omitempty" yaml:"max_runs,omitempty"`
-	MaxDiskMB int64 `json:"max_disk_mb,omitempty" yaml:"max_disk_mb,omitempty"`
+	MaxRuns          int   `json:"max_runs,omitempty" yaml:"max_runs,omitempty"`
+	MaxDiskMB        int64 `json:"max_disk_mb,omitempty" yaml:"max_disk_mb,omitempty"`
+	MaxTelemetryRows int   `json:"max_telemetry_rows,omitempty" yaml:"max_telemetry_rows,omitempty"`
+	MaxTelemetryDays int   `json:"max_telemetry_days,omitempty" yaml:"max_telemetry_days,omitempty"`
 }
 
 type VaultProviderYAMLConfig struct {

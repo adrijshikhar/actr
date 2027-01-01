@@ -88,10 +88,21 @@ type RunnerMetrics struct {
 	NetTxBytes uint64 `json:"net_tx_bytes,omitempty"`
 
 	// Host Node Vitals
-	HostCPU      float64 `json:"host_cpu"`
-	HostMemUsed  uint64  `json:"host_mem_used"`
-	HostMemTotal uint64  `json:"host_mem_total"`
-	HostLoad1m   float64 `json:"host_load_1m"`
+	HostCPU              float64 `json:"host_cpu"`
+	HostMemUsed          uint64  `json:"host_mem_used"`
+	HostMemTotal         uint64  `json:"host_mem_total"`
+	HostLoad1m           float64 `json:"host_load_1m"`
+	HostTempCelsius      float64 `json:"host_temp_celsius,omitempty"`
+	ThermalZone          string  `json:"thermal_zone,omitempty"`
+	BatteryPercent       *int    `json:"battery_percent,omitempty"`
+	BatteryTempCelsius   float64 `json:"battery_temp_celsius,omitempty"`
+	BatteryCharging      *bool   `json:"battery_charging,omitempty"`
+	CPUFreqMHz           float64 `json:"cpu_freq_mhz,omitempty"`
+	CPUFreqMaxMHz        float64 `json:"cpu_freq_max_mhz,omitempty"`
+	CPUHWMaxMHz          float64 `json:"cpu_hw_max_mhz,omitempty"`
+	CPUThrottleRatio     float64 `json:"cpu_throttle_ratio,omitempty"`
+	CgroupThrottledCount uint64  `json:"cgroup_throttled_count,omitempty"`
+	CgroupThrottledSec   float64 `json:"cgroup_throttled_sec,omitempty"`
 
 	// Tracing
 	TraceID string `json:"trace_id,omitempty"`
@@ -229,4 +240,13 @@ type HistoryStore interface {
 	FinishRun(jobID string, status StepStatus, metrics *RunMetricsSummary) error
 	ListRuns(limit int) ([]*RunSummary, error)
 	GetRun(jobID string) (*RunMetadata, error)
+}
+
+// TelemetryStore is an optional extension of HistoryStore for persisting and querying
+// high-resolution host, step, and thermal/throttling telemetry samples.
+type TelemetryStore interface {
+	RecordTelemetrySample(runID, repoAlias string, sample *TelemetrySample) error
+	GetRunTelemetry(runID string, limit int) ([]*TelemetrySample, error)
+	GetRecentTelemetry(limit int) ([]*TelemetrySample, error)
+	PruneTelemetry(maxRows int, maxAge time.Duration) (int, error)
 }

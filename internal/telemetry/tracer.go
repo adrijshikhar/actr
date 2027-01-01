@@ -38,16 +38,24 @@ type Manager struct {
 	stepsCompleted metric.Int64Counter
 
 	// Resource Telemetry Gauges (exposing full system/runner vitals to OTel / Influx / Prometheus)
-	stepCPU           metric.Float64Gauge
-	stepRSS           metric.Int64Gauge
-	stepNetRxRate     metric.Int64Gauge
-	stepNetTxRate     metric.Int64Gauge
-	stepDiskWriteRate metric.Int64Gauge
-	hostCPU           metric.Float64Gauge
-	hostMemUsed       metric.Int64Gauge
-	hostMemTotal      metric.Int64Gauge
-	hostDiskUsed      metric.Int64Gauge
-	hostDiskTotal     metric.Int64Gauge
+	stepCPU              metric.Float64Gauge
+	stepRSS              metric.Int64Gauge
+	stepNetRxRate        metric.Int64Gauge
+	stepNetTxRate        metric.Int64Gauge
+	stepDiskWriteRate    metric.Int64Gauge
+	hostCPU              metric.Float64Gauge
+	hostMemUsed          metric.Int64Gauge
+	hostMemTotal         metric.Int64Gauge
+	hostDiskUsed         metric.Int64Gauge
+	hostDiskTotal        metric.Int64Gauge
+	hostTempCelsius      metric.Float64Gauge
+	hostBatteryPercent   metric.Int64Gauge
+	hostBatteryTempC     metric.Float64Gauge
+	hostCPUFreqMHz       metric.Float64Gauge
+	hostCPUHWMaxMHz      metric.Float64Gauge
+	hostCPUThrottleRatio metric.Float64Gauge
+	cgroupThrottledCount metric.Int64Gauge
+	cgroupThrottledSec   metric.Float64Gauge
 }
 
 func (m *Manager) initInstruments() error {
@@ -140,6 +148,46 @@ func (m *Manager) initInstruments() error {
 		"actr.host.disk_total_bytes",
 		metric.WithDescription("Host system disk total capacity in bytes"),
 		metric.WithUnit("By"),
+	)
+	m.hostTempCelsius, _ = m.meter.Float64Gauge(
+		"actr.host.temp_celsius",
+		metric.WithDescription("Hottest host/SoC thermal zone temperature in Celsius"),
+		metric.WithUnit("Cel"),
+	)
+	m.hostBatteryPercent, _ = m.meter.Int64Gauge(
+		"actr.host.battery_percent",
+		metric.WithDescription("Host battery state of charge percentage"),
+		metric.WithUnit("%"),
+	)
+	m.hostBatteryTempC, _ = m.meter.Float64Gauge(
+		"actr.host.battery_temp_celsius",
+		metric.WithDescription("Host battery temperature in Celsius"),
+		metric.WithUnit("Cel"),
+	)
+	m.hostCPUFreqMHz, _ = m.meter.Float64Gauge(
+		"actr.host.cpu_freq_mhz",
+		metric.WithDescription("Average current online CPU frequency in MHz"),
+		metric.WithUnit("MHz"),
+	)
+	m.hostCPUHWMaxMHz, _ = m.meter.Float64Gauge(
+		"actr.host.cpu_hw_max_mhz",
+		metric.WithDescription("Average hardware max CPU frequency in MHz"),
+		metric.WithUnit("MHz"),
+	)
+	m.hostCPUThrottleRatio, _ = m.meter.Float64Gauge(
+		"actr.host.cpu_throttle_ratio",
+		metric.WithDescription("Fraction of hardware max CPU frequency capped by scaling_max_freq (0..1)"),
+		metric.WithUnit("1"),
+	)
+	m.cgroupThrottledCount, _ = m.meter.Int64Gauge(
+		"actr.cgroup.throttled_count",
+		metric.WithDescription("cgroup v2 nr_throttled counter"),
+		metric.WithUnit("1"),
+	)
+	m.cgroupThrottledSec, _ = m.meter.Float64Gauge(
+		"actr.cgroup.throttled_seconds",
+		metric.WithDescription("cgroup v2 cumulative throttled time in seconds"),
+		metric.WithUnit("s"),
 	)
 
 	return nil
@@ -435,5 +483,29 @@ func (m *Manager) RecordTelemetrySample(ctx context.Context, jobID, repo string,
 	}
 	if m.hostDiskTotal != nil && sample.DiskTotalBytes > 0 {
 		m.hostDiskTotal.Record(ctx, safeInt64(sample.DiskTotalBytes), hostOpt)
+	}
+	if m.hostTempCelsius != nil && sample.HostTempCelsius > 0 {
+		m.hostTempCelsius.Record(ctx, sample.HostTempCelsius, hostOpt)
+	}
+	if m.hostBatteryPercent != nil && sample.BatteryPercent != nil {
+		m.hostBatteryPercent.Record(ctx, int64(*sample.BatteryPercent), hostOpt)
+	}
+	if m.hostBatteryTempC != nil && sample.BatteryTempCelsius > 0 {
+		m.hostBatteryTempC.Record(ctx, sample.BatteryTempCelsius, hostOpt)
+	}
+	if m.hostCPUFreqMHz != nil && sample.CPUFreqMHz > 0 {
+		m.hostCPUFreqMHz.Record(ctx, sample.CPUFreqMHz, hostOpt)
+	}
+	if m.hostCPUHWMaxMHz != nil && sample.CPUHWMaxMHz > 0 {
+		m.hostCPUHWMaxMHz.Record(ctx, sample.CPUHWMaxMHz, hostOpt)
+	}
+	if m.hostCPUThrottleRatio != nil && sample.CPUThrottleRatio > 0 {
+		m.hostCPUThrottleRatio.Record(ctx, sample.CPUThrottleRatio, hostOpt)
+	}
+	if m.cgroupThrottledCount != nil && sample.CgroupThrottledCount > 0 {
+		m.cgroupThrottledCount.Record(ctx, safeInt64(sample.CgroupThrottledCount), opt)
+	}
+	if m.cgroupThrottledSec != nil && sample.CgroupThrottledSec > 0 {
+		m.cgroupThrottledSec.Record(ctx, sample.CgroupThrottledSec, opt)
 	}
 }
