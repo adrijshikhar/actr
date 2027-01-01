@@ -1944,9 +1944,9 @@ func TestCoordinator_ExecuteJob_TimeoutEnforced(t *testing.T) {
 	if completeReq == nil {
 		t.Fatal("expected non-nil CompleteJobRequest")
 	}
-	if completeReq.Conclusion != "cancelled" {
-		t.Errorf("expected Conclusion 'cancelled' on timeout, got %q", completeReq.Conclusion)
-	}
+	assert.Equal(t, "failure", completeReq.Conclusion)
+	require.Len(t, completeReq.StepResults, 1)
+	assert.Equal(t, "failure", completeReq.StepResults[0].Conclusion)
 }
 
 type mockActionResolver struct {
@@ -4148,4 +4148,19 @@ func TestCoordinator_CancelledRunStoresCancelledInMonitor(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, snap.RecentJobs)
 	assert.Equal(t, monitor.StatusCancelled, snap.RecentJobs[0].Status)
+}
+
+func TestCoordinator_CancelDuringWorkspacePreparation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := &mockDriver{prepareFunc: func(ctx context.Context, _ *driver.JobContext) error {
+		cancel()
+		return ctx.Err()
+	}}
+	coord := NewCoordinator(d, nil, t.TempDir())
+	job := &protocol.JobSpecification{JobID: "job-cancel-prepare", PlanID: "plan"}
+	result, err := coord.ExecuteJob(ctx, job, "", "")
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, result)
+	assert.Equal(t, "cancelled", result.Conclusion)
 }

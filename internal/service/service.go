@@ -18,6 +18,9 @@ import (
 // ErrUnsupportedOS is returned when native OS service management is not supported on the current platform.
 var ErrUnsupportedOS = errors.New("unsupported operating system for service management")
 
+// ErrStopPending indicates a stop request whose terminal state has not been confirmed.
+var ErrStopPending = errors.New("service stop is pending")
+
 const (
 	// DefaultWebHost is the default loopback interface for the managed web service.
 	DefaultWebHost = "127.0.0.1"
@@ -31,19 +34,31 @@ var (
 	stopPollInterval   = 250 * time.Millisecond
 )
 
-func waitForServiceStop(ctx context.Context, statusFn func() (string, error)) error {
+func isServiceStoppedState(state string) bool {
+	switch state {
+	case "installed/stopped", "not installed", "inactive", "failed", "unknown":
+		return true
+	default:
+		return false
+	}
+}
+
+func waitForServiceStop(ctx context.Context, statusFn func(context.Context) (string, error)) error {
+	ticker := time.NewTicker(stopPollInterval)
+	defer ticker.Stop()
+
 	for {
-		status, err := statusFn()
-		if err == nil && status != "running" {
+		status, err := statusFn(ctx)
+		if err == nil && isServiceStoppedState(status) {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			if err != nil {
-				return fmt.Errorf("wait for service stop: %w (last status error: %w)", ctx.Err(), err)
+				return fmt.Errorf("%w: %w (last status error: %w)", ErrStopPending, ctx.Err(), err)
 			}
-			return fmt.Errorf("service still %q after stop timeout: %w", status, ctx.Err())
-		case <-time.After(stopPollInterval):
+			return fmt.Errorf("%w: service still %q: %w", ErrStopPending, status, ctx.Err())
+		case <-ticker.C:
 		}
 	}
 }

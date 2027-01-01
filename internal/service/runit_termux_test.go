@@ -334,7 +334,8 @@ func TestTermuxServiceLifecycle(t *testing.T) {
 				"sv status " + tc.svcName,
 				"sv up " + tc.svcName,
 				"sv status " + tc.svcName,
-				"sv down " + tc.svcName,
+				"sv -w 30 down " + tc.svcName,
+				"sv status " + tc.svcName,
 				"sv down " + tc.svcName,
 			}
 			if len(calls) != len(wantCalls) {
@@ -558,5 +559,54 @@ func TestTermuxUninstall_FailurePreservesDirAndIdempotent(t *testing.T) {
 	}
 	if err := termuxUninstallService(svBase, neverExec, svcName); err != nil {
 		t.Fatalf("expected repeated uninstall to succeed, got: %v", err)
+	}
+}
+
+func TestTermuxStop_GracefulWaitAndPolling(t *testing.T) {
+	if defaultStopTimeout < 30*time.Second {
+		t.Fatalf("expected defaultStopTimeout >= 30s, got %s", defaultStopTimeout)
+	}
+
+	tmpRoot := t.TempDir()
+	svBase := filepath.Join(tmpRoot, "sv")
+	const svcName = TermuxRunnerServiceName
+	if err := termuxInstallService(svBase, "", svcName, "#!/bin/sh\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	origTimeout := defaultStopTimeout
+	origPoll := stopPollInterval
+	defer func() {
+		defaultStopTimeout = origTimeout
+		stopPollInterval = origPoll
+	}()
+	defaultStopTimeout = 500 * time.Millisecond
+	stopPollInterval = 15 * time.Millisecond
+
+	statusCalls := 0
+	var gotDownArgs string
+	execFn := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) >= 3 && args[0] == "-w" && args[2] == "down" {
+			gotDownArgs = strings.Join(args, " ")
+			return exec.CommandContext(ctx, "true")
+		}
+		if len(args) >= 2 && args[0] == "status" {
+			statusCalls++
+			if statusCalls < 3 {
+				return exec.CommandContext(ctx, "echo", "run: "+svcName+": (pid 1234) 2s")
+			}
+			return exec.CommandContext(ctx, "echo", "down: "+svcName+": 0s")
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+
+	if err := termuxStopService(svBase, execFn, svcName); err != nil {
+		t.Fatalf("expected termuxStopService to poll until down, got: %v", err)
+	}
+	if gotDownArgs != "-w 1 down "+svcName {
+		t.Fatalf("expected -w 1 down %s, got %q", svcName, gotDownArgs)
+	}
+	if statusCalls < 3 {
+		t.Fatalf("expected at least 3 status polls, got %d", statusCalls)
 	}
 }

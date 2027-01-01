@@ -588,7 +588,11 @@ func (c *Coordinator) finishJobMonitoring(
 	case "success":
 		finalStatus = monitor.StatusSuccess
 	case "cancelled", "canceled":
-		finalStatus = monitor.StatusCancelled
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			finalStatus = monitor.StatusFailed
+		} else {
+			finalStatus = monitor.StatusCancelled
+		}
 	default:
 		finalStatus = monitor.StatusFailed
 	}
@@ -775,9 +779,13 @@ func (c *Coordinator) runJobSteps(ctx context.Context, state *jobRunState) error
 }
 
 func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, stepIdx int, step protocol.JobStep) error {
-	if ctx.Err() != nil {
+	switch ctx.Err() {
+	case context.Canceled:
 		state.jobCancelled = true
 		state.conclusion = "cancelled"
+	case context.DeadlineExceeded:
+		state.jobFailed = true
+		state.conclusion = "failure"
 	}
 
 	stepID := step.ID
@@ -875,13 +883,21 @@ func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, st
 		if res != nil && res.ExitCode != 0 {
 			exitCode = res.ExitCode
 		}
+		stepConclusion := "failure"
+		if errors.Is(stepCtx.Err(), context.Canceled) {
+			stepConclusion = "cancelled"
+		}
 		state.stepResults = append(state.stepResults, protocol.StepResult{
 			ID:         stepID,
-			Conclusion: "failure",
+			Conclusion: stepConclusion,
 			ExitCode:   exitCode,
 		})
-		state.jobCancelled = true
-		state.conclusion = "cancelled"
+		if stepConclusion == "cancelled" {
+			state.jobCancelled = true
+		} else {
+			state.jobFailed = true
+		}
+		state.conclusion = stepConclusion
 		return nil
 	}
 
@@ -1070,7 +1086,7 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	ws, err := c.prepareJobWorkspace(ctx, d, job, meta, runServiceURL, cfg.defaultRepo, cfg.runnerName, cfg.limits)
 	if err != nil {
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			conclusion = "cancelled"
 			return &protocol.CompleteJobRequest{
 				PlanID:      job.PlanID,
@@ -1439,7 +1455,7 @@ func (c *Coordinator) executeWithStreams(ctx context.Context, jobID, stepID, ste
 	} else {
 		stepStatus := monitor.StatusFailed
 		stepOutcome := "failed"
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			stepStatus = monitor.StatusCancelled
 			stepOutcome = "cancelled"
 		}

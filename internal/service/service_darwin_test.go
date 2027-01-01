@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -511,4 +512,19 @@ func TestDarwinStop_GracefulWaitTimeoutAndPolling(t *testing.T) {
 	if listCalls < 3 {
 		t.Fatalf("expected Stop() to poll launchctl list at least 3 times, got %d", listCalls)
 	}
+
+	t.Run("stop times out when service remains running", func(t *testing.T) {
+		defaultStopTimeout = 60 * time.Millisecond
+		stopPollInterval = 15 * time.Millisecond
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			if len(args) > 0 && args[0] == "unload" {
+				return exec.CommandContext(ctx, "true")
+			}
+			return exec.CommandContext(ctx, "echo", "{\n\t\"PID\" = 4242;\n\t\"Label\" = \"com.github.actr\";\n}")
+		}
+		err := Stop()
+		if !errors.Is(err, ErrStopPending) {
+			t.Fatalf("expected pending stop when service stays running, got %v", err)
+		}
+	})
 }
