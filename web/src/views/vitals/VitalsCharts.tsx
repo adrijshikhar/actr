@@ -14,6 +14,7 @@ import { Cpu, HardDrive, MemoryStick, Network } from 'lucide-react';
 import type { TelemetrySample } from '@/lib/api';
 import { formatBytes, formatClockTime, formatRate } from '@/lib/format';
 import { ChartCard } from '@/components/ui/card';
+import { axisTickLabel } from '@/components/charts/axisTickLabel';
 
 export interface VitalsChartsProps {
   samples: TelemetrySample[];
@@ -200,7 +201,7 @@ function MemoryOverTimeChart({
             <YAxis
               domain={memTotal && memTotal > 0 ? [0, memTotal] : [0, 'auto']}
               tick={AXIS_TICK_STYLE}
-              tickFormatter={(v: number) => formatBytes(v, 0)}
+              tickFormatter={(v: number) => axisTickLabel(formatBytes(v, 0))}
               tickLine={false}
               axisLine={{ stroke: 'var(--actr-border)' }}
               width={48}
@@ -245,7 +246,7 @@ function DiskOverTimeChart({ points, emptyText }: { points: VitalsChartPoint[]; 
             <YAxis
               domain={[0, (max: number) => (max > 0 ? Math.ceil(max * 1.2) : 1024 * 1024)]}
               tick={AXIS_TICK_STYLE}
-              tickFormatter={(v: number) => formatRate(v, 0)}
+              tickFormatter={(v: number) => axisTickLabel(formatRate(v, 0))}
               tickLine={false}
               axisLine={{ stroke: 'var(--actr-border)' }}
               width={54}
@@ -300,7 +301,7 @@ function NetworkOverTimeChart({ points, emptyText }: { points: VitalsChartPoint[
             <YAxis
               domain={[0, (max: number) => (max > 0 ? Math.ceil(max * 1.2) : 1024 * 1024)]}
               tick={AXIS_TICK_STYLE}
-              tickFormatter={(v: number) => formatRate(v, 0)}
+              tickFormatter={(v: number) => axisTickLabel(formatRate(v, 0))}
               tickLine={false}
               axisLine={{ stroke: 'var(--actr-border)' }}
               width={54}

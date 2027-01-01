@@ -13,6 +13,7 @@ import type { TelemetrySample } from '@/lib/api';
 import { formatClockTime, type LogTimeMode } from '@/lib/format';
 import { cn, formatRate } from '@/lib/utils';
 import { formatElapsed } from './VitalsAreaChart';
+import { axisTickLabel } from './axisTickLabel';
 
 export interface ThroughputChartProps {
   data?: TelemetrySample[];
@@ -161,8 +162,8 @@ function ThroughputPlot({
         <ComposedChart data={chartData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
           <CartesianGrid stroke="var(--actr-border)" vertical={false} />
           <XAxis dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickLine={false} axisLine={{ stroke: 'var(--actr-border)' }} minTickGap={50} />
-          <YAxis yAxisId="disk" orientation="left" domain={[0, padDomain]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => formatRate(v, 0)} tickLine={false} axisLine={false} />
-          <YAxis yAxisId="net" orientation="right" domain={[0, padDomain]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => formatRate(v, 0)} tickLine={false} axisLine={false} />
+          <YAxis yAxisId="disk" orientation="left" domain={[0, padDomain]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => axisTickLabel(formatRate(v, 0))} tickLine={false} axisLine={false} />
+          <YAxis yAxisId="net" orientation="right" domain={[0, padDomain]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => axisTickLabel(formatRate(v, 0))} tickLine={false} axisLine={false} />
           <Tooltip content={<ThroughputTooltip />} />
           <Line yAxisId="disk" type="stepAfter" dataKey="diskWriteRate" name="Disk" stroke="var(--actr-warn-solid)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
           <Line yAxisId="net" type="stepAfter" dataKey="netRxRate" name="RX" stroke="var(--actr-ok)" strokeWidth={1.5} dot={false} isAnimationActive={false} />

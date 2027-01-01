@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { RunHeaderCard } from './run-detail/RunHeaderCard';
 import { RunMetricsTab } from './run-detail/RunMetricsTab';
 import { StepsPanel } from './run-detail/StepsPanel';
-import { MAX_LOG_LIMIT, useRunDetail } from './run-detail/useRunDetail';
+import { DEFAULT_LOG_LIMIT, MAX_LOG_LIMIT, useRunDetail } from './run-detail/useRunDetail';
 
 export interface RunDetailViewProps {
   runId: string | null;
@@ -66,8 +66,11 @@ function RunLogsTab({
         <StepsPanel steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} isPhone={false} className="h-full" />
       )}
       <div className="flex-1 flex flex-col min-h-0 min-w-0">
-        {!detail.selectedStepId && detail.logsTruncated && (
-          <TruncatedLogsBanner isPhone={isPhone} lineCount={detail.logLines.length} logLimit={detail.logLimit} loadingMore={detail.loadingMoreLogs} onLoadMore={() => void detail.handleLoadMoreLogs()} />
+        {(detail.selectedStepId ? detail.stepLogs.current?.truncated : detail.logsTruncated) && (
+          <TruncatedLogsBanner isPhone={isPhone} lineCount={detail.displayedLogs.length}
+            logLimit={detail.selectedStepId ? detail.stepLogs.current?.limit ?? DEFAULT_LOG_LIMIT : detail.logLimit}
+            loadingMore={detail.selectedStepId ? Boolean(detail.stepLogs.current?.loadingMore) : detail.loadingMoreLogs}
+            onLoadMore={() => void (detail.selectedStepId ? detail.stepLogs.loadMore() : detail.handleLoadMoreLogs())} />
         )}
         <LogViewer
           logs={detail.displayedLogs}

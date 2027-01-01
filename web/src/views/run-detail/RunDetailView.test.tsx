@@ -248,6 +248,45 @@ describe('RunDetailView redesign & interactions', () => {
     expect(screen.getByText('13:27:26')).toBeInTheDocument();
   });
 
+  it('expands truncated step logs, preserves rows on error, and ignores a response after switching steps', async () => {
+    setupBrowserStubs(false);
+    const user = userEvent.setup();
+    const run = makeFailedRun();
+    const baseFetch = mockRunDetailFetch(run, ['aggregate line'], []);
+    let resolveExpansion: ((response: Response) => void) | undefined;
+    let expansionAttempts = 0;
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes('step_id=s1') && url.includes('max_lines=20000')) {
+        expansionAttempts++;
+        if (expansionAttempts === 1) return jsonRes({}, 500);
+        if (expansionAttempts === 2) return new Promise<Response>((resolve) => { resolveExpansion = resolve; });
+        return jsonRes({ logs: ['older line', 'recent line'], truncated: false });
+      }
+      if (url.includes('step_id=s1')) return jsonRes({ logs: ['recent line'], truncated: true });
+      if (url.includes('step_id=s2')) return jsonRes({ logs: ['other step'], truncated: false });
+      return baseFetch(url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /Set up job/ }));
+    expect(await screen.findByText('recent line')).toBeInTheDocument();
+    const expand = await screen.findByRole('button', { name: 'Load up to 20,000 lines' });
+    await user.click(expand);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more logs');
+    expect(screen.getByText('recent line')).toBeInTheDocument();
+    await user.click(expand);
+    await waitFor(() => expect(resolveExpansion).toBeDefined());
+    await user.click(screen.getByRole('button', { name: /Run tests/ }));
+    expect(await screen.findByText('other step')).toBeInTheDocument();
+    await act(async () => resolveExpansion!(await jsonRes({ logs: ['stale line'], truncated: false })));
+    expect(screen.queryByText('stale line')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Set up job/ }));
+    await user.click(await screen.findByRole('button', { name: 'Load up to 20,000 lines' }));
+    expect(await screen.findByText('older line')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load up to 20,000 lines' })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('step_id=s1') && url.includes('max_lines=20000'))).toBe(true);
+  });
+
   it('shows Live only while the run stream is open', async () => {
     setupBrowserStubs(false);
     const run = { ...makeFailedRun(), status: 'running', steps: [] };

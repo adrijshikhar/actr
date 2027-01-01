@@ -36,4 +36,11 @@ describe('parseLogLine', () => {
     const segments = parseAnsiLine('\u001b[31merror\u001b[0m');
     expect(segments[0]?.style?.color).toBe('var(--actr-err)');
   });
+  it('keeps truecolor component values separate from error detection', () => {
+    const parsed = parseLogLine('\u001b[38;2;31;90;100mcolor sample\u001b[0m', 'utc');
+    expect(parsed.kind).toBe('normal');
+    expect(parseAnsiLine('\u001b[38;2;31;90;100mcolor sample')[0]?.style?.color).toBe('rgb(31, 90, 100)');
+    expect(parseAnsiLine('\u001b[38;2;360;90;100minvalid color')[0]?.style?.color).toBeUndefined();
+  });
+
 });

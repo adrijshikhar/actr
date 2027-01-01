@@ -29,6 +29,7 @@ export function formatElapsed(seconds: number): string {
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+import { axisTickLabel } from './axisTickLabel';
 
 export interface VitalsAreaChartProps {
   data?: TelemetrySample[];
@@ -178,7 +179,7 @@ function VitalsPlot({
           <CartesianGrid stroke="var(--actr-border)" vertical={false} />
           <XAxis dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickLine={false} axisLine={{ stroke: 'var(--actr-border)' }} minTickGap={50} />
           <YAxis yAxisId="cpu" orientation="left" domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => `${Math.round(v)}%`} tickLine={false} axisLine={false} />
-          <YAxis yAxisId="mem" orientation="right" domain={memDomain} ticks={memTicks} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => formatBytes(v, 0)} tickLine={false} axisLine={false} />
+          <YAxis yAxisId="mem" orientation="right" domain={memDomain} ticks={memTicks} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => axisTickLabel(formatBytes(v, 0))} tickLine={false} axisLine={false} />
           <Tooltip content={<VitalsTooltip />} />
           <Line yAxisId="cpu" type="monotone" dataKey="cpu" name="CPU %" stroke="var(--actr-accent)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
           <Line yAxisId="mem" type="monotone" dataKey="memory" name="RSS" stroke="var(--actr-ok-solid)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
