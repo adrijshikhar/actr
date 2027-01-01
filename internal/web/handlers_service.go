@@ -18,20 +18,40 @@ type serviceActionResponse struct {
 	Status string `json:"status"`
 }
 
-// handleServiceStatus returns the running status of the actr background daemon service.
-// Uses DaemonController if configured, otherwise falls back to service.Status().
-func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
-	var (
-		status string
-		err    error
-	)
-
+func (s *Server) serviceStatus() (string, error) {
 	if s.cfg.DaemonController != nil {
-		status, err = s.cfg.DaemonController.Status()
-	} else {
-		status, err = service.Status()
+		return s.cfg.DaemonController.Status()
 	}
+	if s.serviceStatusFn != nil {
+		return s.serviceStatusFn()
+	}
+	return service.Status()
+}
 
+func (s *Server) serviceStart() error {
+	if s.cfg.DaemonController != nil {
+		return s.cfg.DaemonController.Start()
+	}
+	if s.serviceStartFn != nil {
+		return s.serviceStartFn()
+	}
+	return service.Start()
+}
+
+func (s *Server) serviceStop() error {
+	if s.cfg.DaemonController != nil {
+		return s.cfg.DaemonController.Stop()
+	}
+	if s.serviceStopFn != nil {
+		return s.serviceStopFn()
+	}
+	return service.Stop()
+}
+
+// handleServiceStatus returns the running status of the actr background daemon service.
+// Uses DaemonController if configured, otherwise falls back to s.serviceStatusFn (defaulting to service.Status()).
+func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
+	status, err := s.serviceStatus()
 	if err != nil {
 		logger.Error("web: failed to get service status", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to get service status")
@@ -44,7 +64,7 @@ func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleServiceStart starts the actr background daemon service.
-// Uses DaemonController if configured, otherwise falls back to service.Start().
+// Uses DaemonController if configured, otherwise falls back to s.serviceStartFn (defaulting to service.Start()).
 func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLocalOrigin(w, r) {
 		return
@@ -52,14 +72,7 @@ func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 	serviceMu.Lock()
 	defer serviceMu.Unlock()
 
-	var err error
-	if s.cfg.DaemonController != nil {
-		err = s.cfg.DaemonController.Start()
-	} else {
-		err = service.Start()
-	}
-
-	if err != nil {
+	if err := s.serviceStart(); err != nil {
 		logger.Error("web: failed to start service", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -71,7 +84,7 @@ func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleServiceStop stops the actr background daemon service.
-// Uses DaemonController if configured, otherwise falls back to service.Stop().
+// Uses DaemonController if configured, otherwise falls back to s.serviceStopFn (defaulting to service.Stop()).
 func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLocalOrigin(w, r) {
 		return
@@ -79,14 +92,7 @@ func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 	serviceMu.Lock()
 	defer serviceMu.Unlock()
 
-	var err error
-	if s.cfg.DaemonController != nil {
-		err = s.cfg.DaemonController.Stop()
-	} else {
-		err = service.Stop()
-	}
-
-	if err != nil {
+	if err := s.serviceStop(); err != nil {
 		logger.Error("web: failed to stop service", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
