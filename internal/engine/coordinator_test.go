@@ -3783,7 +3783,10 @@ func TestCoordinator_ExecuteJob_SecretsFromTheJobMessage(t *testing.T) {
 	var job protocol.JobSpecification
 	require.NoError(t, json.Unmarshal([]byte(`{
 		"jobId": "job-secrets",
-		"variables": {"github_token": {"value": "secret-job-token", "isSecret": true}},
+		"variables": {
+			"github_token": {"value": "secret-job-token", "isSecret": true},
+			"UNREFERENCED_SECRET": {"value": "should-not-be-in-env", "isSecret": true}
+		},
 		"steps": [{
 			"id": "s1",
 			"name": "Release",
@@ -3797,6 +3800,8 @@ func TestCoordinator_ExecuteJob_SecretsFromTheJobMessage(t *testing.T) {
 	assert.Equal(t, "success", res.Conclusion)
 	require.Len(t, d.stepsRun, 1)
 	assert.Equal(t, "secret-job-token", d.stepsRun[0].Environment["RELEASE_TOKEN"])
+	_, leaked := d.stepsRun[0].Environment["UNREFERENCED_SECRET"]
+	assert.False(t, leaked, "unreferenced secret must not be exposed in step environment")
 	assert.NotContains(t, out.String(), "secret-job-token")
 	assert.Contains(t, out.String(), "token=***")
 }

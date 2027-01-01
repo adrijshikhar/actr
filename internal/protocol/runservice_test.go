@@ -1398,6 +1398,45 @@ func TestJobSpecification_UnmarshalJSON_SecretsContext(t *testing.T) {
 	var spec protocol.JobSpecification
 	require.NoError(t, json.Unmarshal([]byte(raw), &spec))
 	assert.Equal(t, map[string]any{"github_token": "job-token", "DEPLOY_KEY": "deploy-key"}, spec.ContextData["secrets"])
+	// Non-system secrets must not remain in Variables (which flows into cumulativeEnv for every step).
+	_, hasDeployInVars := spec.Variables["DEPLOY_KEY"]
+	_, hasTokenInVars := spec.Variables["github_token"]
+	assert.False(t, hasDeployInVars, "non-system secret DEPLOY_KEY must not leak into Variables")
+	assert.False(t, hasTokenInVars, "non-system secret github_token must not leak into Variables")
+	assert.Equal(t, "job-token", spec.Variables["system.github.token"])
+}
+
+func TestJobSpecification_UnmarshalJSON_MergesExistingSecretsContext(t *testing.T) {
+	raw := `{
+		"jobId": "job-secrets-merge",
+		"contextData": {"secrets": {"EXISTING": "keep-me"}},
+		"variables": {"DEPLOY_KEY": {"value": "deploy-key", "isSecret": true}}
+	}`
+
+	var spec protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(raw), &spec))
+	assert.Equal(t, map[string]any{"EXISTING": "keep-me", "DEPLOY_KEY": "deploy-key"}, spec.ContextData["secrets"])
+}
+
+func TestJobSpecification_UnmarshalJSON_InputsUsesProtectsActionInputs(t *testing.T) {
+	raw := `{
+		"jobId": "job-inputs-uses",
+		"steps": [{
+			"id": "step-1",
+			"inputs": {"uses": "actions/github-script@v8", "script": "return 1", "run": "tests", "working-directory": "web"}
+		}]
+	}`
+
+	var spec protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(raw), &spec))
+	require.Len(t, spec.Steps, 1)
+	step := spec.Steps[0]
+	assert.Equal(t, "uses", step.Type)
+	assert.Empty(t, step.Script)
+	assert.Empty(t, step.WorkingDirectory)
+	assert.Equal(t, "return 1", step.Inputs["script"])
+	assert.Equal(t, "tests", step.Inputs["run"])
+	assert.Equal(t, "web", step.Inputs["working-directory"])
 }
 
 func TestJobSpecification_UnmarshalJSON_ActionInputsAreNotAScript(t *testing.T) {
