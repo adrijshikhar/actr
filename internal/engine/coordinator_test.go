@@ -4107,3 +4107,45 @@ func TestCoordinator_RunnerTempPermissions0700(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
 }
+
+func TestCoordinator_CancelledRunStoresCancelledInMonitor(t *testing.T) {
+	workDir := t.TempDir()
+	sockDir, err := os.MkdirTemp("", "actr-coord-mon-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "mon.sock")
+	monSrv := monitor.NewServer(sockPath, "test-runner")
+	require.NoError(t, monSrv.Start())
+	defer func() { _ = monSrv.Stop() }()
+
+	mock := &mockDriver{
+		executeFunc: func(ctx context.Context, step *driver.StepSpec, stdout, stderr io.Writer) (*driver.StepResult, error) {
+			<-ctx.Done()
+			return &driver.StepResult{ExitCode: 1, Error: ctx.Err()}, ctx.Err()
+		},
+	}
+	coord := NewCoordinator(mock, nil, workDir).WithTracer(nil)
+	coord.SetMonitorServer(monSrv)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+	}()
+
+	job := &protocol.JobSpecification{
+		JobID:   "job-cancel-mon",
+		JobName: "Cancel Monitor Test",
+		Steps:   []protocol.JobStep{{ID: "s1", Name: "Wait", Script: "sleep 10"}},
+	}
+
+	res, err := coord.ExecuteJob(ctx, job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", res.Conclusion)
+
+	client := monitor.NewClient(sockPath)
+	snap, err := client.GetSnapshot(context.Background())
+	require.NoError(t, err)
+	require.NotEmpty(t, snap.RecentJobs)
+	assert.Equal(t, monitor.StatusCancelled, snap.RecentJobs[0].Status)
+}

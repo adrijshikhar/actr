@@ -1434,3 +1434,92 @@ func TestWebCmd_YAMLPortZeroPrecedence(t *testing.T) {
 		assert.Equal(t, service.DefaultWebPort, norm.Port)
 	})
 }
+
+func TestWebCmd_HistoryAdapterSearchWorkflowCaseInsensitiveAndCancelled(t *testing.T) {
+	tmpDir := t.TempDir()
+	store, err := history.NewSQLiteStore(filepath.Join(tmpDir, "history.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	base := time.Now().UTC().Add(-10 * time.Minute)
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-wf-1",
+		Name:      "linux-build",
+		Workflow:  "Nightly Release Workflow",
+		Repo:      "owner/actr",
+		Status:    monitor.StatusCancelled,
+		StartedAt: base,
+	}))
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-wf-2",
+		Name:      "macos-test",
+		Workflow:  "CI_50%_Matrix",
+		Repo:      "owner/actr",
+		Status:    monitor.StatusFailed,
+		StartedAt: base.Add(time.Minute),
+	}))
+
+	adapter := newHistoryRunStoreAdapter(store, nil)
+	ctx := context.Background()
+
+	// Matches workflow case-insensitively
+	runs, total, err := adapter.GetRuns(ctx, 25, 0, "", "", "nightly release")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "run-wf-1", runs[0].ID)
+
+	// Escapes SQL LIKE wildcards
+	runs, total, err = adapter.GetRuns(ctx, 25, 0, "", "", "50%")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "run-wf-2", runs[0].ID)
+
+	// Filters by cancelled without matching failed
+	runs, total, err = adapter.GetRuns(ctx, 25, 0, "", "cancelled", "")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, monitor.StatusCancelled, runs[0].Status)
+}
+
+func TestWebCmd_ResolveMaxConcurrentJobsAndMonitorUptime(t *testing.T) {
+	// Multi-repo supervisor defaults to 2
+	multiDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(multiDir, "config.yaml"), []byte("version: \"1\"\nrepos:\n  a:\n    url: https://github.com/o/a\n"), 0o600))
+	assert.Equal(t, 2, resolveMaxConcurrentJobsForDir(multiDir))
+
+	// Explicit multi-repo limit
+	require.NoError(t, os.WriteFile(filepath.Join(multiDir, "config.yaml"), []byte("version: \"1\"\nglobal:\n  max_concurrent_jobs: 5\nrepos:\n  a:\n    url: https://github.com/o/a\n"), 0o600))
+	assert.Equal(t, 5, resolveMaxConcurrentJobsForDir(multiDir))
+
+	// Single runner defaults to 1
+	singleDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(singleDir, ".runner"), []byte(`{"agentName":"r1"}`), 0o600))
+	assert.Equal(t, 1, resolveMaxConcurrentJobsForDir(singleDir))
+
+	// Demo runners capacity matches demoMaxConcurrentJobs()
+	runners, err := (&demoRunnerProvider{}).GetRunners(context.Background())
+	require.NoError(t, err)
+	var sumCap int
+	for _, r := range runners {
+		sumCap += r.MaxConcurrency
+	}
+	assert.Equal(t, sumCap, demoMaxConcurrentJobs())
+
+	// monitorClientAdapter implements web.UptimeProvider and returns daemon uptime from monitor.Server
+	sockDir, err := os.MkdirTemp("", "actr-web-mon-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "mon.sock")
+	monSrv := monitor.NewServer(sockPath, "test")
+	require.NoError(t, monSrv.Start())
+	defer func() { _ = monSrv.Stop() }()
+
+	adapter := &monitorClientAdapter{client: monitor.NewClient(sockPath)}
+	var upProv web.UptimeProvider = adapter
+	up, err := upProv.GetUptime(context.Background())
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, up, int64(0))
+}

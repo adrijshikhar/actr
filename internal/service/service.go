@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
 )
@@ -22,6 +24,29 @@ const (
 	// DefaultWebPort is the default TCP port for the managed web service.
 	DefaultWebPort = 18490
 )
+
+var (
+	// defaultStopTimeout allows up to 30s for supervisor/daemon graceful drain on Stop().
+	defaultStopTimeout = 30 * time.Second
+	stopPollInterval   = 250 * time.Millisecond
+)
+
+func waitForServiceStop(ctx context.Context, statusFn func() (string, error)) error {
+	for {
+		status, err := statusFn()
+		if err == nil && status != "running" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			if err != nil {
+				return fmt.Errorf("wait for service stop: %w (last status error: %w)", ctx.Err(), err)
+			}
+			return fmt.Errorf("service still %q after stop timeout: %w", status, ctx.Err())
+		case <-time.After(stopPollInterval):
+		}
+	}
+}
 
 // WebOptions configures the managed actr web dashboard service.
 // Authentication tokens are intentionally excluded from service manifests so
@@ -190,6 +215,9 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
 }
 
 // GenerateDarwinPlist generates a launchd property list XML string for the macOS runner service.
+// Note: launchd owns the StandardOutPath/StandardErrorPath file descriptors directly and has no
+// native log-size cap directive; rotating daemon.log without breaking launchd FD ownership is
+// intentionally left to external log management (unlike Termux runit, which uses svlogd).
 func GenerateDarwinPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr",

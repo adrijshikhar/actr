@@ -463,3 +463,52 @@ func TestDarwin_StrictExitCodeAndOutputPairing(t *testing.T) {
 		}
 	})
 }
+
+func TestDarwinStop_GracefulWaitTimeoutAndPolling(t *testing.T) {
+	if defaultStopTimeout < 30*time.Second {
+		t.Fatalf("expected defaultStopTimeout >= 30s to allow 30s daemon drain, got %s", defaultStopTimeout)
+	}
+
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	origStopTimeout := defaultStopTimeout
+	origPollInterval := stopPollInterval
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+		defaultStopTimeout = origStopTimeout
+		stopPollInterval = origPollInterval
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+	if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	defaultStopTimeout = 500 * time.Millisecond
+	stopPollInterval = 15 * time.Millisecond
+
+	listCalls := 0
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "unload" {
+			return exec.CommandContext(ctx, "true")
+		}
+		if len(args) > 0 && args[0] == "list" {
+			listCalls++
+			if listCalls < 3 {
+				return exec.CommandContext(ctx, "echo", "{\n\t\"PID\" = 4242;\n\t\"Label\" = \"com.github.actr\";\n}")
+			}
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Could not find service" >&2; exit 113`)
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+
+	if err := Stop(); err != nil {
+		t.Fatalf("expected Stop() to poll until service stopped, got: %v", err)
+	}
+	if listCalls < 3 {
+		t.Fatalf("expected Stop() to poll launchctl list at least 3 times, got %d", listCalls)
+	}
+}

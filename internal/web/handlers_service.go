@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"path/filepath"
 	"sync"
 
 	"github.com/adrijshikhar/actr/internal/logger"
@@ -11,7 +12,8 @@ import (
 var serviceMu sync.Mutex
 
 type serviceStatusResponse struct {
-	Status string `json:"status"`
+	Status       string `json:"status"`
+	DaemonSocket string `json:"daemon_socket,omitempty"`
 }
 
 type serviceActionResponse struct {
@@ -58,12 +60,18 @@ func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	daemonSocket := s.cfg.DaemonSocket
+	if daemonSocket == "" && !s.cfg.DemoMode && s.cfg.ConfigDir != "" {
+		daemonSocket = filepath.Join(s.cfg.ConfigDir, "daemon.sock")
+	}
+
 	writeJSON(w, http.StatusOK, serviceStatusResponse{
-		Status: status,
+		Status:       status,
+		DaemonSocket: daemonSocket,
 	})
 }
 
-// handleServiceStart starts the actr background daemon service.
+// handleServiceStart starts the actr background daemon service and queries its actual post-start state.
 // Uses DaemonController if configured, otherwise falls back to s.serviceStartFn (defaulting to service.Start()).
 func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLocalOrigin(w, r) {
@@ -78,12 +86,22 @@ func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	status, err := s.serviceStatus()
+	if err != nil {
+		logger.Error("web: failed to get service status after start", "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to get service status")
+		return
+	}
+	if status == "" {
+		status = "started"
+	}
+
 	writeJSON(w, http.StatusOK, serviceActionResponse{
-		Status: "started",
+		Status: status,
 	})
 }
 
-// handleServiceStop stops the actr background daemon service.
+// handleServiceStop stops the actr background daemon service and queries its actual post-stop state.
 // Uses DaemonController if configured, otherwise falls back to s.serviceStopFn (defaulting to service.Stop()).
 func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLocalOrigin(w, r) {
@@ -98,7 +116,17 @@ func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	status, err := s.serviceStatus()
+	if err != nil {
+		logger.Error("web: failed to get service status after stop", "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to get service status")
+		return
+	}
+	if status == "" {
+		status = "stopped"
+	}
+
 	writeJSON(w, http.StatusOK, serviceActionResponse{
-		Status: "stopped",
+		Status: status,
 	})
 }

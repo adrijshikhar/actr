@@ -14,6 +14,7 @@ const (
 	StatusRunning     StepStatus = "running"
 	StatusSuccess     StepStatus = "success"
 	StatusFailed      StepStatus = "failed"
+	StatusCancelled   StepStatus = "cancelled"
 	StatusSkipped     StepStatus = "skipped"
 	StatusInterrupted StepStatus = "interrupted"
 )
@@ -140,6 +141,7 @@ type SupervisorStatus struct {
 
 type Snapshot struct {
 	RunnerName       string              `json:"runner_name"`
+	UptimeSeconds    int64               `json:"uptime_seconds,omitempty"`
 	SupervisorStatus *SupervisorStatus   `json:"supervisor_status,omitempty"`
 	ActiveJobs       []*JobInfo          `json:"active_jobs"`
 	RecentJobs       []*JobInfo          `json:"recent_jobs"`

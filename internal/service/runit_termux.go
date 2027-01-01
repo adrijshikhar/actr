@@ -182,7 +182,7 @@ func termuxStartService(svBase string, execFn termuxExecFunc, svcName string) er
 }
 
 func termuxStopService(svBase string, execFn termuxExecFunc, svcName string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
 	out, err := termuxSVCommand(ctx, svBase, execFn, "down", svcName)
 	if ctxErr := ctx.Err(); ctxErr != nil {

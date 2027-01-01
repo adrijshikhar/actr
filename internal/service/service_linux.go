@@ -171,11 +171,15 @@ func stopLinuxContext(ctx context.Context, unitName string) (string, error) {
 	return outStr, nil
 }
 
-func stopLinux(unitName string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
+func stopLinux(unitName string, pathFn func() (string, error)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
-	_, err := stopLinuxContext(ctx, unitName)
-	return err
+	if _, err := stopLinuxContext(ctx, unitName); err != nil {
+		return err
+	}
+	return waitForServiceStop(ctx, func() (string, error) {
+		return statusLinux(unitName, pathFn)
+	})
 }
 
 func uninstallLinux(unitName string, pathFn func() (string, error)) error {
@@ -266,9 +270,9 @@ func Start() error {
 	return startLinux(ServiceUnitName)
 }
 
-// Stop stops the runner systemd service.
+// Stop stops the runner systemd service and waits up to defaultStopTimeout for drain.
 func Stop() error {
-	return stopLinux(ServiceUnitName)
+	return stopLinux(ServiceUnitName, unitPathFunc)
 }
 
 // Uninstall stops, disables, and removes the runner systemd unit file.
@@ -303,9 +307,9 @@ func StartWeb() error {
 	return startLinux(WebServiceUnitName)
 }
 
-// StopWeb stops the web dashboard systemd service.
+// StopWeb stops the web dashboard systemd service and waits up to defaultStopTimeout for drain.
 func StopWeb() error {
-	return stopLinux(WebServiceUnitName)
+	return stopLinux(WebServiceUnitName, webUnitPathFunc)
 }
 
 // UninstallWeb stops, disables, and removes the web dashboard systemd unit file.

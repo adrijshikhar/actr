@@ -209,11 +209,15 @@ func stopLaunchdContext(ctx context.Context, pathFn func() (string, error)) (str
 	return outStr, nil
 }
 
-func stopLaunchd(pathFn func() (string, error)) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
+func stopLaunchd(label string, pathFn func() (string, error)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
-	_, err := stopLaunchdContext(ctx, pathFn)
-	return err
+	if _, err := stopLaunchdContext(ctx, pathFn); err != nil {
+		return err
+	}
+	return waitForServiceStop(ctx, func() (string, error) {
+		return statusLaunchd(label, pathFn)
+	})
 }
 
 func uninstallLaunchd(label string, pathFn func() (string, error)) error {
@@ -265,9 +269,9 @@ func Start() error {
 	return startLaunchd(plistPathFunc)
 }
 
-// Stop unloads the runner launchd agent.
+// Stop unloads the runner launchd agent and waits up to defaultStopTimeout for drain.
 func Stop() error {
-	return stopLaunchd(plistPathFunc)
+	return stopLaunchd(ServiceLabel, plistPathFunc)
 }
 
 // Uninstall unloads and removes the runner launchd plist.
@@ -306,9 +310,9 @@ func StartWeb() error {
 	return startLaunchd(webPlistPathFunc)
 }
 
-// StopWeb unloads the web dashboard launchd agent.
+// StopWeb unloads the web dashboard launchd agent and waits up to defaultStopTimeout for drain.
 func StopWeb() error {
-	return stopLaunchd(webPlistPathFunc)
+	return stopLaunchd(WebServiceLabel, webPlistPathFunc)
 }
 
 // UninstallWeb unloads and removes the web dashboard launchd plist.

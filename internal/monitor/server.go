@@ -18,6 +18,7 @@ import (
 type Server struct {
 	sockPath   string
 	runnerName string
+	startedAt  time.Time
 	listener   net.Listener
 	httpServer *http.Server
 
@@ -60,6 +61,7 @@ func NewServer(sockPath string, runnerName string) *Server {
 	return &Server{
 		sockPath:             sockPath,
 		runnerName:           runnerName,
+		startedAt:            time.Now().UTC(),
 		jobs:                 make(map[string]*JobInfo),
 		recentJobs:           make([]*JobInfo, 0),
 		activeJobs:           make([]*JobInfo, 0),
@@ -408,6 +410,9 @@ func (s *Server) sortRecentJobsLocked() {
 // Start opens the Unix domain socket, applies permission 0600,
 // and starts serving HTTP requests.
 func (s *Server) Start() error {
+	s.mu.Lock()
+	s.startedAt = time.Now().UTC()
+	s.mu.Unlock()
 	s.hydrateFromStore()
 
 	dir := filepath.Dir(s.sockPath)
@@ -597,8 +602,17 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		statusCopy = &cp
 	}
 
+	var uptimeSeconds int64
+	if !s.startedAt.IsZero() {
+		uptimeSeconds = int64(time.Since(s.startedAt).Seconds())
+		if uptimeSeconds < 0 {
+			uptimeSeconds = 0
+		}
+	}
+
 	snap := Snapshot{
 		RunnerName:       s.runnerName,
+		UptimeSeconds:    uptimeSeconds,
 		SupervisorStatus: statusCopy,
 		ActiveJobs:       activeJobsCopy,
 		RecentJobs:       recentJobsCopy,

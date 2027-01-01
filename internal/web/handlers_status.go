@@ -12,26 +12,43 @@ import (
 
 // StatusResponse represents the system status payload returned by GET /api/status.
 type StatusResponse struct {
-	Version         string  `json:"version"`
-	DaemonConnected bool    `json:"daemon_connected"`
-	ActiveJobs      int     `json:"active_jobs"`
-	QueuedJobs      int     `json:"queued_jobs"`
-	TotalRunners    int     `json:"total_runners"`
-	HostCPU         float64 `json:"host_cpu"`
-	HostMemUsed     uint64  `json:"host_mem_used"`
-	HostMemTotal    uint64  `json:"host_mem_total"`
-	UptimeSeconds   int64   `json:"uptime_seconds"`
+	Version           string  `json:"version"`
+	DaemonConnected   bool    `json:"daemon_connected"`
+	ActiveJobs        int     `json:"active_jobs"`
+	QueuedJobs        int     `json:"queued_jobs"`
+	TotalRunners      int     `json:"total_runners"`
+	MaxConcurrentJobs int     `json:"max_concurrent_jobs,omitempty"`
+	HostCPU           float64 `json:"host_cpu"`
+	HostMemUsed       uint64  `json:"host_mem_used"`
+	HostMemTotal      uint64  `json:"host_mem_total"`
+	UptimeSeconds     int64   `json:"uptime_seconds"`
+}
+
+func (s *Server) resolveUptimeProvider() UptimeProvider {
+	if s.cfg.UptimeProvider != nil {
+		return s.cfg.UptimeProvider
+	}
+	if up, ok := s.cfg.MetricsProvider.(UptimeProvider); ok && up != nil {
+		return up
+	}
+	if up, ok := s.cfg.DaemonController.(UptimeProvider); ok && up != nil {
+		return up
+	}
+	return nil
 }
 
 // handleStatus returns the current application, daemon, and host status in JSON.
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	resp := StatusResponse{
-		Version:       s.cfg.Version,
-		UptimeSeconds: int64(time.Since(s.startTime).Seconds()),
+		Version:           s.cfg.Version,
+		MaxConcurrentJobs: s.cfg.MaxConcurrentJobs,
 	}
 
 	if resp.Version == "" {
 		resp.Version = "dev"
+	}
+	if resp.MaxConcurrentJobs <= 0 && s.cfg.ConfigDir != "" {
+		resp.MaxConcurrentJobs = resolveMaxConcurrentJobsFromDir(s.cfg.ConfigDir)
 	}
 
 	// Query daemon controller if available
@@ -49,6 +66,24 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		checkCtx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		if _, err := s.cfg.MetricsProvider.GetCurrentMetrics(checkCtx); err == nil {
 			resp.DaemonConnected = true
+		}
+		cancel()
+	}
+
+	uptimeProv := s.resolveUptimeProvider()
+	if !resp.DaemonConnected && s.cfg.DaemonController == nil && uptimeProv != nil {
+		checkCtx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		if up, err := uptimeProv.GetUptime(checkCtx); err == nil {
+			resp.DaemonConnected = true
+			if up > 0 {
+				resp.UptimeSeconds = up
+			}
+		}
+		cancel()
+	} else if resp.DaemonConnected && uptimeProv != nil {
+		checkCtx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		if up, err := uptimeProv.GetUptime(checkCtx); err == nil && up > 0 {
+			resp.UptimeSeconds = up
 		}
 		cancel()
 	}

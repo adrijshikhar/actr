@@ -583,8 +583,13 @@ func (c *Coordinator) finishJobMonitoring(
 	if srv == nil {
 		return
 	}
-	finalStatus := monitor.StatusSuccess
-	if conclusion != "success" {
+	var finalStatus monitor.StepStatus
+	switch strings.ToLower(strings.TrimSpace(conclusion)) {
+	case "success":
+		finalStatus = monitor.StatusSuccess
+	case "cancelled", "canceled":
+		finalStatus = monitor.StatusCancelled
+	default:
 		finalStatus = monitor.StatusFailed
 	}
 	srv.Publish(monitor.Event{
@@ -1065,6 +1070,16 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	ws, err := c.prepareJobWorkspace(ctx, d, job, meta, runServiceURL, cfg.defaultRepo, cfg.runnerName, cfg.limits)
 	if err != nil {
+		if ctx.Err() != nil {
+			conclusion = "cancelled"
+			return &protocol.CompleteJobRequest{
+				PlanID:      job.PlanID,
+				JobID:       meta.jobID,
+				Conclusion:  "cancelled",
+				Outputs:     make(map[string]string),
+				StepResults: make([]protocol.StepResult, 0),
+			}, err
+		}
 		conclusion = "failure"
 		return newFailedCompleteJobRequest(job), err
 	}
@@ -1422,16 +1437,22 @@ func (c *Coordinator) executeWithStreams(ctx context.Context, jobID, stepID, ste
 		}
 		c.NotifyStepFinish(jobID, stepID, stepDisplayName, monitor.StatusSuccess, exitCode)
 	} else {
+		stepStatus := monitor.StatusFailed
+		stepOutcome := "failed"
+		if ctx.Err() != nil {
+			stepStatus = monitor.StatusCancelled
+			stepOutcome = "cancelled"
+		}
 		if tracer != nil {
 			if stepSpan != nil {
 				if stepErr != nil {
 					tracer.RecordSpanError(stepSpan, stepErr)
 				}
-				tracer.FinishStepSpan(stepSpan, exitCode, "failed")
+				tracer.FinishStepSpan(stepSpan, exitCode, stepOutcome)
 			}
-			tracer.RecordStepCompletion(ctx, stepID, stepDisplayName, "failed", exitCode, durationSec)
+			tracer.RecordStepCompletion(ctx, stepID, stepDisplayName, stepOutcome, exitCode, durationSec)
 		}
-		c.NotifyStepFinish(jobID, stepID, stepDisplayName, monitor.StatusFailed, exitCode)
+		c.NotifyStepFinish(jobID, stepID, stepDisplayName, stepStatus, exitCode)
 	}
 
 	return res, duration, stepErr
