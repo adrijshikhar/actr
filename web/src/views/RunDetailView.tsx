@@ -93,11 +93,14 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   const detail = useRunDetail(runId, isPhone);
 
   useEffect(() => {
-    refreshHandlerRef.current = detail.loadRunData;
-    return () => {
-      if (refreshHandlerRef.current === detail.loadRunData) refreshHandlerRef.current = null;
+    const refresh = async () => {
+      await Promise.all([detail.loadRunData(), detail.stepLogs.refresh()]);
     };
-  }, [refreshHandlerRef, detail.loadRunData]);
+    refreshHandlerRef.current = refresh;
+    return () => {
+      if (refreshHandlerRef.current === refresh) refreshHandlerRef.current = null;
+    };
+  }, [refreshHandlerRef, detail.loadRunData, detail.stepLogs.refresh]);
 
   if (!runId) return <NoRunSelected isPhone={isPhone} onBack={onBack} />;
 

@@ -56,5 +56,7 @@ export function useStepLogs(runId: string | null, stepId: string | null, finishe
       return { ...prev, lines: lines.slice(-prev.limit), truncated: prev.truncated || lines.length > prev.limit };
     });
   }, []);
-  return { current, append, loadMore: () => load(MAX_LOG_LIMIT, true) };
+  const limit = current?.limit ?? DEFAULT_LOG_LIMIT;
+  const refresh = useCallback(() => load(limit, false), [load, limit]);
+  return { current, append, refresh, loadMore: () => load(MAX_LOG_LIMIT, true) };
 }
