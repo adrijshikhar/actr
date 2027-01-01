@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/adrijshikhar/actr/compare/v0.4.1...v0.5.0) (2027-01-01)
+
+
+### Features
+
+* **docs:** document runner/web service commands and global.web config ([#37](https://github.com/adrijshikhar/actr/issues/37)) ([80300eb](https://github.com/adrijshikhar/actr/commit/80300eb1d7ab703139048428b16d03b9b08c341a))
+
 ## [0.4.1](https://github.com/adrijshikhar/actr/compare/v0.4.0...v0.4.1) (2027-01-01)
 
 
