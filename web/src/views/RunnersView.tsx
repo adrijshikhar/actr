@@ -1,15 +1,18 @@
 import * as React from 'react';
-import { Server } from 'lucide-react';
 import { Card, RunnerCard } from '@/components/ui/card';
 import { EmptyState, SkeletonCard } from '@/components/ui/empty-state';
 import type { RunnerInfo } from '@/lib/api';
 import { calculateSlotSummary } from '@/lib/slots';
+import { useIsPhone } from '@/context/useToastController';
+import { resolveDaemonRunning } from './dashboard/dashboardUtils';
+import { RunnerLogPanel } from './runners/RunnerLogPanel';
 import { useOptionalAppContext } from './runners/useOptionalAppContext';
 
 export interface RunnersViewProps {
   runners: RunnerInfo[];
-  onRefresh: () => void;
+  onRefresh: () => void | Promise<void>;
   isLoading?: boolean;
+  isUnauthorized?: boolean;
 }
 
 function mapRunnerToCardProps(runner: RunnerInfo) {
@@ -29,7 +32,7 @@ function mapRunnerToCardProps(runner: RunnerInfo) {
 
 function useRegisterRefresh(
   ref: React.MutableRefObject<(() => void | Promise<void>) | null> | undefined,
-  onRefresh: () => void
+  onRefresh: () => void | Promise<void>
 ) {
   React.useEffect(() => {
     if (!ref) return;
@@ -51,32 +54,60 @@ function RunnersSkeletonGrid() {
   );
 }
 
-/**
- * Displays configured runners and slot utilization.
- * Runner log panel is omitted because the /api/runner-events backend endpoint is not yet implemented.
- */
-export function RunnersView({ runners = [], onRefresh, isLoading }: RunnersViewProps) {
+export function RunnersView({
+  runners = [],
+  onRefresh,
+  isLoading,
+  isUnauthorized,
+}: RunnersViewProps) {
   const ctx = useOptionalAppContext();
+  const unauthorized = isUnauthorized ?? ctx?.isUnauthorized ?? false;
   const loading = isLoading ?? (ctx?.isLoading && runners.length === 0) ?? false;
-  useRegisterRefresh(ctx?.refreshHandlerRef, onRefresh);
+  const phone = useIsPhone();
+  const refreshLogRef = React.useRef<(() => void) | null>(null);
+  const refresh = React.useCallback(() => {
+    refreshLogRef.current?.();
+    return onRefresh();
+  }, [onRefresh]);
+  useRegisterRefresh(ctx?.refreshHandlerRef, refresh);
 
+  if (unauthorized) {
+    return (
+      <Card className="flex min-h-[230px] items-center justify-center p-6 text-[13px] leading-[20px] text-actr-muted-text">
+        —
+      </Card>
+    );
+  }
+  const names = [...new Set(runners.map(({ name }) => name).filter((name) => name && name !== 'daemon'))];
+  return (
+    <div className="flex h-full flex-col gap-4">
+      <RunnerCards runners={runners} loading={loading} context={ctx} />
+      <RunnerLogPanel runners={names} daemonRunning={resolveDaemonRunning(ctx?.status ?? null, ctx?.serviceStatus ?? null)}
+        timeMode={ctx?.logTimes ?? 'utc'} phone={phone} refreshRef={refreshLogRef} />
+    </div>
+  );
+}
+
+function RunnerCards({ runners, loading, context }: {
+  runners: RunnerInfo[];
+  loading: boolean;
+  context: ReturnType<typeof useOptionalAppContext>;
+}) {
   if (loading && runners.length === 0) return <RunnersSkeletonGrid />;
   if (runners.length === 0) {
     return (
-      <Card className="p-0">
+      <Card className="shrink-0 p-0">
         <EmptyState
-          icon={<Server className="h-10 w-10 stroke-[1.5]" />}
           title="No runners configured"
           description="Configure runners in your actr config file and start the daemon to execute jobs."
         />
       </Card>
     );
   }
-
-  const summary = calculateSlotSummary(runners, ctx?.status?.max_concurrent_jobs, ctx?.status?.active_jobs);
+  const summary = calculateSlotSummary(runners, context?.status?.max_concurrent_jobs, context?.status?.active_jobs);
   return (
-    <div className="space-y-4">
-      <Card className="flex min-h-[46px] flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+    <>
+      <Card className="flex min-h-[46px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
         <span className="text-[13px] leading-[20px] font-medium text-actr-heading tabular-nums">
           {summary.usedSlots} of {summary.totalSlots} slots in use
         </span>
@@ -84,11 +115,11 @@ export function RunnersView({ runners = [], onRefresh, isLoading }: RunnersViewP
           {summary.busyRunners} busy · {summary.idleRunners} idle
         </span>
       </Card>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-3">
+      <div className="grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-3">
         {runners.map((runner, idx) => (
           <RunnerCard key={`${runner.name}-${runner.repo}-${idx}`} {...mapRunnerToCardProps(runner)} />
         ))}
       </div>
-    </div>
+    </>
   );
 }
