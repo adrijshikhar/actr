@@ -24,6 +24,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/adrijshikhar/actr/internal/vault"
 )
 
@@ -116,16 +117,19 @@ type ServerConfig struct {
 
 // Server represents the web dashboard HTTP server.
 type Server struct {
-	cfg          ServerConfig
-	mux          *http.ServeMux
-	httpServer   *http.Server
-	listener     net.Listener
-	startTime    time.Time
-	mu           sync.Mutex
-	stopCh       chan struct{}
-	stopOnce     sync.Once
-	closed       bool
-	shutdownDone chan struct{}
+	cfg             ServerConfig
+	mux             *http.ServeMux
+	httpServer      *http.Server
+	listener        net.Listener
+	startTime       time.Time
+	mu              sync.Mutex
+	stopCh          chan struct{}
+	stopOnce        sync.Once
+	closed          bool
+	shutdownDone    chan struct{}
+	serviceStatusFn func() (string, error)
+	serviceStartFn  func() error
+	serviceStopFn   func() error
 }
 
 // Compile-time interface verification
@@ -209,11 +213,14 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 
 	s := &Server{
-		cfg:          cfg,
-		mux:          http.NewServeMux(),
-		startTime:    time.Now(),
-		stopCh:       make(chan struct{}),
-		shutdownDone: make(chan struct{}),
+		cfg:             cfg,
+		mux:             http.NewServeMux(),
+		startTime:       time.Now(),
+		stopCh:          make(chan struct{}),
+		shutdownDone:    make(chan struct{}),
+		serviceStatusFn: service.Status,
+		serviceStartFn:  service.Start,
+		serviceStopFn:   service.Stop,
 	}
 
 	s.routes()
