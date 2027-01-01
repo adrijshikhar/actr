@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/adrijshikhar/actr/compare/v0.4.0...v0.4.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **driver:** route Termux execve via linker64 and validate shebang interpreters ([#34](https://github.com/adrijshikhar/actr/issues/34)) ([1155385](https://github.com/adrijshikhar/actr/commit/1155385e7ea4a1103712273db08dbec9be0b4595))
+
 ## [0.4.0](https://github.com/adrijshikhar/actr/compare/v0.3.3...v0.4.0) (2027-01-01)
 
 
