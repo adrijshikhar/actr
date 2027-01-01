@@ -878,6 +878,65 @@ func (s *SQLiteStore) GetStepLogsTail(jobID, stepID string, maxLines int) ([]str
 	return logs, nil
 }
 
+// GetStepLogsRange returns a bounded slice of step log lines starting at offset (0-indexed)
+// along with the total line count for that step. When limit <= 0, all remaining lines are returned.
+func (s *SQLiteStore) GetStepLogsRange(jobID, stepID string, offset, limit int) ([]string, int, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM step_logs WHERE run_id = ? AND step_id = ?", jobID, stepID).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count step logs: %w", err)
+	}
+	if total == 0 || offset >= total {
+		return []string{}, total, nil
+	}
+
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if limit > 0 {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT log_line FROM step_logs
+			WHERE run_id = ? AND step_id = ?
+			ORDER BY line_num ASC
+			LIMIT ? OFFSET ?
+		`, jobID, stepID, limit, offset)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT log_line FROM step_logs
+			WHERE run_id = ? AND step_id = ?
+			ORDER BY line_num ASC
+			LIMIT -1 OFFSET ?
+		`, jobID, stepID, offset)
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("query step logs range: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	logs := make([]string, 0)
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return nil, 0, fmt.Errorf("scan step log range: %w", err)
+		}
+		logs = append(logs, line)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate step logs range: %w", err)
+	}
+
+	return logs, total, nil
+}
+
 // AppendStepLog appends a single log line (satisfies LogStore interface).
 func (s *SQLiteStore) AppendStepLog(jobID, stepID, line string) error {
 	return s.AppendStepLogs(jobID, stepID, []string{line})

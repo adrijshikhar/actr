@@ -472,7 +472,8 @@ func (sw *StepWriter) Write(p []byte) (n int, err error) {
 			break
 		}
 
-		if sw.buf.Len()+idx > maxLineBufferBytes {
+		limit := sw.effectiveLineBufferLimitLocked()
+		if sw.buf.Len()+idx > limit {
 			sw.writePartialBounded(p[:idx])
 			if sw.buf.Len() > 0 {
 				line := sw.buf.String()
@@ -491,9 +492,20 @@ func (sw *StepWriter) Write(p []byte) (n int, err error) {
 	return n, nil
 }
 
+func (sw *StepWriter) effectiveLineBufferLimitLocked() int {
+	if m := sw.ensureMaskerLocked(); m != nil {
+		if maxLen := m.MaxMaskLen(); maxLen > 1 {
+			if needed := (maxLen - 1) + 4096; needed > maxLineBufferBytes {
+				return needed
+			}
+		}
+	}
+	return maxLineBufferBytes
+}
+
 func (sw *StepWriter) writePartialBounded(p []byte) {
 	for len(p) > 0 {
-		avail := maxLineBufferBytes - sw.buf.Len()
+		avail := sw.effectiveLineBufferLimitLocked() - sw.buf.Len()
 		if avail <= 0 {
 			sw.flushBoundedChunk()
 			continue
@@ -518,9 +530,6 @@ func (sw *StepWriter) flushBoundedChunk() {
 	if m != nil {
 		if maxLen := m.MaxMaskLen(); maxLen > 1 {
 			overlap = maxLen - 1
-			if overlap > maxLineBufferBytes/2 {
-				overlap = maxLineBufferBytes / 2
-			}
 		}
 	}
 	splitLimit := len(data) - overlap

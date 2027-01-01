@@ -515,4 +515,61 @@ func TestStepWriter_MasksSecretAcrossBoundedChunkBoundary(t *testing.T) {
 		assert.NotEmpty(t, chunks)
 		assert.NotContains(t, strings.Join(chunks, ""), "aba")
 	})
+
+	t.Run("exact codex repro 600KB secret spanning 1 MiB boundary", func(t *testing.T) {
+		secret := strings.Repeat("S", 300000) + strings.Repeat("T", 300000)
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask(secret)
+
+		payload := strings.Repeat("p", 500000) + secret + "\n"
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.NotContains(t, joined, secret[:1000])
+		assert.NotContains(t, joined, secret[len(secret)-1000:])
+		assert.Equal(t, strings.Repeat("p", 500000)+"***", joined)
+	})
+
+	t.Run("600KB secret with no newline forces multiple flushes safely", func(t *testing.T) {
+		secret := "HDR" + strings.Repeat("Q", 599994) + "FTR"
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask(secret)
+
+		payload := strings.Repeat("p", 500000) + secret + strings.Repeat("q", 600000)
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.NotContains(t, joined, "HDR"+strings.Repeat("Q", 50))
+		assert.NotContains(t, joined, strings.Repeat("Q", 50)+"FTR")
+		assert.Equal(t, strings.Repeat("p", 500000)+"***"+strings.Repeat("q", 600000), joined)
+	})
+
+	t.Run("secret larger than 1 MiB buffer masked cleanly", func(t *testing.T) {
+		secret := "BIG" + strings.Repeat("Z", maxLineBufferBytes+100000) + "END"
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask(secret)
+
+		payload := strings.Repeat("a", 50000) + secret + "tail\n"
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.NotContains(t, joined, "BIG"+strings.Repeat("Z", 50))
+		assert.NotContains(t, joined, strings.Repeat("Z", 50)+"END")
+		assert.Equal(t, strings.Repeat("a", 50000)+"***tail", joined)
+	})
 }

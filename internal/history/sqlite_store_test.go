@@ -567,3 +567,54 @@ func TestSQLiteStore_MigrationRepairsStaleLogTotalsWithoutVersionRow(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, int64(999), runLogBytes)
 }
+
+func TestGetStepLogsRange_SQLiteAndDisk(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "history.db"))
+		require.NoError(t, err)
+		defer func() { _ = store.Close() }()
+
+		require.NoError(t, store.StartRun(&monitor.JobInfo{ID: "r1", Name: "R1", Status: monitor.StatusRunning, StartedAt: time.Now()}, nil, "host"))
+		require.NoError(t, store.AppendStepLogs("r1", "s1", []string{"l0", "l1", "l2", "l3", "l4"}))
+
+		lines, total, err := store.GetStepLogsRange("r1", "s1", 1, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Equal(t, []string{"l1", "l2"}, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "s1", 5, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Empty(t, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "s1", 3, 0)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Equal(t, []string{"l3", "l4"}, lines)
+	})
+
+	t.Run("disk", func(t *testing.T) {
+		store, err := NewDiskStore(t.TempDir())
+		require.NoError(t, err)
+		defer func() { _ = store.Close() }()
+
+		for _, l := range []string{"d0", "d1", "d2", "d3", "d4"} {
+			require.NoError(t, store.AppendStepLog("r1", "s1", l))
+		}
+
+		lines, total, err := store.GetStepLogsRange("r1", "s1", 2, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Equal(t, []string{"d2", "d3"}, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "s1", 10, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Empty(t, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "missing", 0, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 0, total)
+		assert.Empty(t, lines)
+	})
+}

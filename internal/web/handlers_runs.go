@@ -268,11 +268,53 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 				rawLogs = append(rawLogs, chunks[i]...)
 			}
 		} else {
+			ranger, hasRanger := s.cfg.RunStore.(StepLogsRanger)
 			seen := 0
 			for _, st := range steps {
 				if st == nil {
 					continue
 				}
+				if hasRanger {
+					stepOffset := 0
+					if seen < offset {
+						stepOffset = offset - seen
+					}
+					need := maxLines - len(rawLogs)
+					queryLimit := need + 1
+					if need == 0 {
+						queryLimit = 1
+					}
+					lines, total, err := ranger.GetStepLogsRange(r.Context(), id, st.ID, stepOffset, queryLimit)
+					if err != nil {
+						logger.Error("web: failed to get step logs range", "run_id", id, "step_id", st.ID, "error", err)
+						writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
+						return
+					}
+					if total == 0 {
+						continue
+					}
+					if seen+total <= offset {
+						seen += total
+						continue
+					}
+					if need == 0 {
+						if len(lines) > 0 {
+							truncated = true
+							break
+						}
+						seen += total
+						continue
+					}
+					if len(lines) > need {
+						rawLogs = append(rawLogs, lines[:need]...)
+						truncated = true
+						break
+					}
+					rawLogs = append(rawLogs, lines...)
+					seen += total
+					continue
+				}
+
 				lines, err := s.cfg.RunStore.GetStepLogs(r.Context(), id, st.ID)
 				if err != nil {
 					logger.Error("web: failed to get step logs", "run_id", id, "step_id", st.ID, "error", err)

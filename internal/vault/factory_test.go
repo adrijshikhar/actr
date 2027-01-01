@@ -253,6 +253,34 @@ func TestLoadOrCreateDefaultVaultKey(t *testing.T) {
 	assert.False(t, created3)
 }
 
+func TestLoadOrCreateDefaultVaultKey_ConcurrentSameKey(t *testing.T) {
+	dir := t.TempDir()
+	const callers = 8
+	keys := make([][]byte, callers)
+	created := make([]bool, callers)
+	errs := make([]error, callers)
+
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			keys[idx], created[idx], errs[idx] = loadOrCreateDefaultVaultKey(dir)
+		}(i)
+	}
+	wg.Wait()
+
+	createdCount := 0
+	for i := 0; i < callers; i++ {
+		require.NoError(t, errs[i])
+		assert.Equal(t, keys[0], keys[i], "all concurrent callers must observe the same vault.key")
+		if created[i] {
+			createdCount++
+		}
+	}
+	assert.Equal(t, 1, createdCount, "exactly one concurrent caller must report created=true")
+}
+
 func TestMigrateLegacyDefaultVault_RemovesKeyOnSaveFailure(t *testing.T) {
 	dir := t.TempDir()
 	vaultPath := filepath.Join(dir, "vault.enc")

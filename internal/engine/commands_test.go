@@ -316,4 +316,20 @@ func TestParsePathFile_ExactLimitUnterminatedAccepted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, got, fullLines)
 	assert.Len(t, got[len(got)-1], rem)
+
+	// Single newline-free path line at exact maxCommandFileBytes must be accepted.
+	pSingle := filepath.Join(dir, "path-single-exact")
+	single := "/" + strings.Repeat("s", maxCommandFileBytes-1)
+	require.NoError(t, os.WriteFile(pSingle, []byte(single), 0o600))
+	gotSingle, err := ParsePathFile(pSingle)
+	require.NoError(t, err)
+	require.Len(t, gotSingle, 1)
+	assert.Len(t, gotSingle[0], maxCommandFileBytes)
+
+	// One byte over maxCommandFileBytes must still be rejected.
+	pOver := filepath.Join(dir, "path-single-over")
+	require.NoError(t, os.WriteFile(pOver, []byte(single+"x"), 0o600))
+	_, err = ParsePathFile(pOver)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds maximum size")
 }

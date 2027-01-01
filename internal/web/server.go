@@ -90,6 +90,11 @@ type StepLogsTailer interface {
 	GetStepLogsTail(ctx context.Context, runID, stepID string, maxLines int) ([]string, error)
 }
 
+// Optional RunStore extension for bounded range reads without loading entire large steps into memory.
+type StepLogsRanger interface {
+	GetStepLogsRange(ctx context.Context, runID, stepID string, offset, limit int) (lines []string, total int, err error)
+}
+
 // ServerConfig configures the Web Dashboard HTTP server.
 type ServerConfig struct {
 	Port             int

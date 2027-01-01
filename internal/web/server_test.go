@@ -1176,6 +1176,124 @@ func TestServer_RunLogs_TailAndPagination(t *testing.T) {
 	})
 }
 
+type mockRangeRunStore struct {
+	*mockRunStore
+	fullCalls  int
+	rangeCalls []string
+}
+
+func (m *mockRangeRunStore) GetStepLogs(ctx context.Context, runID, stepID string) ([]string, error) {
+	m.fullCalls++
+	return m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+}
+
+func (m *mockRangeRunStore) GetStepLogsRange(ctx context.Context, runID, stepID string, offset, limit int) ([]string, int, error) {
+	m.rangeCalls = append(m.rangeCalls, fmt.Sprintf("%s:%d:%d", stepID, offset, limit))
+	lines, err := m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+	if err != nil {
+		return nil, 0, err
+	}
+	total := len(lines)
+	if offset >= total {
+		return []string{}, total, nil
+	}
+	end := total
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	return lines[offset:end], total, nil
+}
+
+func TestServer_RunLogs_RangePagination(t *testing.T) {
+	steps := []*history.StepRecord{
+		{ID: "step-1", Number: 1, Name: "Step 1"},
+		{ID: "step-2", Number: 2, Name: "Step 2"},
+		{ID: "step-3", Number: 3, Name: "Step 3"},
+	}
+	run := &history.RunRecord{ID: "run-range-1", Steps: steps}
+	stepLogs := map[string][]string{
+		"step-1": {"s1-1", "s1-2"},
+		"step-2": {"s2-1", "s2-2", "s2-3"},
+		"step-3": {"s3-1", "s3-2"},
+	}
+
+	assertSliceEq := func(t *testing.T, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %v (len %d), want %v (len %d)", got, len(got), want, len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("index %d: got %q, want %q", i, got[i], want[i])
+			}
+		}
+	}
+
+	t.Run("non-tail default uses StepLogsRanger with zero full reads", func(t *testing.T) {
+		store := &mockRangeRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-range-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-range-1/logs?offset=2&max_lines=3", nil)
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s2-1", "s2-2", "s2-3"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true when step-3 has lines")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+		assertSliceEq(t, store.rangeCalls, []string{"step-1:2:4", "step-2:0:4", "step-3:0:1"})
+	})
+
+	t.Run("ranger empty trailing step does not falsely mark truncated", func(t *testing.T) {
+		twoSteps := []*history.StepRecord{
+			{ID: "step-1", Number: 1, Name: "Step 1"},
+			{ID: "step-2", Number: 2, Name: "Empty"},
+		}
+		r := &history.RunRecord{ID: "run-range-empty", Steps: twoSteps}
+		store := &mockRangeRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{r},
+				steps: map[string][]*history.StepRecord{"run-range-empty": twoSteps},
+				logs: map[string][]string{
+					"step-1": {"a", "b"},
+					"step-2": {},
+				},
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-range-empty/logs?max_lines=2", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"a", "b"})
+		if res.Truncated {
+			t.Fatalf("expected truncated=false when trailing step is empty")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+	})
+}
+
 type mockEventSubscriber struct {
 	eventsCh    chan monitor.Event
 	subscribeFn func(ctx context.Context) (<-chan monitor.Event, func(), error)

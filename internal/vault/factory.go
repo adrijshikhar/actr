@@ -139,7 +139,7 @@ func migrateLegacyDefaultVault(legacyFp *FileVaultProvider, defaultDir, vaultPat
 	err := withMigrateLock(defaultDir, func() error {
 		// Recheck after acquiring the lock: another process may have already migrated the vault.
 		if _, statErr := os.Stat(keyPath); statErr == nil {
-			existingKey, _, err := loadOrCreateDefaultVaultKey(defaultDir)
+			existingKey, _, err := loadOrCreateDefaultVaultKeyLocked(defaultDir)
 			if err != nil {
 				return fmt.Errorf("migrate legacy encrypted vault: %w", err)
 			}
@@ -153,7 +153,7 @@ func migrateLegacyDefaultVault(legacyFp *FileVaultProvider, defaultDir, vaultPat
 			return fmt.Errorf("stat vault key: %w", statErr)
 		}
 
-		newKey, created, err := loadOrCreateDefaultVaultKey(defaultDir)
+		newKey, created, err := loadOrCreateDefaultVaultKeyLocked(defaultDir)
 		if err != nil {
 			logger.Warn("failed to create vault key for legacy vault migration", "path", vaultPath, "error", err)
 			return fmt.Errorf("migrate legacy encrypted vault: %w", err)
@@ -206,6 +206,25 @@ func resolveFileVaultPassphrase(auth map[string]string) ([]byte, error) {
 }
 
 func loadOrCreateDefaultVaultKey(defaultDir string) ([]byte, bool, error) {
+	if defaultDir == "" {
+		return nil, false, errors.New("default vault directory is required when ACTR_VAULT_PASSPHRASE is not set")
+	}
+	var (
+		key     []byte
+		created bool
+	)
+	err := withMigrateLock(defaultDir, func() error {
+		var innerErr error
+		key, created, innerErr = loadOrCreateDefaultVaultKeyLocked(defaultDir)
+		return innerErr
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return key, created, nil
+}
+
+func loadOrCreateDefaultVaultKeyLocked(defaultDir string) ([]byte, bool, error) {
 	if defaultDir == "" {
 		return nil, false, errors.New("default vault directory is required when ACTR_VAULT_PASSPHRASE is not set")
 	}
@@ -265,18 +284,49 @@ func loadOrCreateDefaultVaultKey(defaultDir string) ([]byte, bool, error) {
 			}
 			return existing, false, nil
 		}
-		// If link failed (e.g. cross-device or not supported), try rename if keyPath doesn't exist
-		if _, statErr := os.Stat(keyPath); os.IsNotExist(statErr) {
-			if renameErr := os.Rename(tmpName, keyPath); renameErr != nil {
-				return nil, false, fmt.Errorf("rename default vault key file: %w", renameErr)
-			}
-			return key, true, nil
-		}
+		// If hard link failed for a reason other than already-exists (e.g., filesystem lacks
+		// hard-link support), fall back to atomic no-replace creation via O_CREATE|O_EXCL so a
+		// competing vault.key can never be overwritten.
 		existing, readErr := os.ReadFile(keyPath)
 		if readErr == nil && len(existing) > 0 {
 			return existing, false, nil
 		}
-		return nil, false, fmt.Errorf("create default vault key file: %w", err)
+		if readErr == nil {
+			return nil, false, fmt.Errorf("default vault key file %q is empty", keyPath)
+		}
+		if !errors.Is(readErr, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("read existing default vault key: %w", readErr)
+		}
+
+		exclFile, exclErr := os.OpenFile(keyPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if exclErr != nil {
+			if errors.Is(exclErr, os.ErrExist) {
+				existing, rErr := os.ReadFile(keyPath)
+				if rErr != nil {
+					return nil, false, fmt.Errorf("read existing default vault key: %w", rErr)
+				}
+				if len(existing) == 0 {
+					return nil, false, fmt.Errorf("default vault key file %q is empty", keyPath)
+				}
+				return existing, false, nil
+			}
+			return nil, false, fmt.Errorf("create default vault key file: %w (after link error: %w)", exclErr, err)
+		}
+		if _, wErr := exclFile.Write(key); wErr != nil {
+			_ = exclFile.Close()
+			_ = os.Remove(keyPath)
+			return nil, false, fmt.Errorf("write default vault key: %w", wErr)
+		}
+		if sErr := exclFile.Sync(); sErr != nil {
+			_ = exclFile.Close()
+			_ = os.Remove(keyPath)
+			return nil, false, fmt.Errorf("sync default vault key: %w", sErr)
+		}
+		if cErr := exclFile.Close(); cErr != nil {
+			_ = os.Remove(keyPath)
+			return nil, false, fmt.Errorf("close default vault key: %w", cErr)
+		}
+		return key, true, nil
 	}
 
 	return key, true, nil

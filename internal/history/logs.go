@@ -291,6 +291,51 @@ func (s *DiskStore) GetStepLogsTail(jobID, stepID string, maxLines int) ([]strin
 	return out, nil
 }
 
+// GetStepLogsRange returns a bounded slice of lines from <baseDir>/<jobID>/steps/<stepID>.log
+// starting at offset (0-indexed) along with the total line count for that step.
+func (s *DiskStore) GetStepLogsRange(jobID, stepID string, offset, limit int) ([]string, int, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	logPath, err := s.stepLogPath(jobID, stepID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("invalid job or step ID: %w", err)
+	}
+
+	key := jobID + "/" + stepID
+	lock := s.acquireStepLock(key)
+	defer lock.Unlock()
+
+	if err := s.flushStepWriterLocked(key); err != nil {
+		return nil, 0, fmt.Errorf("failed to flush step log writer %s: %w", key, err)
+	}
+
+	f, err := os.Open(logPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, 0, nil
+		}
+		return nil, 0, fmt.Errorf("failed to open step log file %s: %w", logPath, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	scanner := bufio.NewScanner(f)
+	buf := make([]byte, 64*1024)
+	scanner.Buffer(buf, 10*1024*1024)
+	lines := make([]string, 0)
+	total := 0
+	for scanner.Scan() {
+		if total >= offset && (limit <= 0 || len(lines) < limit) {
+			lines = append(lines, scanner.Text())
+		}
+		total++
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, 0, fmt.Errorf("failed to scan step log file %s: %w", logPath, err)
+	}
+	return lines, total, nil
+}
+
 // GetStepLogReader returns a readable stream for <baseDir>/<jobID>/steps/<stepID>.log.
 // The caller is responsible for closing the returned reader.
 func (s *DiskStore) GetStepLogReader(jobID, stepID string) (io.ReadCloser, error) {
