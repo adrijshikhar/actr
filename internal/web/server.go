@@ -96,23 +96,32 @@ type StepLogsRanger interface {
 	GetStepLogsRange(ctx context.Context, runID, stepID string, offset, limit int) (lines []string, total int, err error)
 }
 
+// Optional extension for querying the connected daemon's uptime in seconds.
+type UptimeProvider interface {
+	GetUptime(ctx context.Context) (int64, error)
+}
+
 // ServerConfig configures the Web Dashboard HTTP server.
 type ServerConfig struct {
-	Port             int
-	Host             string
-	AuthToken        string
-	SecureCookie     bool
-	DevMode          bool
-	DevProxyURL      string
-	Version          string
-	ConfigDir        string
-	RunStore         RunStore
-	SecretManager    SecretManager
-	EventSubscriber  EventSubscriber
-	DaemonController DaemonController
-	RunnerProvider   RunnerProvider
-	MetricsProvider  MetricsProvider
-	Masker           Masker
+	Port              int
+	Host              string
+	AuthToken         string
+	SecureCookie      bool
+	DevMode           bool
+	DemoMode          bool
+	DevProxyURL       string
+	Version           string
+	ConfigDir         string
+	DaemonSocket      string
+	MaxConcurrentJobs int
+	RunStore          RunStore
+	SecretManager     SecretManager
+	EventSubscriber   EventSubscriber
+	DaemonController  DaemonController
+	RunnerProvider    RunnerProvider
+	MetricsProvider   MetricsProvider
+	UptimeProvider    UptimeProvider
+	Masker            Masker
 }
 
 // Server represents the web dashboard HTTP server.

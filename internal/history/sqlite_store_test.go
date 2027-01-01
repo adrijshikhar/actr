@@ -462,6 +462,77 @@ func TestSQLiteStore_QueryRunsAndCountByStatus(t *testing.T) {
 	require.Len(t, runs, 2)
 }
 
+func TestSQLiteStore_CancelledStatusAndSearchQuery(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "search.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	base := time.Now().UTC().Add(-10 * time.Minute)
+	require.NoError(t, store.StartRun(&monitor.JobInfo{
+		ID:        "run-cancel-1",
+		Name:      "Deploy Staging",
+		Workflow:  "CD Release Workflow",
+		Repo:      "owner/app",
+		Status:    monitor.StatusRunning,
+		StartedAt: base,
+	}, nil, "host"))
+	require.NoError(t, store.FinishRun("run-cancel-1", monitor.StatusCancelled, nil))
+
+	require.NoError(t, store.StartRun(&monitor.JobInfo{
+		ID:        "run-fail-1",
+		Name:      "Unit Tests",
+		Workflow:  "CI_100%_Check",
+		Repo:      "owner/app",
+		Status:    monitor.StatusRunning,
+		StartedAt: base.Add(time.Minute),
+	}, nil, "host"))
+	require.NoError(t, store.FinishRun("run-fail-1", monitor.StatusFailed, nil))
+
+	// Existing failed row remains failed, cancelled row stays cancelled
+	gotCancel, err := store.GetRun("run-cancel-1")
+	require.NoError(t, err)
+	assert.Equal(t, monitor.StatusCancelled, gotCancel.Status)
+
+	gotFail, err := store.GetRun("run-fail-1")
+	require.NoError(t, err)
+	assert.Equal(t, monitor.StatusFailed, gotFail.Status)
+
+	// Cancelled runs are not counted as queued or running
+	queued, running, err := store.CountRunsByStatus()
+	require.NoError(t, err)
+	assert.Equal(t, 0, queued)
+	assert.Equal(t, 0, running)
+
+	// Filter by cancelled (and canceled spelling)
+	for _, st := range []string{"cancelled", "canceled"} {
+		runs, total, err := store.QueryRuns(10, 0, "", st)
+		require.NoError(t, err)
+		assert.Equal(t, 1, total)
+		require.Len(t, runs, 1)
+		assert.Equal(t, "run-cancel-1", runs[0].ID)
+	}
+
+	// Case-insensitive search matches workflow, name, and id
+	runs, total, err := store.QueryRuns(10, 0, "", "", "release workflow")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "run-cancel-1", runs[0].ID)
+
+	// Escapes SQL LIKE wildcards (% and _)
+	runs, total, err = store.QueryRuns(10, 0, "", "", "100%_")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "run-fail-1", runs[0].ID)
+
+	runs, total, err = store.QueryRuns(10, 0, "", "", "%")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "run-fail-1", runs[0].ID)
+}
+
 func TestSQLiteStore_StreamingReaderAndTail(t *testing.T) {
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "stream.db"))
 	require.NoError(t, err)

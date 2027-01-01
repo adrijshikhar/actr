@@ -356,3 +356,66 @@ func TestLinuxStatus_StatesAndTimeouts(t *testing.T) {
 		}
 	})
 }
+
+func TestLinuxStop_GracefulWaitTimeoutAndPolling(t *testing.T) {
+	if defaultStopTimeout < 30*time.Second {
+		t.Fatalf("expected defaultStopTimeout >= 30s to allow 30s daemon drain, got %s", defaultStopTimeout)
+	}
+
+	tmpDir := t.TempDir()
+	origFunc := unitPathFunc
+	origExec := execCommand
+	origStopTimeout := defaultStopTimeout
+	origPollInterval := stopPollInterval
+	defer func() {
+		unitPathFunc = origFunc
+		execCommand = origExec
+		defaultStopTimeout = origStopTimeout
+		stopPollInterval = origPollInterval
+	}()
+
+	fakeUnit := filepath.Join(tmpDir, "actr.service")
+	unitPathFunc = func() (string, error) { return fakeUnit, nil }
+	if err := os.WriteFile(fakeUnit, []byte("[Unit]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	defaultStopTimeout = 500 * time.Millisecond
+	stopPollInterval = 15 * time.Millisecond
+
+	isActiveCalls := 0
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		for _, arg := range args {
+			if arg == "is-active" {
+				isActiveCalls++
+				if isActiveCalls < 3 {
+					return exec.CommandContext(ctx, "sh", "-c", `echo "deactivating"; exit 3`)
+				}
+				return exec.CommandContext(ctx, "sh", "-c", `echo "inactive"; exit 3`)
+			}
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+
+	// Simulate active -> inactive transition
+	isActiveCalls = 0
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		for _, arg := range args {
+			if arg == "is-active" {
+				isActiveCalls++
+				if isActiveCalls < 3 {
+					return exec.CommandContext(ctx, "sh", "-c", `echo "active"; exit 0`)
+				}
+				return exec.CommandContext(ctx, "sh", "-c", `echo "inactive"; exit 3`)
+			}
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+
+	if err := Stop(); err != nil {
+		t.Fatalf("expected Stop() to poll until inactive, got: %v", err)
+	}
+	if isActiveCalls < 3 {
+		t.Fatalf("expected Stop() to poll systemctl is-active at least 3 times, got %d", isActiveCalls)
+	}
+}

@@ -134,3 +134,21 @@ func (s *Server) fallbackRunners() []RunnerInfo {
 
 	return []RunnerInfo{}
 }
+
+func resolveMaxConcurrentJobsFromDir(cfgDir string) int {
+	if cfgDir == "" {
+		return 0
+	}
+	for _, name := range []string{"config.yaml", "config.yml", "supervisor.yaml", "supervisor.yml"} {
+		p := filepath.Join(cfgDir, name)
+		if config.IsMultiRepoConfig(p) {
+			if supCfg, err := config.LoadSupervisorConfig(p); err == nil && supCfg != nil {
+				return supCfg.Global.MaxConcurrentJobs
+			}
+		}
+	}
+	if rCfg, err := config.LoadRunnerConfig(cfgDir); err == nil && rCfg != nil {
+		return 1
+	}
+	return 0
+}

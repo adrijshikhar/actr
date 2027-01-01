@@ -639,16 +639,20 @@ func (s *SQLiteStore) ListRunsContext(ctx context.Context, limit int) ([]*monito
 	return runs, nil
 }
 
+func escapeSQLLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
 // QueryRuns filters, counts, and paginates run summaries entirely in SQL without calling GetRun.
 // When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
-func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error) {
-	return s.QueryRunsContext(context.Background(), limit, offset, repo, status)
+func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string, q ...string) ([]*monitor.RunSummary, int, error) {
+	return s.QueryRunsContext(context.Background(), limit, offset, repo, status, q...)
 }
 
 // QueryRunsContext filters, counts, and paginates run summaries entirely in SQL without calling GetRun,
 // honoring caller context cancellation with a 15-second query timeout.
 // When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
-func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error) {
+func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, repo, status string, q ...string) ([]*monitor.RunSummary, int, error) {
 	if offset < 0 {
 		offset = 0
 	}
@@ -665,8 +669,18 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 		filterArgs = append(filterArgs, repo, repo)
 	}
 	if status != "" {
-		conditions = append(conditions, "status = ?")
-		filterArgs = append(filterArgs, status)
+		if strings.EqualFold(status, "cancelled") || strings.EqualFold(status, "canceled") {
+			conditions = append(conditions, "status IN (?, ?)")
+			filterArgs = append(filterArgs, string(monitor.StatusCancelled), "canceled")
+		} else {
+			conditions = append(conditions, "status = ?")
+			filterArgs = append(filterArgs, status)
+		}
+	}
+	if len(q) > 0 && q[0] != "" {
+		pattern := "%" + escapeSQLLike(strings.ToLower(q[0])) + "%"
+		conditions = append(conditions, `(LOWER(workflow) LIKE ? ESCAPE '\' OR LOWER(name) LIKE ? ESCAPE '\' OR LOWER(id) LIKE ? ESCAPE '\')`)
+		filterArgs = append(filterArgs, pattern, pattern, pattern)
 	}
 	whereClause := ""
 	if len(conditions) > 0 {

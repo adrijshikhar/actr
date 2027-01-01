@@ -804,6 +804,9 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 		mAdapter := &monitorClientAdapter{client: mClient}
 		serverCfg.EventSubscriber = mAdapter
 		serverCfg.MetricsProvider = mAdapter
+		serverCfg.UptimeProvider = mAdapter
+		serverCfg.DemoMode = true
+		serverCfg.MaxConcurrentJobs = demoMaxConcurrentJobs()
 
 		hAdapter := newHistoryRunStoreAdapter(demoStore, mClient)
 		hAdapter.demoMode = true
@@ -822,12 +825,15 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 		if sockPath == "" {
 			sockPath = filepath.Join(cfgDir, "daemon.sock")
 		}
+		serverCfg.DaemonSocket = sockPath
+		serverCfg.MaxConcurrentJobs = resolveMaxConcurrentJobsForDir(cfgDir)
 		var mClient *monitor.Client
 		if sockPath != "" {
 			mClient = monitor.NewClient(sockPath)
 			mAdapter := &monitorClientAdapter{client: mClient}
 			serverCfg.EventSubscriber = mAdapter
 			serverCfg.MetricsProvider = mAdapter
+			serverCfg.UptimeProvider = mAdapter
 		}
 
 		// 2. History RunStore
@@ -1000,44 +1006,10 @@ func newHistoryRunStoreAdapter(store *history.SQLiteStore, client *monitor.Clien
 }
 
 func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int, repo, status, q string) ([]*history.RunRecord, int, error) {
-	if q == "" {
-		slice, total, err := a.store.QueryRunsContext(ctx, limit, offset, repo, status)
-		if err != nil {
-			return nil, 0, err
-		}
-		records := make([]*history.RunRecord, len(slice))
-		for i, sm := range slice {
-			records[i] = runSummaryToRecord(sm)
-		}
-		return records, total, nil
-	}
-
-	summaries, err := a.store.ListRunsContext(ctx, 0)
+	slice, total, err := a.store.QueryRunsContext(ctx, limit, offset, repo, status, q)
 	if err != nil {
 		return nil, 0, err
 	}
-	var filtered []*monitor.RunSummary
-	for _, s := range summaries {
-		if repo != "" && s.Repo != repo && s.RepoAlias != repo {
-			continue
-		}
-		if status != "" && string(s.Status) != status {
-			continue
-		}
-		if q != "" && !strings.Contains(s.Name, q) && !strings.Contains(s.ID, q) {
-			continue
-		}
-		filtered = append(filtered, s)
-	}
-	total := len(filtered)
-	if offset >= len(filtered) {
-		return []*history.RunRecord{}, total, nil
-	}
-	end := offset + limit
-	if limit <= 0 || end > len(filtered) {
-		end = len(filtered)
-	}
-	slice := filtered[offset:end]
 	records := make([]*history.RunRecord, len(slice))
 	for i, sm := range slice {
 		records[i] = runSummaryToRecord(sm)
@@ -1228,6 +1200,7 @@ type monitorClientAdapter struct {
 
 var _ web.EventSubscriber = (*monitorClientAdapter)(nil)
 var _ web.MetricsProvider = (*monitorClientAdapter)(nil)
+var _ web.UptimeProvider = (*monitorClientAdapter)(nil)
 
 func (a *monitorClientAdapter) SubscribeEvents(ctx context.Context) (<-chan monitor.Event, func(), error) {
 	if a.client == nil {
@@ -1264,6 +1237,49 @@ func (a *monitorClientAdapter) GetCurrentMetrics(ctx context.Context) (*monitor.
 		return snap.Telemetry, nil
 	}
 	return nil, nil
+}
+
+func (a *monitorClientAdapter) GetUptime(ctx context.Context) (int64, error) {
+	snap, err := a.client.GetSnapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if snap == nil {
+		return 0, nil
+	}
+	return snap.UptimeSeconds, nil
+}
+
+func resolveMaxConcurrentJobsForDir(cfgDir string) int {
+	if cfgDir == "" {
+		return 0
+	}
+	for _, name := range []string{"config.yaml", "config.yml", "supervisor.yaml", "supervisor.yml"} {
+		p := filepath.Join(cfgDir, name)
+		if config.IsMultiRepoConfig(p) {
+			if supCfg, err := config.LoadSupervisorConfig(p); err == nil && supCfg != nil {
+				return supCfg.Global.MaxConcurrentJobs
+			}
+		}
+	}
+	if rCfg, err := config.LoadRunnerConfig(cfgDir); err == nil && rCfg != nil {
+		return 1
+	}
+	return 0
+}
+
+func demoMaxConcurrentJobs() int {
+	runners, err := (&demoRunnerProvider{}).GetRunners(context.Background())
+	if err != nil {
+		return 0
+	}
+	total := 0
+	for _, r := range runners {
+		if r.MaxConcurrency > 0 {
+			total += r.MaxConcurrency
+		}
+	}
+	return total
 }
 
 // serviceDaemonController adapts internal/service to satisfy web.DaemonController.
