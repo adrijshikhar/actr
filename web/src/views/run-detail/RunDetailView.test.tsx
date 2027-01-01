@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord, TelemetrySample } from '@/lib/api';
+import * as sse from '@/lib/sse';
 
 const rechartsCalls = vi.hoisted(() => ({
   composedChartCount: 0,
@@ -211,6 +212,26 @@ describe('RunDetailView redesign & interactions', () => {
     expect(screen.getByText('—')).toBeInTheDocument();
   });
 
+  it('bounds phone log rendering and lets users page to earlier lines', async () => {
+    const user = userEvent.setup();
+    const lines = Array.from({ length: 1200 }, (_, i) => `line ${i}`);
+    render(<LogViewer logs={lines} isPhone />);
+    expect(screen.queryByText('line 0')).not.toBeInTheDocument();
+    expect(screen.getByText('line 1199')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Earlier lines' }));
+    expect(screen.getByText('line 200')).toBeInTheDocument();
+    expect(screen.queryByText('line 1199')).not.toBeInTheDocument();
+  });
+
+  it('reports a missing run and does not request host metrics for it', async () => {
+    const fetchMock = mockRunDetailFetch(makeFailedRun(), [], []);
+    fetchMock.mockImplementation((url: string) => url.startsWith('/api/runs/missing') ? jsonRes({}, 404) : jsonRes({}));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AppProvider><RunDetailView runId="missing" onBack={() => {}} /></AppProvider>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Run not found.');
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/api/metrics/current'))).toBe(false);
+  });
+
   it('auto-selects failed step and formats HH:MM:SS log timestamps on phone', async () => {
     setupBrowserStubs(true);
     const run = makeFailedRun();
@@ -225,6 +246,29 @@ describe('RunDetailView redesign & interactions', () => {
       expect(stepLogCalls.length).toBeGreaterThan(0);
     });
     expect(screen.getByText('13:27:26')).toBeInTheDocument();
+  });
+
+  it('shows Live only while the run stream is open', async () => {
+    setupBrowserStubs(false);
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, [], []));
+    const unsubscribe = vi.fn();
+    const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(unsubscribe);
+    const { rerender } = render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    await waitFor(() => expect(subscribe).toHaveBeenCalled());
+    const options = subscribe.mock.calls[0][2]!;
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
+    expect(screen.getByText('Waiting for runner process output...')).toBeInTheDocument();
+    act(() => options.onOpen?.());
+    expect(screen.getByText('Live')).toBeInTheDocument();
+    act(() => options.onError?.(new Event('error')));
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
+    act(() => options.onOpen?.());
+    act(() => subscribe.mock.calls[0][1]({ type: 'run_finished', job: { status: 'success' } }));
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
+    rerender(<AppProvider><RunDetailView runId={null} onBack={vi.fn()} /></AppProvider>);
+    expect(unsubscribe).toHaveBeenCalled();
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
 
   it('shows dash duration for queued runs and registers refreshHandlerRef', async () => {

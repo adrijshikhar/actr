@@ -76,9 +76,9 @@ describe('run-scoped peak CPU and peak RSS', () => {
     expect(computePeakRss(null, [])).toBeNull();
   });
 
-  it('divides step_cpu by core count only when core count is explicitly provided', () => {
+  it('normalizes step CPU and caps it when core count is unavailable', () => {
     const samples = [makeSample({ step_cpu: 200, host_cpu: 95 })];
-    expect(computePeakCpu(null, samples)).toBe(200);
+    expect(computePeakCpu(null, samples)).toBe(100);
     expect(computePeakCpu(null, samples, 4)).toBe(50);
   });
 

@@ -1,4 +1,4 @@
-import { Boxes, ChevronRight, Info } from 'lucide-react';
+import { ChevronRight, Info } from 'lucide-react';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState, SkeletonBlock, SkeletonRow } from '@/components/ui/empty-state';
@@ -14,6 +14,8 @@ const DRIVER_TOOLTIP = 'host runs the steps on this computer. docker runs them i
 export interface HistoryTableProps {
   runs: RunRecord[];
   loading: boolean;
+  isPhone: boolean;
+  hasFilters: boolean;
   onSelectRun: (id: string) => void;
   onClearFilters: () => void;
 }
@@ -40,7 +42,7 @@ function DesktopRunRow({ run, onSelectRun }: { run: RunRecord; onSelectRun: (id:
       <TableCell className="font-mono font-medium text-actr-heading whitespace-nowrap">{run.id.slice(0, 8)}</TableCell>
       <TableCell className="max-w-[240px] truncate font-medium text-actr-heading" title={workflowLabel}>{workflowLabel}</TableCell>
       <TableCell className="max-w-[180px] truncate text-actr-muted-text" title={repoFull}>{repoLabel}</TableCell>
-      <TableCell className="text-[11px] leading-[16px] text-actr-muted-text whitespace-nowrap">{run.driver || 'docker'}</TableCell>
+      <TableCell className="text-[11px] leading-[16px] text-actr-muted-text whitespace-nowrap">{run.driver || '—'}</TableCell>
       <TableCell className="text-actr-fg tabular-nums whitespace-nowrap">{formatRunDuration(run)}</TableCell>
       <TableCell className="text-[11px] leading-[16px] text-actr-muted-text tabular-nums whitespace-nowrap">{formatRelativeTime(run.started_at)}</TableCell>
       <TableCell className="text-right whitespace-nowrap">
@@ -106,15 +108,14 @@ function DesktopTableHeader() {
   );
 }
 
-export function HistoryTable({ runs, loading, onSelectRun, onClearFilters }: HistoryTableProps) {
+export function HistoryTable({ runs, loading, isPhone, hasFilters, onSelectRun, onClearFilters }: HistoryTableProps) {
   if (!loading && runs.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center">
         <EmptyState
-          icon={<Boxes className="h-10 w-10 stroke-[1.5]" />}
-          title="No runs found"
-          description="No runs match these filters."
-          action={<Button variant="outline" size="default" onClick={onClearFilters}>Clear filters</Button>}
+          title={hasFilters ? 'No runs found' : 'No runs yet'}
+          description={hasFilters ? 'No runs match these filters.' : undefined}
+          action={hasFilters && <Button variant="outline" size={isPhone ? 'phone' : 'default'} onClick={onClearFilters}>Clear filters</Button>}
         />
       </div>
     );

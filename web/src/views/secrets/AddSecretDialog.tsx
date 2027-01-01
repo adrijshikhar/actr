@@ -186,7 +186,7 @@ export function AddSecretDialog({ open, existingKeys, isPhone, onOpenChange, onS
         onPointerDownOutside={(e) => { if (form.submitting) e.preventDefault(); }}
       >
         <DialogHeader>
-          <DialogTitle>Add secret</DialogTitle>
+          <DialogTitle>{form.isDuplicate ? 'Replace secret' : 'Add secret'}</DialogTitle>
         </DialogHeader>
         <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
           <AddSecretFields form={form} isPhone={isPhone} keyInputRef={keyInputRef} />

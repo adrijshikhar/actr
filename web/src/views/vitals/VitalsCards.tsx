@@ -27,7 +27,7 @@ function CpuVitalCard({
   isLoading,
 }: {
   cpu: number;
-  load1m: number;
+  load1m?: number;
   hasData: boolean;
   isLoading: boolean;
 }) {
@@ -39,7 +39,7 @@ function CpuVitalCard({
       icon={<Cpu className="h-4 w-4" aria-hidden="true" />}
       figure={hasData ? cpu.toFixed(1) : '—'}
       unit={hasData ? '%' : undefined}
-      caption={hasData ? `Load ${load1m.toFixed(2)} over 1 minute` : undefined}
+      caption={hasData && load1m != null ? `Load ${load1m.toFixed(2)} over 1 minute` : undefined}
       progress={hasData ? { percent: cpu, tone: 'accent' } : undefined}
     />
   );
@@ -87,7 +87,7 @@ function DiskVitalCard({
   isUnauthorized: boolean;
 }) {
   const active = hasActiveJob && !isUnauthorized;
-  const rateParts = active ? splitValueUnit(formatRate(latest?.disk_write_rate ?? 0, 1)) : null;
+  const rateParts = active && latest?.disk_write_rate != null ? splitValueUnit(formatRate(latest.disk_write_rate, 1)) : null;
 
   return (
     <MetricCard
@@ -97,7 +97,7 @@ function DiskVitalCard({
       icon={<HardDrive className="h-4 w-4" aria-hidden="true" />}
       figure={rateParts ? rateParts.value : '—'}
       unit={rateParts ? rateParts.unit : undefined}
-      caption={active ? buildDiskCaption(latest) : 'Measured while a job runs'}
+      caption={isUnauthorized ? undefined : active ? (rateParts ? buildDiskCaption(latest) : undefined) : 'Measured while a job runs'}
     />
   );
 }
@@ -116,7 +116,7 @@ function NetworkVitalCard({
   const active = hasActiveJob && !isUnauthorized;
   const rx = latest?.net_rx_rate ?? 0;
   const tx = latest?.net_tx_rate ?? 0;
-  const rateParts = active ? splitValueUnit(formatRate(rx + tx, 1)) : null;
+  const rateParts = active && latest?.net_rx_rate != null && latest?.net_tx_rate != null ? splitValueUnit(formatRate(rx + tx, 1)) : null;
 
   return (
     <MetricCard
@@ -126,7 +126,7 @@ function NetworkVitalCard({
       icon={<Network className="h-4 w-4" aria-hidden="true" />}
       figure={rateParts ? rateParts.value : '—'}
       unit={rateParts ? rateParts.unit : undefined}
-      caption={active ? `RX ${formatRate(rx, 1)} · TX ${formatRate(tx, 1)}` : 'Measured while a job runs'}
+      caption={isUnauthorized ? undefined : active ? (rateParts ? `RX ${formatRate(rx, 1)} · TX ${formatRate(tx, 1)}` : undefined) : 'Measured while a job runs'}
     />
   );
 }
@@ -148,7 +148,7 @@ export function VitalsCards({
     <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
       <CpuVitalCard
         cpu={Math.max(0, Math.min(100, cpuVal ?? 0))}
-        load1m={latest?.host_load_1m ?? 0}
+        load1m={latest?.host_load_1m}
         hasData={hasCpu}
         isLoading={isLoading}
       />

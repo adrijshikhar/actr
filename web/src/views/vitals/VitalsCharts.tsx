@@ -12,7 +12,7 @@ import {
 } from 'recharts';
 import { Cpu, HardDrive, MemoryStick, Network } from 'lucide-react';
 import type { TelemetrySample } from '@/lib/api';
-import { formatBytes, formatClockTime, formatRate, type LogTimeMode } from '@/lib/format';
+import { formatBytes, formatClockTime, formatRate } from '@/lib/format';
 import { ChartCard } from '@/components/ui/card';
 
 export interface VitalsChartsProps {
@@ -20,22 +20,22 @@ export interface VitalsChartsProps {
   totalMemoryBytes?: number;
   hasActiveJob: boolean;
   isUnauthorized: boolean;
-  logTimes: LogTimeMode;
 }
 
 interface VitalsChartPoint {
   timeLabel: string;
-  cpu: number;
+  cpu?: number;
   memory: number;
-  diskWriteRate: number;
-  netRxRate: number;
-  netTxRate: number;
+  diskWriteRate?: number;
+  netRxRate?: number;
+  netTxRate?: number;
 }
 
 const AXIS_TICK_STYLE = {
   fill: 'var(--actr-chart-axis)',
   fontSize: 11,
-  fontFamily: 'Geist Mono, monospace',
+  fontFamily: 'Geist, sans-serif',
+  whiteSpace: 'nowrap' as const,
 };
 
 function ChartTooltipBox({
@@ -47,7 +47,7 @@ function ChartTooltipBox({
 }) {
   return (
     <div className="min-w-[164px] space-y-1 rounded-actr border border-actr-border-strong bg-actr-muted px-2.5 py-1.5 text-[12px] leading-[16px] text-actr-fg">
-      <div className="font-mono text-[11px] text-actr-muted-text">{title}</div>
+      <div className="font-sans tabular-nums text-[11px] text-actr-muted-text">{title}</div>
       {rows.map((row) => (
         <div key={row.label} className="flex items-center justify-between gap-4 tabular-nums">
           <span className="inline-flex items-center gap-1.5 text-actr-muted-text">
@@ -70,7 +70,7 @@ function CpuChartTooltip({
 }) {
   const pt = active && payload?.[0]?.payload;
   if (!pt) return null;
-  return <ChartTooltipBox title={pt.timeLabel} rows={[{ label: 'CPU', value: `${pt.cpu.toFixed(1)}%` }]} />;
+  return <ChartTooltipBox title={pt.timeLabel} rows={[{ label: 'CPU', value: pt.cpu == null ? '—' : `${pt.cpu.toFixed(1)}%` }]} />;
 }
 
 function MemoryChartTooltip({
@@ -97,7 +97,7 @@ function DiskChartTooltip({
   return (
     <ChartTooltipBox
       title={pt.timeLabel}
-      rows={[{ label: 'Disk write', value: formatRate(pt.diskWriteRate, 1) }]}
+      rows={[{ label: 'Disk write', value: pt.diskWriteRate == null ? '—' : formatRate(pt.diskWriteRate, 1) }]}
     />
   );
 }
@@ -115,8 +115,8 @@ function NetworkChartTooltip({
     <ChartTooltipBox
       title={pt.timeLabel}
       rows={[
-        { label: 'RX', value: formatRate(pt.netRxRate, 1), dotClass: 'bg-actr-ok' },
-        { label: 'TX', value: formatRate(pt.netTxRate, 1), dotClass: 'bg-actr-chart-net' },
+        { label: 'RX', value: pt.netRxRate == null ? '—' : formatRate(pt.netRxRate, 1), dotClass: 'bg-actr-ok' },
+        { label: 'TX', value: pt.netTxRate == null ? '—' : formatRate(pt.netTxRate, 1), dotClass: 'bg-actr-chart-net' },
       ]}
     />
   );
@@ -133,8 +133,8 @@ function CpuOverTimeChart({ points, emptyText }: { points: VitalsChartPoint[]; e
     >
       <div className="h-[214px] w-full">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-          <AreaChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-            <CartesianGrid stroke="var(--actr-border)" strokeDasharray="3 3" vertical={false} />
+          <AreaChart data={points} margin={{ top: 16, right: 28, left: 0, bottom: 0 }}>
+            <CartesianGrid stroke="var(--actr-border)" vertical={false} />
             <XAxis
               dataKey="timeLabel"
               tick={AXIS_TICK_STYLE}
@@ -157,7 +157,7 @@ function CpuOverTimeChart({ points, emptyText }: { points: VitalsChartPoint[]; e
               stroke="var(--actr-accent)"
               strokeWidth={1.5}
               fill="var(--actr-selection)"
-              fillOpacity={0.75}
+              fillOpacity={1}
               isAnimationActive={false}
             />
           </AreaChart>
@@ -194,8 +194,8 @@ function MemoryOverTimeChart({
     >
       <div className="h-[214px] w-full">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-          <AreaChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-            <CartesianGrid stroke="var(--actr-border)" strokeDasharray="3 3" vertical={false} />
+          <AreaChart data={points} margin={{ top: 16, right: 28, left: 0, bottom: 0 }}>
+            <CartesianGrid stroke="var(--actr-border)" vertical={false} />
             <XAxis {...TIME_X_AXIS_PROPS} />
             <YAxis
               domain={memTotal && memTotal > 0 ? [0, memTotal] : [0, 'auto']}
@@ -212,7 +212,7 @@ function MemoryOverTimeChart({
               stroke="var(--actr-ok-solid)"
               strokeWidth={1.5}
               fill="var(--actr-ok-bg)"
-              fillOpacity={0.85}
+              fillOpacity={1}
               isAnimationActive={false}
             />
           </AreaChart>
@@ -233,8 +233,8 @@ function DiskOverTimeChart({ points, emptyText }: { points: VitalsChartPoint[]; 
     >
       <div className="h-[214px] w-full">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-          <AreaChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-            <CartesianGrid stroke="var(--actr-border)" strokeDasharray="3 3" vertical={false} />
+          <AreaChart data={points} margin={{ top: 16, right: 28, left: 0, bottom: 0 }}>
+            <CartesianGrid stroke="var(--actr-border)" vertical={false} />
             <XAxis
               dataKey="timeLabel"
               tick={AXIS_TICK_STYLE}
@@ -257,7 +257,7 @@ function DiskOverTimeChart({ points, emptyText }: { points: VitalsChartPoint[]; 
               stroke="var(--actr-warn-solid)"
               strokeWidth={1.5}
               fill="var(--actr-warn-bg)"
-              fillOpacity={0.85}
+              fillOpacity={1}
               isAnimationActive={false}
             />
           </AreaChart>
@@ -294,8 +294,8 @@ function NetworkOverTimeChart({ points, emptyText }: { points: VitalsChartPoint[
     >
       <div className="h-[214px] w-full">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-          <ComposedChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-            <CartesianGrid stroke="var(--actr-border)" strokeDasharray="3 3" vertical={false} />
+          <ComposedChart data={points} margin={{ top: 16, right: 28, left: 0, bottom: 0 }}>
+            <CartesianGrid stroke="var(--actr-border)" vertical={false} />
             <XAxis {...TIME_X_AXIS_PROPS} />
             <YAxis
               domain={[0, (max: number) => (max > 0 ? Math.ceil(max * 1.2) : 1024 * 1024)]}
@@ -320,19 +320,18 @@ export function VitalsCharts({
   totalMemoryBytes,
   hasActiveJob,
   isUnauthorized,
-  logTimes,
 }: VitalsChartsProps) {
   const points = useMemo<VitalsChartPoint[]>(
     () =>
       samples.map((s) => ({
-        timeLabel: formatClockTime(s.timestamp, logTimes),
-        cpu: Number((s.host_cpu > 0 ? s.host_cpu : s.step_cpu).toFixed(1)),
-        memory: s.host_mem_used > 0 ? s.host_mem_used : s.step_rss_bytes,
-        diskWriteRate: s.disk_write_rate || 0,
-        netRxRate: s.net_rx_rate || 0,
-        netTxRate: s.net_tx_rate || 0,
+        timeLabel: formatClockTime(s.timestamp, 'local'),
+        cpu: s.host_cpu,
+        memory: s.host_mem_used,
+        diskWriteRate: s.disk_write_rate,
+        netRxRate: s.net_rx_rate,
+        netTxRate: s.net_tx_rate,
       })),
-    [samples, logTimes]
+    [samples]
   );
 
   const memTotal = useMemo(() => {
@@ -342,7 +341,7 @@ export function VitalsCharts({
 
   const hostEmpty = isUnauthorized ? '—' : points.length === 0 ? 'Waiting for samples' : undefined;
   const jobEmpty =
-    isUnauthorized || !hasActiveJob
+    isUnauthorized ? '—' : !hasActiveJob
       ? 'Measured while a job runs'
       : points.length === 0
         ? 'Waiting for samples'

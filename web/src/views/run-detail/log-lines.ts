@@ -18,7 +18,6 @@ export interface ParsedLogLine {
 
 const ANSI_REGEX = /(?:\u001b|\\033|\\e)\[([0-9;]*)([a-zA-Z])/g;
 const LEADING_TS_REGEX = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))(?: |\t|$)/;
-const ANSI_RED_REGEX = /(?:\u001b|\\033|\\e)\[(?:[0-9;]*;)?(?:31|91)(?:;[0-9;]*)?m/;
 
 const ANSI_FG_MAP: Record<number, string> = {
   30: 'var(--actr-muted-text)',
@@ -54,7 +53,21 @@ export function stripAnsi(str: string): string {
   return str.replace(/\r/g, '').replace(ANSI_REGEX, '');
 }
 
-function ansi256ToColor(code: number): string {
+function isValidByte(n: number): boolean {
+  return Number.isInteger(n) && n >= 0 && n <= 255;
+}
+
+function parseSgrCodes(paramStr: string): number[] {
+  if (!paramStr) return [0];
+  return paramStr.split(';').map((part) => {
+    if (part === '') return 0;
+    const n = Number(part);
+    return Number.isInteger(n) ? n : 0;
+  });
+}
+
+function ansi256ToColor(code: number): string | undefined {
+  if (!isValidByte(code)) return undefined;
   if (code < 16) {
     return ANSI_FG_MAP[code < 8 ? 30 + code : 90 + (code - 8)] || 'var(--actr-fg)';
   }
@@ -91,40 +104,77 @@ function buildStyle(s: StyleState): React.CSSProperties | undefined {
   };
 }
 
-function applySgrCodes(codes: number[], state: StyleState): void {
+function stepSgrSequence(
+  codes: number[],
+  onCode?: (code: number) => void,
+  onExtendedColor?: (isBg: boolean, color: string) => void
+): boolean {
+  let hasRed = false;
   for (let i = 0; i < codes.length; i++) {
-    const c = Number.isNaN(codes[i]) ? 0 : codes[i];
-    if (c === 0) {
-      state.bold = false;
-      state.dim = false;
-      state.italic = false;
-      state.underline = false;
-      state.color = undefined;
-      state.bgColor = undefined;
-    } else if (c === 1) state.bold = true;
-    else if (c === 2) state.dim = true;
-    else if (c === 3) state.italic = true;
-    else if (c === 4) state.underline = true;
-    else if (c === 22) { state.bold = false; state.dim = false; }
-    else if (c === 23) state.italic = false;
-    else if (c === 24) state.underline = false;
-    else if (c === 38 && codes[i + 1] === 2 && i + 4 < codes.length) {
-      state.color = `rgb(${codes[i + 2]}, ${codes[i + 3]}, ${codes[i + 4]})`;
+    const c = codes[i];
+    if ((c === 38 || c === 48) && codes[i + 1] === 2 && i + 4 < codes.length) {
+      const r = codes[i + 2];
+      const g = codes[i + 3];
+      const b = codes[i + 4];
+      if (isValidByte(r) && isValidByte(g) && isValidByte(b)) {
+        onExtendedColor?.(c === 48, `rgb(${r}, ${g}, ${b})`);
+      }
       i += 4;
-    } else if (c === 38 && codes[i + 1] === 5 && i + 2 < codes.length) {
-      state.color = ansi256ToColor(codes[i + 2]);
+      continue;
+    }
+    if ((c === 38 || c === 48) && codes[i + 1] === 5 && i + 2 < codes.length) {
+      const color = ansi256ToColor(codes[i + 2]);
+      if (color) onExtendedColor?.(c === 48, color);
       i += 2;
-    } else if (c === 48 && codes[i + 1] === 2 && i + 4 < codes.length) {
-      state.bgColor = `rgb(${codes[i + 2]}, ${codes[i + 3]}, ${codes[i + 4]})`;
-      i += 4;
-    } else if (c === 48 && codes[i + 1] === 5 && i + 2 < codes.length) {
-      state.bgColor = ansi256ToColor(codes[i + 2]);
-      i += 2;
-    } else if (c === 39) state.color = undefined;
-    else if (c === 49) state.bgColor = undefined;
-    else if (ANSI_FG_MAP[c]) state.color = ANSI_FG_MAP[c];
-    else if (ANSI_BG_MAP[c]) state.bgColor = ANSI_BG_MAP[c];
+      continue;
+    }
+    if (c === 31 || c === 91) hasRed = true;
+    onCode?.(c);
   }
+  return hasRed;
+}
+
+function applyBasicSgrCode(c: number, state: StyleState): void {
+  if (c === 0) {
+    state.bold = false;
+    state.dim = false;
+    state.italic = false;
+    state.underline = false;
+    state.color = undefined;
+    state.bgColor = undefined;
+  } else if (c === 1) state.bold = true;
+  else if (c === 2) state.dim = true;
+  else if (c === 3) state.italic = true;
+  else if (c === 4) state.underline = true;
+  else if (c === 22) { state.bold = false; state.dim = false; }
+  else if (c === 23) state.italic = false;
+  else if (c === 24) state.underline = false;
+  else if (c === 39) state.color = undefined;
+  else if (c === 49) state.bgColor = undefined;
+  else if (ANSI_FG_MAP[c]) state.color = ANSI_FG_MAP[c];
+  else if (ANSI_BG_MAP[c]) state.bgColor = ANSI_BG_MAP[c];
+}
+
+function applySgrCodes(codes: number[], state: StyleState): void {
+  stepSgrSequence(
+    codes,
+    (c) => applyBasicSgrCode(c, state),
+    (isBg, color) => {
+      if (isBg) state.bgColor = color;
+      else state.color = color;
+    }
+  );
+}
+
+function hasRedAnsiSgr(rawLine: string): boolean {
+  const regex = new RegExp(ANSI_REGEX.source, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(rawLine)) !== null) {
+    if (match[2] === 'm' && stepSgrSequence(parseSgrCodes(match[1]))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function parseAnsiLine(rawLine: string): AnsiSegment[] {
@@ -142,8 +192,7 @@ export function parseAnsiLine(rawLine: string): AnsiSegment[] {
       if (text) segments.push({ text, style: buildStyle(state) });
     }
     if (match[2] === 'm') {
-      const codes = match[1] ? match[1].split(';').map((c) => parseInt(c, 10)) : [0];
-      applySgrCodes(codes, state);
+      applySgrCodes(parseSgrCodes(match[1]), state);
     }
     lastIndex = regex.lastIndex;
   }
@@ -193,7 +242,7 @@ function stripLeadingTimestampFromRaw(rawLine: string, tsLength: number): string
 }
 
 export function isErrorLogText(cleanMessage: string, rawLine: string, prevWasFailHeader = false): boolean {
-  if (ANSI_RED_REGEX.test(rawLine)) return true;
+  if (hasRedAnsiSgr(rawLine)) return true;
   const trimmed = cleanMessage.trim();
   if (!trimmed) return false;
   if (/^(?:##\[error\]|---\s*FAIL:|FAIL(?:\s|:|$)|Error:|ERR:|FATAL:|panic:|✗)/i.test(trimmed)) {
@@ -209,11 +258,12 @@ export function parseLogLine(
   mode: LogTimeMode,
   prevWasFailHeader = false
 ): ParsedLogLine {
-  const clean = stripAnsi(rawLine);
+  const normalizedRaw = rawLine.replace(/\r/g, '');
+  const clean = stripAnsi(normalizedRaw);
   const tsMatch = clean.match(LEADING_TS_REGEX);
   let timestampDesktop: string | null = null;
   let timestampPhone: string | null = null;
-  let messageRaw = rawLine;
+  let messageRaw = normalizedRaw;
   let plainMessage = clean;
 
   if (tsMatch) {
@@ -221,11 +271,11 @@ export function parseLogLine(
     timestampDesktop = formatted.desktop;
     timestampPhone = formatted.phone;
     plainMessage = clean.slice(tsMatch[0].length);
-    messageRaw = stripLeadingTimestampFromRaw(rawLine, tsMatch[1].length);
+    messageRaw = stripLeadingTimestampFromRaw(normalizedRaw, tsMatch[1].length);
   }
 
   let kind: LogLineKind = 'normal';
-  if (isErrorLogText(plainMessage, rawLine, prevWasFailHeader)) {
+  if (isErrorLogText(plainMessage, normalizedRaw, prevWasFailHeader)) {
     kind = 'error';
   } else if (/^\s*##\[(?:group|endgroup)\]/.test(plainMessage)) {
     kind = 'group';

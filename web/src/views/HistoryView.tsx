@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { AccessTokenBanner, Banner } from '@/components/ui/banner';
+import { Button } from '@/components/ui/button';
 import { Pager } from '@/components/ui/pager';
 import type { RunRecord, RunnerInfo } from '@/lib/api';
 import { useOptionalAppContext } from './runners/useOptionalAppContext';
@@ -22,19 +24,24 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
+function useHistoryStatus(ctx: ReturnType<typeof useOptionalAppContext>) {
+  const pendingStatus = ctx?.historyInitialStatus;
+  const pendingEndedSince = ctx?.historyInitialEndedSince ?? undefined;
+  const openHistoryWithStatus = ctx?.openHistoryWithStatus;
+  const [filter, setFilter] = React.useState({ status: pendingStatus || 'all', endedSince: pendingEndedSince });
+  React.useEffect(() => {
+    if (!pendingStatus) return;
+    setFilter({ status: pendingStatus, endedSince: pendingEndedSince });
+    openHistoryWithStatus?.(null);
+  }, [pendingStatus, pendingEndedSince, openHistoryWithStatus]);
+  return [filter, setFilter] as const;
+}
+
 function useHistorySyncEffects(
   ctx: ReturnType<typeof useOptionalAppContext>,
-  setStatusFilter: React.Dispatch<React.SetStateAction<string>>,
   refreshVisiblePage: () => Promise<void>,
   onRefresh?: () => void
 ) {
-  React.useEffect(() => {
-    const pendingStatus = ctx?.historyInitialStatus;
-    if (!pendingStatus) return;
-    setStatusFilter(pendingStatus);
-    ctx.openHistoryWithStatus(null);
-  }, [ctx?.historyInitialStatus, ctx?.openHistoryWithStatus, setStatusFilter]);
-
   React.useEffect(() => {
     const ref = ctx?.refreshHandlerRef;
     if (!ref) return;
@@ -64,12 +71,45 @@ function useKnownRepositories(runners: RunnerInfo[], visibleRuns: RunRecord[]) {
   );
 }
 
+function HistoryResults({
+  buffer, isPhone, hasFilters, onClearFilters, onSelectRun,
+}: {
+  buffer: ReturnType<typeof useHistoryBuffer>;
+  isPhone: boolean;
+  hasFilters: boolean;
+  onClearFilters: () => void;
+  onSelectRun: (id: string) => void;
+}) {
+  const showPager = buffer.runs.length > 0 && buffer.total !== null && buffer.total > 0;
+  return (
+    <>
+      {buffer.error === 'request' && (
+        <Banner kind="error" title="Could not load run history" action={
+          <Button variant="outline" size={isPhone ? 'phone' : 'default'} onClick={() => void buffer.refreshVisiblePage()}>
+            Try again
+          </Button>
+        } />
+      )}
+      <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-actr border border-actr-border bg-actr-surface">
+        {(buffer.error === null || buffer.runs.length > 0) && (
+          <HistoryTable runs={buffer.runs} loading={buffer.loading} isPhone={isPhone} hasFilters={hasFilters}
+            onSelectRun={onSelectRun} onClearFilters={onClearFilters} />
+        )}
+        {showPager && buffer.total !== null && (
+          <Pager page={buffer.page} pageSize={HISTORY_PAGE_SIZE} total={buffer.total} itemLabel="runs"
+            onPageChange={buffer.goToPage} className="shrink-0 bg-actr-surface" />
+        )}
+      </div>
+    </>
+  );
+}
+
 export function HistoryView({ runs: initialRuns = [], onSelectRun, onRefresh }: HistoryViewProps) {
   const ctx = useOptionalAppContext();
   const [searchQuery, setSearchQuery] = React.useState('');
   const debouncedQuery = useDebouncedValue(searchQuery, 250);
   const [immediateQuery, setImmediateQuery] = React.useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = React.useState<string>(() => ctx?.historyInitialStatus || 'all');
+  const [{ status, endedSince }, setStatusFilter] = useHistoryStatus(ctx);
   const [repoFilter, setRepoFilter] = React.useState('');
 
   const effectiveQuery = immediateQuery !== null ? immediateQuery : debouncedQuery;
@@ -77,36 +117,35 @@ export function HistoryView({ runs: initialRuns = [], onSelectRun, onRefresh }: 
     if (immediateQuery !== null && debouncedQuery === immediateQuery) setImmediateQuery(null);
   }, [debouncedQuery, immediateQuery]);
 
-  const buffer = useHistoryBuffer({ q: effectiveQuery, status: statusFilter, repo: repoFilter }, initialRuns, Boolean(ctx?.isUnauthorized));
-  useHistorySyncEffects(ctx, setStatusFilter, buffer.refreshVisiblePage, onRefresh);
-  const repositories = useKnownRepositories(ctx?.runners ?? [], buffer.visibleRuns);
+  const isPhone = ctx?.isPhone ?? false;
+  const buffer = useHistoryBuffer({ q: effectiveQuery, status, repo: repoFilter, endedSince }, initialRuns, Boolean(ctx?.isUnauthorized));
+  useHistorySyncEffects(ctx, buffer.refreshVisiblePage, onRefresh);
+  const repositories = useKnownRepositories(ctx?.runners ?? [], buffer.runs);
 
   const handleClearFilters = React.useCallback(() => {
     setSearchQuery('');
     setImmediateQuery('');
-    setStatusFilter('all');
+    setStatusFilter({ status: 'all', endedSince: undefined });
     setRepoFilter('');
-  }, []);
+  }, [setStatusFilter]);
 
-  const showPager = buffer.visibleRuns.length > 0 && buffer.total > 0;
+  if (ctx?.isUnauthorized) return <p className="text-actr-muted-text">—</p>;
+  if (buffer.error === 'unauthorized') return <AccessTokenBanner />;
+  const hasFilters = Boolean(effectiveQuery.trim() || status !== 'all' || repoFilter || endedSince);
   return (
     <div className="flex flex-col gap-4 md:h-full md:min-h-0">
       <HistoryFiltersBar
         searchQuery={searchQuery}
         onSearchChange={(val) => { setImmediateQuery(null); setSearchQuery(val); }}
-        statusFilter={statusFilter}
-        onStatusChange={setStatusFilter}
+        statusFilter={status}
+        onStatusChange={(status) => setStatusFilter({ status, endedSince })}
+        onClearEndedSince={endedSince ? () => setStatusFilter({ status, endedSince: undefined }) : undefined}
         repoFilter={repoFilter}
         onRepoChange={setRepoFilter}
         repositories={repositories}
-        isPhone={ctx?.isPhone ?? false}
+        isPhone={isPhone}
       />
-      <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-actr border border-actr-border bg-actr-surface">
-        <HistoryTable runs={buffer.visibleRuns} loading={buffer.isInitialLoading || buffer.isPageLoading} onSelectRun={onSelectRun} onClearFilters={handleClearFilters} />
-        {showPager && (
-          <Pager page={buffer.page} pageSize={HISTORY_PAGE_SIZE} total={buffer.total} itemLabel="runs" onPageChange={buffer.goToPage} className="shrink-0 bg-actr-surface" />
-        )}
-      </div>
+      <HistoryResults buffer={buffer} isPhone={isPhone} hasFilters={hasFilters} onSelectRun={onSelectRun} onClearFilters={handleClearFilters} />
     </div>
   );
 }

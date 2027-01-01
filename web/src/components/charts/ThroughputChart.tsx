@@ -158,7 +158,7 @@ function ThroughputPlot({
   return (
     <div style={{ height: plotHeight }} className="w-full flex-1 min-h-0">
       <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-        <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+        <ComposedChart data={chartData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
           <CartesianGrid stroke="var(--actr-border)" vertical={false} />
           <XAxis dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickLine={false} axisLine={{ stroke: 'var(--actr-border)' }} minTickGap={50} />
           <YAxis yAxisId="disk" orientation="left" domain={[0, padDomain]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => formatRate(v, 0)} tickLine={false} axisLine={false} />

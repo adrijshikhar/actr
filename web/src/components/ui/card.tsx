@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowRight, CircleX, Info } from 'lucide-react';
+import { ArrowRight, CircleX, GitBranch, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tooltip } from './tooltip';
 import { StatusBadge } from './badge';
@@ -256,8 +256,9 @@ export function RunnerCard({
           <div className="text-[13px] leading-[20px] font-semibold text-actr-heading truncate" title={name}>
             {name}
           </div>
-          <div className="text-[12px] leading-[16px] text-actr-muted-text truncate" title={repo}>
-            {repo}
+          <div className="flex min-w-0 items-center gap-1 text-[12px] leading-[16px] text-actr-muted-text" title={repo}>
+            <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{repo}</span>
           </div>
         </div>
         <StatusBadge status={status} />
@@ -269,7 +270,7 @@ export function RunnerCard({
             {maxSlots > 0 ? `${freeSlots} free` : '—'}
           </div>
           <div className="text-[12px] leading-[16px] text-actr-muted-text tabular-nums">
-            {maxSlots > 0 ? `of ${maxSlots} slots` : '—'}
+            {maxSlots > 0 ? `of ${maxSlots} ${maxSlots === 1 ? 'slot' : 'slots'}` : '—'}
           </div>
         </div>
       </div>

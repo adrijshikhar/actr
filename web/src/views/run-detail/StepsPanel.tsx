@@ -20,7 +20,7 @@ function StepRow({ step, index, selected, isPhone, onSelect }: {
 }) {
   const visualStatus = isStepFailed(step) ? 'failed' : step.status;
   const label = step.name || `Step ${step.number || index + 1}`;
-  const durationText = typeof step.duration_sec === 'number' && step.duration_sec > 0 ? formatDuration(step.duration_sec) : '-';
+  const durationText = typeof step.duration_sec === 'number' && step.duration_sec > 0 ? formatDuration(step.duration_sec) : '—';
   const rowState = selected
     ? 'bg-actr-secondary border-actr-border text-actr-heading'
     : 'bg-transparent border-transparent text-actr-muted-text hover:bg-actr-secondary hover:text-actr-fg';
@@ -28,6 +28,7 @@ function StepRow({ step, index, selected, isPhone, onSelect }: {
   return (
     <button
       type="button"
+      aria-pressed={selected}
       onClick={onSelect}
       className={cn(
         'w-full flex items-center justify-between gap-2 px-3 rounded-actr border text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent',
@@ -76,7 +77,7 @@ export function StepsPanel({ steps, selectedStepId, onSelectStep, isPhone, class
   return (
     <Card className={cn('flex flex-col min-h-0 overflow-hidden', className)}>
       <StepsHeader count={steps.length} />
-      <button type="button" onClick={() => onSelectStep(null)} className={allBtnClass}>
+      <button type="button" aria-pressed={selectedStepId === null} onClick={() => onSelectStep(null)} className={allBtnClass}>
         <Terminal className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
         <span className="text-[12px] leading-[16px] font-medium">All steps</span>
       </button>

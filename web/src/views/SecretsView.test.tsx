@@ -39,6 +39,15 @@ describe('SecretsView list and layout', () => {
     expect(screen.queryByText('Updated')).not.toBeInTheDocument();
   });
 
+  it('hides secret data and actions when access is unauthorized', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonRes({ error: 'unauthorized' }, 401)));
+    render(<AppProvider><TooltipProvider><SecretsView secrets={[{ key: 'STALE', provider: 'keychain' }]} /></TooltipProvider></AppProvider>);
+    await waitFor(() => expect(screen.queryByText('STALE')).not.toBeInTheDocument());
+    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add secret' })).not.toBeInTheDocument();
+    expect(screen.queryByText('No secrets stored')).not.toBeInTheDocument();
+  });
+
   it('shows EmptyState when zero secrets exist', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonRes([])));
     renderWithTooltip(<SecretsView />);
@@ -83,6 +92,7 @@ describe('SecretsView key validation and Replace secret', () => {
     await user.type(screen.getByLabelText(/Key name/), ' GITHUB_TOKEN ');
     expect(screen.getByText('This name exists. Saving replaces its value.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Replace secret' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Replace secret' })).toBeInTheDocument();
   });
 });
 

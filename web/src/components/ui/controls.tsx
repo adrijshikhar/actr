@@ -30,7 +30,7 @@ export function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        'relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full p-0.5 transition-colors duration-150 cursor-pointer',
+        'relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full p-0.5 transition-colors duration-150 cursor-pointer after:absolute after:-inset-y-3 after:-inset-x-1 md:after:inset-0',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-surface',
         'disabled:cursor-not-allowed disabled:opacity-50',
         checked ? 'bg-actr-accent' : 'bg-actr-input'
@@ -91,7 +91,7 @@ function SegmentButton<T extends string>({
       onKeyDown={onKeyDown}
       onClick={onClick}
       className={cn(
-        'inline-flex h-[26px] items-center gap-1.5 rounded-actr-sm border px-2.5 text-[12px] leading-[16px] font-medium transition-colors duration-150 cursor-pointer',
+        'inline-flex h-11 md:h-[26px] items-center gap-1.5 rounded-actr-sm border px-2.5 text-[12px] leading-[16px] font-medium transition-colors duration-150 cursor-pointer',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-secondary',
         active
           ? 'border-actr-border-strong bg-actr-surface text-actr-fg'
@@ -124,7 +124,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className={cn('inline-flex h-8 items-center rounded-actr border border-actr-border bg-actr-secondary p-[3px] select-none', className)}
+      className={cn('inline-flex h-auto md:h-8 items-center rounded-actr border border-actr-border bg-actr-secondary p-[3px] select-none', className)}
     >
       {options.map((option, idx) => (
         <SegmentButton
@@ -231,7 +231,7 @@ export function CommandCopy({ command, className }: CommandCopyProps) {
       onClick={handleCopy}
       aria-label={`Copy command ${command}`}
       className={cn(
-        'inline-flex h-8 items-center gap-2 rounded-actr border border-actr-border bg-actr-secondary px-2.5 font-mono text-[12px] leading-[16px] text-actr-fg transition-colors cursor-pointer',
+        'inline-flex h-11 md:h-8 items-center gap-2 rounded-actr border border-actr-border bg-actr-secondary px-2.5 font-mono text-[12px] leading-[16px] text-actr-fg transition-colors cursor-pointer',
         'hover:bg-actr-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-surface',
         className
       )}

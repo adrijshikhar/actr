@@ -62,6 +62,11 @@ function FailAlertsRow({ isPhone }: { isPhone: boolean }) {
     () => getStoredFailAlerts() && getNotificationPermission() === 'granted'
   );
   const [alertNotice, setAlertNotice] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (getStoredFailAlerts() && getNotificationPermission() !== 'granted') {
+      setStoredFailAlerts(false);
+    }
+  }, []);
 
   const handleAlertsChange = async (next: boolean) => {
     if (!next) {
@@ -125,7 +130,6 @@ export function SettingsGeneralSection({
               value={theme}
               options={THEME_OPTIONS}
               onValueChange={setTheme}
-              className={isPhone ? 'h-11' : undefined}
             />
           }
         />
@@ -139,7 +143,6 @@ export function SettingsGeneralSection({
               value={logTimes}
               options={LOG_TIME_OPTIONS}
               onValueChange={setLogTimes}
-              className={isPhone ? 'h-11' : undefined}
             />
           }
         />

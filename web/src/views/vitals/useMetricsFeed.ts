@@ -23,10 +23,10 @@ function useInitialStatusSample(
   syncVisible: () => void
 ) {
   React.useEffect(() => {
-    if (status && bufferRef.current.length === 0) {
+    if (status && status.host_cpu != null && bufferRef.current.length === 0) {
       bufferRef.current = [
         mapTelemetrySample({
-          host_cpu: status.host_cpu,
+          host_cpu: status.host_cpu ?? undefined,
           host_mem_used: status.host_mem_used,
           host_mem_total: status.host_mem_total,
         }),
@@ -79,6 +79,8 @@ export function useMetricsFeed({
   const cadenceRef = React.useRef(refreshCadence);
   const windowRef = React.useRef(timeWindow);
   const lastRenderRef = React.useRef(0);
+  const historyControllerRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => historyControllerRef.current?.abort(), [isUnauthorized]);
 
   isPausedRef.current = isPaused;
   cadenceRef.current = refreshCadence;
@@ -90,13 +92,17 @@ export function useMetricsFeed({
 
   const loadHistory = React.useCallback(async () => {
     if (isUnauthorized) return;
+    historyControllerRef.current?.abort();
+    const controller = new AbortController();
+    historyControllerRef.current = controller;
     try {
-      const history = await fetchMetricsHistory(500);
+      const history = await fetchMetricsHistory(500, undefined, controller.signal);
+      if (controller.signal.aborted) return;
       if (history.length > 0) {
         const existing = hasRealDataRef.current ? bufferRef.current : [];
         hasRealDataRef.current = true;
         bufferRef.current = mergeTelemetryHistory(history, existing);
-        syncVisible();
+        if (!isPausedRef.current) syncVisible();
       }
     } catch {
       // SSE stream continues even if history fetch fails

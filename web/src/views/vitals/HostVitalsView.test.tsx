@@ -77,13 +77,22 @@ describe('HostVitalsView states and stream lifecycle', () => {
       <HostVitalsView status={{ ...ACTIVE_STATUS, active_jobs: 0 }} />
     );
 
-    await waitFor(() => expect(api.fetchMetricsHistory).toHaveBeenCalledWith(500));
+    await waitFor(() => expect(api.fetchMetricsHistory).toHaveBeenCalledWith(500, undefined, expect.any(AbortSignal)));
     expect(screen.getAllByText('Measured while a job runs')).toHaveLength(4);
     expect(screen.queryByText('0 B/s')).not.toBeInTheDocument();
     expect(screen.queryByText('Live Vitals')).not.toBeInTheDocument();
 
     unmount();
     expect(unsub).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not invent job telemetry in the initial status sample', async () => {
+    vi.spyOn(api, 'fetchMetricsHistory').mockResolvedValue([]);
+    vi.spyOn(sse, 'subscribeMetrics').mockReturnValue(vi.fn());
+    render(<HostVitalsView status={ACTIVE_STATUS} />);
+    await waitFor(() => expect(api.fetchMetricsHistory).toHaveBeenCalled());
+    expect(screen.queryByText('Load 0.00 over 1 minute')).not.toBeInTheDocument();
+    expect(screen.queryByText('0 B/s')).not.toBeInTheDocument();
   });
 
   it('pre-fills history, shows active Disk write & Network values, and toggles pause', async () => {

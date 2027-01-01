@@ -1,11 +1,6 @@
 import * as React from 'react';
 import { LoaderCircle } from 'lucide-react';
-import {
-  fetchServiceStatus,
-  isUnauthorizedError,
-  stopService,
-  type ServiceStatusResponse,
-} from '@/lib/api';
+import { daemonFailureMessage, getDaemonFailure, runDaemonAction, type DaemonActionOptions, type DaemonFailure } from '@/lib/daemon';
 import { isRunningStatus } from '@/lib/status';
 import { useOptionalAppContext } from '@/views/secrets/helpers';
 import { Button } from '@/components/ui/button';
@@ -22,7 +17,6 @@ export interface StopDaemonDialogProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   activeJobs?: number;
-  serviceStatus?: ServiceStatusResponse | null;
   onStopSuccess?: () => void | Promise<void>;
   pollIntervalMs?: number;
   timeoutMs?: number;
@@ -32,10 +26,6 @@ export function shouldConfirmStop(activeJobs: number): boolean {
   return Number.isFinite(activeJobs) && activeJobs > 0;
 }
 
-function isStoppedServiceState(status?: string | null): boolean {
-  return status === 'stopped' || status === 'installed/stopped';
-}
-
 function formatInterruptedJobsLine(activeJobs: number): string | null {
   if (!shouldConfirmStop(activeJobs)) return null;
   return activeJobs === 1
@@ -43,53 +33,12 @@ function formatInterruptedJobsLine(activeJobs: number): string | null {
     : `${activeJobs} running jobs will be interrupted.`;
 }
 
-function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
-    const onAbort = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); };
-    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-async function pollUntilStopped(signal: AbortSignal, pollIntervalMs: number, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (!signal.aborted) {
-    const svc = await fetchServiceStatus(signal);
-    if (isStoppedServiceState(svc.status)) return true;
-    if (Date.now() >= deadline) return false;
-    await sleepWithAbort(pollIntervalMs, signal);
-  }
-  return false;
-}
-
-async function runStopSequence(opts: {
-  signal: AbortSignal;
-  pollIntervalMs: number;
-  timeoutMs: number;
-  onSuccess: () => Promise<void>;
-  onUnauthorized: () => Promise<void>;
-  setError: (msg: string | null) => void;
-}) {
-  try {
-    await stopService();
-    const stopped = await pollUntilStopped(opts.signal, opts.pollIntervalMs, opts.timeoutMs);
-    if (opts.signal.aborted) return;
-    if (stopped) await opts.onSuccess();
-    else opts.setError('Could not stop daemon. The daemon is still running.');
-  } catch (err) {
-    if (opts.signal.aborted) return;
-    if (isUnauthorizedError(err)) { await opts.onUnauthorized(); return; }
-    opts.setError(err instanceof Error && err.message ? err.message : 'Could not stop daemon.');
-  }
-}
-
 function useStopDaemonAction(opts: {
   open: boolean;
   pollIntervalMs: number;
   timeoutMs: number;
   onSuccess: () => Promise<void>;
-  onUnauthorized: () => Promise<void>;
+  stop?: (options: DaemonActionOptions) => Promise<DaemonFailure | undefined>;
 }) {
   const [stopping, setStopping] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -106,13 +55,27 @@ function useStopDaemonAction(opts: {
   React.useEffect(() => () => abortRef.current?.abort(), []);
 
   const confirmStop = async () => {
-    abortRef.current?.abort();
+    if (abortRef.current) return;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setStopping(true);
     setError(null);
-    await runStopSequence({ ...opts, signal: ctrl.signal, setError });
-    if (!ctrl.signal.aborted) setStopping(false);
+    const options = { signal: ctrl.signal, inline: true, pollIntervalMs: opts.pollIntervalMs, timeoutMs: opts.timeoutMs };
+    try {
+      if (opts.stop) {
+        const failure = await opts.stop(options);
+        if (ctrl.signal.aborted) return;
+        if (failure) { setError(daemonFailureMessage(failure)); return; }
+      } else {
+        await runDaemonAction('stop', options);
+      }
+      if (!ctrl.signal.aborted) await opts.onSuccess();
+    } catch (error) {
+      if (!ctrl.signal.aborted) setError(daemonFailureMessage(getDaemonFailure(error)));
+    } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
+      if (!ctrl.signal.aborted) setStopping(false);
+    }
   };
 
   return { stopping, error, confirmStop };
@@ -165,23 +128,29 @@ export function StopDaemonDialog({
   const setOpen = onOpenChangeProp ?? ctx?.setStopModalOpen;
   const isPhone = ctx?.isPhone ?? false;
   const cancelBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const trigger = React.useRef<HTMLElement | null>(null);
   const activeJobs = useResolvedActiveJobs(activeJobsProp);
 
   const onSuccess = async () => {
-    await ctx?.refreshAll();
-    ctx?.pushToast({ id: `daemon-stopped-${Date.now()}`, kind: 'success', title: 'Daemon stopped' });
-    await onStopSuccess?.();
     setOpen?.(false);
+    await onStopSuccess?.();
   };
-  const onUnauthorized = async () => { await ctx?.refreshAll(); setOpen?.(false); };
-  const { stopping, error, confirmStop } = useStopDaemonAction({ open, pollIntervalMs, timeoutMs, onSuccess, onUnauthorized });
+  const { stopping, error, confirmStop } = useStopDaemonAction({ open, pollIntervalMs, timeoutMs, onSuccess, stop: ctx?.handleStopDaemon });
   const handleOpenChange = (next: boolean) => { if (!next && stopping) return; setOpen?.(next); };
   const btnSize = isPhone ? 'phone' : 'default';
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        onOpenAutoFocus={(e) => { e.preventDefault(); cancelBtnRef.current?.focus(); }}
+        onOpenAutoFocus={(event) => {
+          trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          event.preventDefault();
+          cancelBtnRef.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          trigger.current?.focus();
+        }}
         onEscapeKeyDown={(e) => { if (stopping) e.preventDefault(); }}
         onPointerDownOutside={(e) => { if (stopping) e.preventDefault(); }}
       >
@@ -193,7 +162,7 @@ export function StopDaemonDialog({
           <Button ref={cancelBtnRef} type="button" variant="outline" size={btnSize} disabled={stopping} onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="button" variant="danger" size={btnSize} pending={stopping} disabled={stopping} onClick={() => void confirmStop()}>
+          <Button type="button" variant="danger" size={btnSize} pending={stopping} pendingLabel="Stopping…" disabled={stopping} onClick={() => void confirmStop()}>
             Stop daemon
           </Button>
         </DialogFooter>

@@ -31,7 +31,7 @@ function getTextareaClassName(
   return cn(
     'min-h-[80px] w-full rounded-actr border px-2.5 py-2 text-[13px] leading-[20px] transition-colors duration-150 resize-y',
     'focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
-    secretToggle && 'pr-9',
+    secretToggle && 'pr-14 md:pr-9',
     useNativeMask && '[-webkit-text-security:disc]',
     useMirrorMask
       ? 'relative z-10 bg-transparent font-mono text-transparent caret-actr-fg placeholder:text-actr-muted-text selection:bg-actr-selection selection:text-transparent'
@@ -49,7 +49,7 @@ function SecretEyeButton({ isMasked, onClick }: { isMasked: boolean; onClick: ()
       type="button"
       onClick={onClick}
       aria-label={isMasked ? 'Show secret value' : 'Hide secret value'}
-      className="absolute right-1.5 top-1.5 z-20 inline-flex h-7 w-7 items-center justify-center rounded-actr-sm text-actr-muted-text hover:bg-actr-muted hover:text-actr-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-secondary cursor-pointer"
+      className="absolute right-1.5 top-1.5 z-20 inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-actr-sm text-actr-muted-text hover:bg-actr-muted hover:text-actr-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-secondary cursor-pointer"
     >
       {isMasked ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
     </button>
@@ -94,7 +94,7 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
               ref={mirrorRef}
               aria-hidden="true"
               data-testid="textarea-masked-mirror"
-              className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-2.5 py-2 pr-9 font-mono text-[13px] leading-[20px] text-actr-fg"
+              className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-2.5 py-2 pr-14 md:pr-9 font-mono text-[13px] leading-[20px] text-actr-fg"
             >
               {maskSecretText(s.rawValue)}
             </div>

@@ -5,26 +5,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>actr web dashboard</title>
-    <script>
-      (function () {
-        try {
-          var pref = localStorage.getItem('actr.theme');
-          var valid = pref === 'light' || pref === 'dark' || pref === 'system' ? pref : 'system';
-          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var resolved = valid === 'system' ? (prefersDark ? 'dark' : 'light') : valid;
-          var root = document.documentElement;
-          root.dataset.theme = resolved;
-          if (resolved === 'dark') {
-            root.classList.add('dark');
-          } else {
-            root.classList.remove('dark');
-          }
-        } catch (e) {
-          document.documentElement.dataset.theme = 'dark';
-          document.documentElement.classList.add('dark');
-        }
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet" />

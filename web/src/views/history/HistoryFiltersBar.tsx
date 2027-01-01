@@ -1,4 +1,5 @@
-import { Search } from 'lucide-react';
+import { Search, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 
@@ -11,6 +12,7 @@ export interface HistoryFiltersBarProps {
   onRepoChange: (next: string) => void;
   repositories: string[];
   isPhone?: boolean;
+  onClearEndedSince?: () => void;
 }
 
 export function HistoryFiltersBar({
@@ -22,6 +24,7 @@ export function HistoryFiltersBar({
   onRepoChange,
   repositories,
   isPhone = false,
+  onClearEndedSince,
 }: HistoryFiltersBarProps) {
   const sizeVariant = isPhone ? 'phone' : 'default';
   return (
@@ -53,6 +56,11 @@ export function HistoryFiltersBar({
           {repositories.map((repo) => <option key={repo} value={repo}>{repo}</option>)}
         </Select>
       </div>
+      {onClearEndedSince && (
+        <Button variant="outline" size={sizeVariant} onClick={onClearEndedSince} aria-label="Clear 24-hour filter">
+          Last 24 hours <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </Button>
+      )}
     </div>
   );
 }

@@ -12,7 +12,7 @@ import { CountTile } from '@/components/ui/card';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { DashboardMetricGrid } from './dashboard/DashboardMetricCards';
 import { DashboardRecentRuns } from './dashboard/DashboardRecentRuns';
-import { countFailedInLast24Hours, deriveDashboardState } from './dashboard/dashboardUtils';
+import { deriveDashboardState } from './dashboard/dashboardUtils';
 
 export interface DashboardViewProps {
   status: StatusResponse | null;
@@ -24,13 +24,16 @@ export interface DashboardViewProps {
   serviceStatus?: ServiceStatusResponse | null;
   onSelectRun: (id: string) => void;
   onNavigateTab?: (tab: string) => void;
-  onOpenHistoryWithStatus?: (statusFilter: string | null) => void;
+  onOpenHistoryWithStatus?: (statusFilter: string, endedSince: string) => void;
   onOpenSettings?: (section?: SettingsSection) => void;
   onStartDaemon?: () => void;
   onToggleService?: () => void;
   serviceActionLoading?: boolean;
   onRefresh?: () => void;
 }
+
+const EMPTY_RUNS: RunRecord[] = [];
+const EMPTY_RUNNERS: RunnerInfo[] = [];
 
 function useOptionalAppContext() {
   try {
@@ -40,43 +43,49 @@ function useOptionalAppContext() {
   }
 }
 
-function useFailedRuns24h(runs: RunRecord[], isUnauthorized: boolean) {
-  const [serverFailedRuns, setServerFailedRuns] = React.useState<RunRecord[] | null>(null);
+const FAILED_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function useFailedRuns24h(
+  enabled: boolean,
+  totalRunsCount: number | undefined,
+  activeJobs: number | undefined
+) {
+  const [failedRuns, setFailedRuns] = React.useState<{ total: number; endedSince: string } | null>(null);
   const ctrlRef = React.useRef<AbortController | null>(null);
 
-  const loadFailedRuns = React.useCallback(async () => {
-    if (isUnauthorized) return;
+  const refreshFailedRuns = React.useCallback(async () => {
+    if (!enabled) return;
     ctrlRef.current?.abort();
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
+    const endedSince = new Date(Date.now() - FAILED_WINDOW_MS).toISOString();
     try {
-      const res = await fetchRuns({ limit: 100, status: 'failed' }, ctrl.signal);
-      if (!ctrl.signal.aborted) {
-        setServerFailedRuns(res.runs);
-      }
+      const { total } = await fetchRuns({ limit: 1, status: 'failed', ended_since: endedSince }, ctrl.signal);
+      if (!ctrl.signal.aborted) setFailedRuns({ total, endedSince });
     } catch {
-      // Fallback to runs list passed via props/context
+      if (!ctrl.signal.aborted) setFailedRuns(null);
     }
-  }, [isUnauthorized]);
+  }, [enabled]);
 
   React.useEffect(() => {
-    void loadFailedRuns();
+    if (!enabled) {
+      setFailedRuns(null);
+      return;
+    }
+    void refreshFailedRuns();
+    const timer = setInterval(() => void refreshFailedRuns(), 60_000);
     return () => {
+      clearInterval(timer);
       ctrlRef.current?.abort();
     };
-  }, [loadFailedRuns, runs]);
+  }, [enabled, refreshFailedRuns, totalRunsCount, activeJobs]);
 
-  const count = React.useMemo(
-    () => countFailedInLast24Hours(serverFailedRuns ?? runs),
-    [serverFailedRuns, runs]
-  );
-
-  return { failedIn24h: count, refreshFailedRuns: loadFailedRuns };
+  return { failedRuns, refreshFailedRuns };
 }
 
 function DashboardCountsGrid(props: {
   activeJobsCount: number;
-  failedIn24h: number;
+  failedIn24h: number | undefined;
   runnerCount: number;
   totalRunsCount: number;
   daemonRunning: boolean;
@@ -87,7 +96,7 @@ function DashboardCountsGrid(props: {
 }) {
   const showFigures = !props.isUnauthorized && props.hasStatus;
   const activeVal = showFigures && props.daemonRunning ? props.activeJobsCount : '—';
-  const failedVal = showFigures ? props.failedIn24h : '—';
+  const failedVal = showFigures ? (props.failedIn24h ?? '—') : '—';
   const runnersVal = showFigures ? props.runnerCount : '—';
   const totalVal = showFigures ? props.totalRunsCount : '—';
 
@@ -103,9 +112,9 @@ function DashboardCountsGrid(props: {
         label="Failed in 24 hours"
         figure={failedVal}
         icon={<CircleX className="h-4 w-4" />}
-        highlightError={showFigures && props.failedIn24h > 0}
+        highlightError={showFigures && (props.failedIn24h ?? 0) > 0}
         loading={props.isLoading}
-        onClick={showFigures ? props.onOpenFailedHistory : undefined}
+        onClick={showFigures && props.failedIn24h !== undefined ? props.onOpenFailedHistory : undefined}
       />
       <CountTile
         label="Runners"
@@ -135,9 +144,9 @@ function useDashboardNavigation(
     if (props.onOpenSettings) props.onOpenSettings(section);
     else ctx?.openSettings(section);
   };
-  const openFailedHistory = () => {
-    if (props.onOpenHistoryWithStatus) props.onOpenHistoryWithStatus('failed');
-    else if (ctx?.openHistoryWithStatus) ctx.openHistoryWithStatus('failed');
+  const openFailedHistory = (endedSince: string) => {
+    if (props.onOpenHistoryWithStatus) props.onOpenHistoryWithStatus('failed', endedSince);
+    else if (ctx?.openHistoryWithStatus) ctx.openHistoryWithStatus('failed', endedSince);
     else openTab('history');
   };
   return { openTab, openSettings, openFailedHistory };
@@ -150,24 +159,33 @@ function useRefreshBinding(
   React.useEffect(() => {
     if (!refreshHandlerRef) return;
     refreshHandlerRef.current = handler;
-    return () => { refreshHandlerRef.current = null; };
+    return () => {
+      if (refreshHandlerRef.current === handler) {
+        refreshHandlerRef.current = null;
+      }
+    };
   }, [refreshHandlerRef, handler]);
 }
 
 export function DashboardView(props: DashboardViewProps) {
   const ctx = useOptionalAppContext();
   const status = props.status ?? ctx?.status ?? null;
-  const runs = props.runs ?? ctx?.runs ?? [];
-  const runners = props.runners ?? ctx?.runners ?? [];
+  const runs = props.runs ?? ctx?.runs ?? EMPTY_RUNS;
+  const runners = props.runners ?? ctx?.runners ?? EMPTY_RUNNERS;
   const isLoading = props.isLoading ?? ctx?.isLoading ?? false;
   const isUnauthorized = props.isUnauthorized ?? ctx?.isUnauthorized ?? false;
   const serviceStatus = props.serviceStatus ?? ctx?.serviceStatus ?? null;
-  const { failedIn24h, refreshFailedRuns } = useFailedRuns24h(runs, isUnauthorized);
+  const resolvedTotalRuns = props.totalRunsCount ?? ctx?.totalRunsCount;
+  const { failedRuns, refreshFailedRuns } = useFailedRuns24h(
+    status !== null && !isUnauthorized,
+    resolvedTotalRuns,
+    status?.active_jobs
+  );
   useRefreshBinding(ctx?.refreshHandlerRef, refreshFailedRuns);
 
   const derived = deriveDashboardState({
     status, runs, runners, serviceStatus,
-    totalRunsCount: props.totalRunsCount ?? ctx?.totalRunsCount,
+    totalRunsCount: resolvedTotalRuns,
   });
   const nav = useDashboardNavigation(props, ctx);
   const isPhone = ctx?.isPhone ?? false;
@@ -182,10 +200,11 @@ export function DashboardView(props: DashboardViewProps) {
           onOpenVitals={() => nav.openTab('vitals')} onOpenDaemonSettings={() => nav.openSettings('daemon')}
         />
         <DashboardCountsGrid
-          activeJobsCount={derived.activeJobsCount} failedIn24h={failedIn24h}
+          activeJobsCount={derived.activeJobsCount} failedIn24h={failedRuns?.total}
           runnerCount={derived.runnerCount} totalRunsCount={derived.totalRunsCount}
           daemonRunning={derived.daemonRunning} hasStatus={status !== null}
-          isLoading={isLoading} isUnauthorized={isUnauthorized} onOpenFailedHistory={nav.openFailedHistory}
+          isLoading={isLoading} isUnauthorized={isUnauthorized}
+          onOpenFailedHistory={() => { if (failedRuns) nav.openFailedHistory(failedRuns.endedSince); }}
         />
         <DashboardRecentRuns
           runs={runs} isLoading={isLoading} isUnauthorized={isUnauthorized}

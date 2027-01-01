@@ -136,7 +136,7 @@ export function LogSearchBar({
 }: LogSearchBarProps) {
   const matchLabel = query.trim() ? (matchCount > 0 ? `${activeMatchIndex + 1} of ${matchCount}` : 'No matches') : '';
   return (
-    <div className="h-10 md:h-9 px-3 bg-actr-surface border-b border-actr-border flex items-center justify-between gap-2 flex-shrink-0 font-sans">
+    <div className="min-h-11 md:min-h-9 px-3 bg-actr-surface border-b border-actr-border flex items-center justify-between gap-2 flex-shrink-0 font-sans">
       <div className="flex items-center gap-2 flex-1 min-w-0">
         <Search className="w-3.5 h-3.5 text-actr-muted-text flex-shrink-0" aria-hidden="true" />
         <input
@@ -149,14 +149,14 @@ export function LogSearchBar({
           }}
           placeholder="Search logs..."
           aria-label="Search logs input"
-          className="bg-transparent text-[12px] leading-[16px] text-actr-fg placeholder:text-actr-muted-text focus:outline-none w-full"
+          className="bg-transparent text-[12px] leading-[16px] text-actr-fg placeholder:text-actr-muted-text focus:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent w-full"
         />
       </div>
       <div className="flex items-center gap-1.5 flex-shrink-0">
         {matchLabel && <span className="text-[11px] text-actr-muted-text tabular-nums">{matchLabel}</span>}
-        <Button variant="ghost" size="icon" onClick={onPrev} disabled={matchCount === 0} className="h-7 w-7" aria-label="Previous match"><ChevronUp className="w-3.5 h-3.5" /></Button>
-        <Button variant="ghost" size="icon" onClick={onNext} disabled={matchCount === 0} className="h-7 w-7" aria-label="Next match"><ChevronDown className="w-3.5 h-3.5" /></Button>
-        <Button variant="ghost" size="icon" onClick={onClose} className="h-7 w-7" aria-label="Close search"><X className="w-3.5 h-3.5" /></Button>
+        <Button variant="ghost" size="icon" onClick={onPrev} disabled={matchCount === 0} className="h-11 w-11 md:h-8 md:w-8" aria-label="Previous match"><ChevronUp className="w-3.5 h-3.5" /></Button>
+        <Button variant="ghost" size="icon" onClick={onNext} disabled={matchCount === 0} className="h-11 w-11 md:h-8 md:w-8" aria-label="Next match"><ChevronDown className="w-3.5 h-3.5" /></Button>
+        <Button variant="ghost" size="icon" onClick={onClose} className="h-11 w-11 md:h-8 md:w-8" aria-label="Close search"><X className="w-3.5 h-3.5" /></Button>
       </div>
     </div>
   );
@@ -168,7 +168,7 @@ export function LogEmptyState({ isLoading, isStreaming, emptyMessage }: { isLoad
       {isLoading ? (
         <><LoaderCircle className="w-5 h-5 animate-spin text-actr-accent-text" aria-hidden="true" /><p className="text-[12px] leading-[16px]">Loading logs...</p></>
       ) : isStreaming ? (
-        <><span className="w-2 h-2 rounded-full bg-actr-ok animate-ping" aria-hidden="true" /><p className="text-[12px] leading-[16px] text-actr-fg font-medium">Waiting for runner process output...</p></>
+        <><span className="w-2 h-2 rounded-full bg-actr-ok-solid animate-ping" aria-hidden="true" /><p className="text-[12px] leading-[16px] text-actr-fg font-medium">Waiting for runner process output...</p></>
       ) : (
         <><Terminal className="w-7 h-7 text-actr-border-strong" aria-hidden="true" /><p className="text-[12px] leading-[16px]">{emptyMessage}</p></>
       )}
@@ -219,7 +219,9 @@ export function useLogViewerShortcuts(
   setIsFullscreen: React.Dispatch<React.SetStateAction<boolean>>
 ) {
   useEffect(() => {
+    let focusTimer: ReturnType<typeof setTimeout> | undefined;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const isInput = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable);
@@ -229,7 +231,8 @@ export function useLogViewerShortcuts(
         if (!focusInsidePanel) return;
         e.preventDefault();
         setIsSearchOpen(true);
-        setTimeout(() => searchInputRef.current?.focus(), 0);
+        if (focusTimer) clearTimeout(focusTimer);
+        focusTimer = setTimeout(() => searchInputRef.current?.focus(), 0);
         return;
       }
       if (e.key === 'Escape') {
@@ -237,12 +240,12 @@ export function useLogViewerShortcuts(
         else if (isFullscreen) { e.preventDefault(); setIsFullscreen(false); }
         return;
       }
-      if (e.key.toLowerCase() === 'z' && !isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key.toLowerCase() === 'z' && focusInsidePanel && !isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         setIsFullscreen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => { window.removeEventListener('keydown', handleKeyDown); if (focusTimer) clearTimeout(focusTimer); };
   }, [panelRef, searchInputRef, isSearchOpen, isFullscreen, setIsSearchOpen, setSearchQuery, setIsFullscreen]);
 }

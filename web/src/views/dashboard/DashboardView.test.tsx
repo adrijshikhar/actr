@@ -1,9 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunnerInfo, RunRecord, StatusResponse } from '@/lib/api';
 import { DashboardView } from '../DashboardView';
-import { countFailedInLast24Hours, splitValueUnit } from './dashboardUtils';
 
 const BASE_STATUS: StatusResponse = {
   version: 'v0.4.1',
@@ -39,33 +38,43 @@ function makeRun(id: string, overrides: Partial<RunRecord> = {}): RunRecord {
   };
 }
 
-describe('dashboardUtils calculations', () => {
-  it('counts only failed runs whose ended_at is within 24 hours', () => {
-    const now = Date.parse('2027-01-02T12:00:00Z');
-    const runs = [
-      makeRun('1', { status: 'failed', ended_at: '2027-01-02T10:00:00Z' }),
-      makeRun('2', { status: 'failure', ended_at: '2027-01-01T12:00:00Z' }),
-      makeRun('3', { status: 'failed', ended_at: '2027-01-01T11:59:59Z' }),
-      makeRun('4', { status: 'success', ended_at: '2027-01-02T11:00:00Z' }),
-      makeRun('5', { status: 'failed', ended_at: '' }),
-    ];
-    expect(countFailedInLast24Hours(runs, now)).toBe(2);
-    expect(splitValueUnit('15.4 GB')).toEqual({ value: '15.4', unit: 'GB' });
-  });
+const fetchMock = vi.fn();
+beforeEach(() => {
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(() => Promise.resolve(Response.json({ runs: [], total: 0 })));
+  vi.stubGlobal('fetch', fetchMock);
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe('DashboardView metrics and recent runs', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
+  it('does not reload the count for an unchanged poll or retain it after losing access', async () => {
+    const props = {
+      status: BASE_STATUS, runs: [makeRun('before')], runners: BASE_RUNNERS,
+      totalRunsCount: 101, onSelectRun: vi.fn(),
+    };
+    const { rerender } = render(<DashboardView {...props} />);
+    expect(await screen.findByRole('button', { name: /Failed in 24 hours/i })).toBeInTheDocument();
+    rerender(<DashboardView {...props} runs={[makeRun('after')]} />);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender(<DashboardView {...props} isUnauthorized />);
+    expect(screen.queryByRole('button', { name: /Failed in 24 hours/i })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('uses server totalRunsCount, renders slots ring without %, and clicks Failed in 24 hours', async () => {
     const user = userEvent.setup();
     const onOpenHistoryWithStatus = vi.fn();
     const onSelectRun = vi.fn();
+    fetchMock.mockImplementation(() => Promise.resolve(Response.json({ runs: [makeRun('sample')], total: 137 })));
     const runs = Array.from({ length: 12 }, (_, idx) =>
       makeRun(`run-${idx + 1}`, {
         status: idx < 2 ? 'failed' : idx === 2 ? 'queued' : 'success',
+        driver: idx === 0 ? '' : 'host',
       })
     );
 
@@ -93,8 +102,17 @@ describe('DashboardView metrics and recent runs', () => {
     expect(rows).toHaveLength(11); // 1 header + 10 rows max
     expect(screen.getByRole('img', { name: 'Queued' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Failed in 24 hours/i }));
-    expect(onOpenHistoryWithStatus).toHaveBeenCalledWith('failed');
+    const failedTile = await screen.findByRole('button', { name: /Failed in 24 hours/i });
+    expect(within(failedTile).getByText('137')).toBeInTheDocument();
+    const request = new URL(fetchMock.mock.calls[0][0], 'http://localhost');
+    expect(request.searchParams.get('limit')).toBe('1');
+    expect(request.searchParams.get('status')).toBe('failed');
+    const cutoff = request.searchParams.get('ended_since');
+    expect(cutoff).not.toBeNull();
+    expect(Math.abs(Date.now() - Date.parse(cutoff!) - 24 * 60 * 60 * 1000)).toBeLessThan(10_000);
+    await user.click(failedTile);
+    expect(onOpenHistoryWithStatus).toHaveBeenCalledWith('failed', cutoff);
+    expect(within(rows[1]).getAllByRole('cell')[4]).toHaveTextContent('—');
 
     fireEvent.keyDown(rows[1], { key: 'Enter' });
     expect(onSelectRun).toHaveBeenCalledWith('run-1');
@@ -148,6 +166,24 @@ describe('DashboardView empty and first-start states', () => {
 describe('DashboardView offline state', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('shows a terminal-started daemon as running, and uses a dash for unavailable CPU', async () => {
+    render(
+      <DashboardView
+        status={{ ...BASE_STATUS, host_cpu: null }}
+        runs={[]}
+        runners={BASE_RUNNERS}
+        serviceStatus={{ status: 'not installed' }}
+        onSelectRun={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.getByText('1/8')).toBeInTheDocument();
+    expect(screen.queryByText('100.0% idle')).not.toBeInTheDocument();
+    expect(screen.queryByText('All cores, live')).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Failed in 24 hours/i })).toBeInTheDocument();
   });
 
   it('renders Daemon offline state keeping past runs and showing em-dash for slots and active jobs', () => {

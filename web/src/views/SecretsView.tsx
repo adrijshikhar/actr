@@ -53,7 +53,7 @@ function useSecretsContextSync(loadData: () => Promise<void>, anyDialogOpen: boo
   React.useEffect(() => {
     if (!refreshHandlerRef) return;
     refreshHandlerRef.current = loadData;
-    return () => { refreshHandlerRef.current = null; };
+    return () => { if (refreshHandlerRef.current === loadData) refreshHandlerRef.current = null; };
   }, [refreshHandlerRef, loadData]);
 
   React.useEffect(() => {
@@ -116,7 +116,7 @@ function useSecretsController(initialSecrets: SecretMetadata[]) {
   };
 
   return {
-    ...data, isPhone: ctx?.isPhone ?? false, isAddOpen, setIsAddOpen,
+    ...data, isUnauthorized: ctx?.isUnauthorized ?? false, isPhone: ctx?.isPhone ?? false, isAddOpen, setIsAddOpen,
     deleteTargetKey, setDeleteTargetKey, addSecretBtnRef,
     existingKeys, openAdd, openDelete, notifyMutation, restoreDeleteFocus,
   };
@@ -127,13 +127,13 @@ export function SecretsView({ secrets: initialSecrets = EMPTY_SECRETS }: Secrets
 
   return (
     <div className="space-y-4">
-      <SecretsHeaderRow count={s.secretsList.length} isPhone={s.isPhone} addBtnRef={s.addSecretBtnRef} onAddClick={s.openAdd} />
+      {s.isUnauthorized ? <span>—</span> : <SecretsHeaderRow count={s.secretsList.length} isPhone={s.isPhone} addBtnRef={s.addSecretBtnRef} onAddClick={s.openAdd} />}
       {s.errorMessage && (
         <Banner kind="error" action={<Button variant="ghost" onClick={() => s.setErrorMessage(null)}>Dismiss</Button>}>
           {s.errorMessage}
         </Banner>
       )}
-      <SecretsTable secrets={s.secretsList} isPhone={s.isPhone} onAddClick={s.openAdd} onDeleteClick={s.openDelete} />
+      {!s.isUnauthorized && <SecretsTable secrets={s.secretsList} isPhone={s.isPhone} onAddClick={s.openAdd} onDeleteClick={s.openDelete} />}
       <AddSecretDialog
         open={s.isAddOpen}
         existingKeys={s.existingKeys}

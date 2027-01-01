@@ -1,21 +1,6 @@
 import type { RunRecord, RunnerInfo, ServiceStatusResponse, StatusResponse } from '@/lib/api';
 import { calculateSlotSummary, type SlotSummary } from '@/lib/slots';
-import { isRunningStatus, normalizeStatus } from '@/lib/status';
-
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
-
-export function countFailedInLast24Hours(runs: RunRecord[], nowMs = Date.now()): number {
-  const cutoff = nowMs - TWENTY_FOUR_HOURS_MS;
-  let count = 0;
-  for (const run of runs) {
-    if (normalizeStatus(run.status) !== 'failed') continue;
-    if (!run.ended_at) continue;
-    const endedMs = Date.parse(run.ended_at);
-    if (!Number.isFinite(endedMs)) continue;
-    if (endedMs >= cutoff) count += 1;
-  }
-  return count;
-}
+import { isRunningStatus } from '@/lib/status';
 
 export function splitValueUnit(formatted: string): { value: string; unit: string } {
   const idx = formatted.indexOf(' ');
@@ -30,8 +15,7 @@ export function resolveDaemonRunning(
   status: StatusResponse | null,
   serviceStatus: ServiceStatusResponse | null
 ): boolean {
-  if (serviceStatus) return serviceStatus.status === 'running';
-  return Boolean(status?.daemon_connected);
+  return serviceStatus?.status === 'running' || Boolean(status?.daemon_connected);
 }
 
 export interface DashboardDerivedState {

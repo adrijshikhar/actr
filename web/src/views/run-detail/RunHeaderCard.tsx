@@ -76,8 +76,8 @@ function PhoneRunHeader({ vm, onBack }: { vm: HeaderViewModel; onBack: () => voi
 
 function DesktopRunHeader({ vm, onBack }: { vm: HeaderViewModel; onBack: () => void }) {
   return (
-    <Card className="min-h-[72px] flex flex-col justify-center md:flex-row md:items-center md:justify-between gap-4">
-      <div className="flex items-start gap-3 min-w-0">
+    <Card className="min-h-[72px] flex flex-col justify-center xl:flex-row xl:items-center xl:justify-between gap-4">
+      <div className="flex items-center gap-3 min-w-0">
         <Button variant="outline" size="default" onClick={onBack} className="flex-shrink-0">
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Back</span>
@@ -91,7 +91,7 @@ function DesktopRunHeader({ vm, onBack }: { vm: HeaderViewModel; onBack: () => v
           {vm.failedSummary && <p className="text-[12px] leading-[16px] font-medium text-actr-err">{vm.failedSummary}</p>}
         </div>
       </div>
-      <div className="flex items-center gap-8 flex-shrink-0">
+      <div className="grid grid-cols-4 gap-4 min-w-0 xl:flex xl:gap-8 xl:flex-shrink-0">
         <RunFact label="Repository" value={vm.repo} />
         <RunFact label="Driver" value={vm.driver} />
         <RunFact label="Duration" value={vm.duration} />

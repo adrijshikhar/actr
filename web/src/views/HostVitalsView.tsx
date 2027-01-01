@@ -39,12 +39,13 @@ function useVitalsToolbarState(
 
   React.useEffect(() => {
     if (!refreshHandlerRef) return;
-    refreshHandlerRef.current = async () => {
+    const handler = async () => {
       await feed.loadHistory();
       feed.lastRenderRef.current = Date.now();
       feed.syncVisible();
     };
-    return () => { refreshHandlerRef.current = null; };
+    refreshHandlerRef.current = handler;
+    return () => { if (refreshHandlerRef.current === handler) refreshHandlerRef.current = null; };
   }, [refreshHandlerRef, feed.loadHistory, feed.syncVisible, feed.lastRenderRef]);
 
   const handleTogglePause = () => {
@@ -89,7 +90,6 @@ export function HostVitalsView(props: HostVitalsViewProps) {
         totalMemoryBytes={status?.host_mem_total}
         hasActiveJob={hasActiveJob}
         isUnauthorized={isUnauthorized}
-        logTimes={ctx?.logTimes ?? 'utc'}
       />
     </div>
   );

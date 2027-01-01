@@ -140,7 +140,7 @@ function SidebarNav({
   );
   const items = buildNavItems({
     showBadges: !isLoading && !isUnauthorized,
-    daemonRunning: serviceStatus?.status === 'running',
+    daemonRunning: serviceStatus?.status !== 'stopping' && (serviceStatus?.status === 'running' || Boolean(status?.daemon_connected)),
     totalRunners: runners.length || status?.total_runners || 0,
     activeJobs,
     activeRunId,

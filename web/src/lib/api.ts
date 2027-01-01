@@ -25,7 +25,7 @@ export function isNetworkError(err: unknown): boolean {
   return err instanceof NetworkError;
 }
 
-async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
+export async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   let res: Response;
   try {
@@ -67,7 +67,8 @@ export interface StatusResponse {
   queued_jobs?: number;
   total_runners: number;
   max_concurrent_jobs?: number;
-  host_cpu: number;
+  cpu_cores?: number;
+  host_cpu: number | null;
   host_mem_used: number;
   host_mem_total: number;
   uptime_seconds: number;
@@ -136,6 +137,7 @@ export interface RunsQueryParams {
   repo?: string;
   status?: string;
   q?: string;
+  ended_since?: string;
 }
 
 export interface LogsResponse {
@@ -165,18 +167,18 @@ export interface TelemetrySample {
   disk_free_bytes: number;
   disk_total_bytes: number;
   disk_used_ratio: number;
-  disk_write_rate: number;
+  disk_write_rate?: number;
   step_disk_read_rate?: number;
   disk_inodes_free: number;
   disk_written_bytes?: number;
-  net_rx_rate: number;
-  net_tx_rate: number;
+  net_rx_rate?: number;
+  net_tx_rate?: number;
   net_rx_bytes?: number;
   net_tx_bytes?: number;
-  host_cpu: number;
+  host_cpu?: number;
   host_mem_used: number;
   host_mem_total: number;
-  host_load_1m: number;
+  host_load_1m?: number;
   trace_id?: string;
   span_id?: string;
 }
@@ -222,6 +224,7 @@ export async function fetchRuns(
   if (params?.repo) query.set('repo', params.repo);
   if (params?.status) query.set('status', params.status);
   if (params?.q) query.set('q', params.q);
+  if (params?.ended_since) query.set('ended_since', params.ended_since);
 
   const qs = query.toString();
   return request<RunsListResponse>(`/api/runs${qs ? `?${qs}` : ''}`, { signal });
@@ -303,14 +306,16 @@ export async function fetchServiceStatus(signal?: AbortSignal): Promise<ServiceS
   return request<ServiceStatusResponse>('/api/service', { signal });
 }
 
-export async function startService(): Promise<ServiceActionResponse> {
+export async function startService(signal?: AbortSignal): Promise<ServiceActionResponse> {
   return request<ServiceActionResponse>('/api/service/start', {
     method: 'POST',
+    signal,
   });
 }
 
-export async function stopService(): Promise<ServiceActionResponse> {
+export async function stopService(signal?: AbortSignal): Promise<ServiceActionResponse> {
   return request<ServiceActionResponse>('/api/service/stop', {
     method: 'POST',
+    signal,
   });
 }

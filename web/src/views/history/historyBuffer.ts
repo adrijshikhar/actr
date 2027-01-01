@@ -8,6 +8,7 @@ export interface HistoryFilters {
   q: string;
   status: string;
   repo: string;
+  endedSince?: string;
 }
 
 export interface BufferWindow {
@@ -139,6 +140,7 @@ export function buildRunsQueryParams(
   if (q) params.q = q;
   if (filters.status && filters.status !== 'all') params.status = filters.status;
   if (repo) params.repo = repo;
+  if (filters.endedSince) params.ended_since = filters.endedSince;
   return params;
 }
 

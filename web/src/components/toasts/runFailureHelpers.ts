@@ -121,7 +121,7 @@ export function detectLiveFailureTransitions(
       continue;
     }
     const endedMs = run.ended_at ? Date.parse(run.ended_at) : NaN;
-    if (!Number.isFinite(endedMs) || endedMs >= openedAtMs) {
+    if (Number.isFinite(endedMs) && endedMs >= openedAtMs) {
       newlyFailed.push(run);
     }
   }

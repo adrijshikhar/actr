@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAST_VISIT_STORAGE_KEY, setStoredFailAlerts, setStoredLastVisit } from '@/components/settings/preferences';
+import { getStoredLastVisit, LAST_VISIT_STORAGE_KEY, setStoredFailAlerts, setStoredLastVisit } from '@/components/settings/preferences';
 import { ToastProvider } from '@/components/ui/toast';
 import { AppProvider, useAppContext } from '@/context/AppContext';
 import type { RunRecord } from '@/lib/api';
@@ -29,6 +29,8 @@ function HookHarness(props: UseRunFailureToastsOptions) {
   useRunFailureToasts(props);
   return null;
 }
+
+const previousVisit = Date.parse('2027-01-01T10:00:00Z');
 
 describe('useRunFailureToasts on open', () => {
   beforeEach(() => { localStorage.clear(); });
@@ -59,7 +61,7 @@ describe('useRunFailureToasts on open', () => {
     expect(toast.title).toBe('2 runs failed since your last visit');
     expect(toast.description).toBe('Integration tests (#12) and CI (#45)');
     toast.action.onClick();
-    expect(openHistoryWithStatus).toHaveBeenCalledWith('failed');
+    expect(openHistoryWithStatus).toHaveBeenCalledWith('failed', '2027-01-01T10:00:00.000Z');
   });
 
   it('uses single-run text on open for 1 failure', async () => {
@@ -75,26 +77,62 @@ describe('useRunFailureToasts on open', () => {
     pushToast.mock.calls[0][0].action.onClick();
     expect(openRunDetail).toHaveBeenCalledWith('r1');
   });
+
+  it('waits for the first successful snapshot and retries a rejected catch-up without advancing the visit', async () => {
+    setStoredLastVisit(previousVisit);
+    const pushToast = vi.fn();
+    const fetchFailedRuns = vi.fn()
+      .mockRejectedValueOnce(new Error('History unavailable'))
+      .mockResolvedValue([makeRun({ status: 'failed', ended_at: '2027-01-01T10:05:00Z' })]);
+    const props = { pushToast, fetchFailedRuns, isLoading: false, runsSnapshotAt: previousVisit + 600000 };
+    const { rerender } = render(<HookHarness runs={[]} runsSnapshotReady={false} {...props} />);
+    expect(fetchFailedRuns).not.toHaveBeenCalled();
+    expect(getStoredLastVisit()).toBe(previousVisit);
+
+    await act(async () => rerender(<HookHarness runs={[]} runsSnapshotReady {...props} />));
+    expect(fetchFailedRuns).toHaveBeenCalledTimes(1);
+    expect(getStoredLastVisit()).toBe(previousVisit);
+    expect(pushToast).not.toHaveBeenCalled();
+
+    rerender(<HookHarness runs={[]} runsSnapshotReady {...props} />);
+    await waitFor(() => expect(pushToast).toHaveBeenCalledTimes(1));
+    expect(fetchFailedRuns).toHaveBeenCalledTimes(2);
+    expect(getStoredLastVisit()).toBeGreaterThan(previousVisit);
+  });
+
+  it('remembers the successful run snapshot time when the tab hides', () => {
+    const { rerender } = render(<HookHarness runs={[]} runsSnapshotAt={previousVisit} />);
+    const nextSnapshot = previousVisit + 5000;
+    rerender(<HookHarness runs={[]} runsSnapshotAt={nextSnapshot} />);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(getStoredLastVisit()).toBe(nextSnapshot);
+  });
 });
 
 describe('useRunFailureToasts interrupted on open', () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it('mentions interrupted runs when interrupted failures are included', async () => {
-    const pushInterrupted = vi.fn();
-    setStoredLastVisit(Date.parse('2027-01-01T10:00:00Z'));
-    render(
-      <HookHarness
-        runs={[makeRun({ id: 'r2', workflow: 'CI', status: 'interrupted', ended_at: '2027-01-01T10:06:00Z' })]}
-        isLoading={false}
-        isUnauthorized={false}
-        pushToast={pushInterrupted}
-        fetchFailedRuns={vi.fn().mockResolvedValue([makeRun({ id: 'r1', workflow: 'Build', status: 'failed', ended_at: '2027-01-01T10:05:00Z' })])}
-      />
-    );
-    await waitFor(() => expect(pushInterrupted).toHaveBeenCalledTimes(1));
-    expect(pushInterrupted.mock.calls[0][0].title).toBe('2 runs failed or were interrupted since your last visit');
+  it('includes interrupted runs outside the dashboard snapshot and beyond the first history page', async () => {
+    const pushToast = vi.fn();
+    setStoredLastVisit(previousVisit);
+    const fetchMock = vi.fn((url: string) => {
+      const query = new URL(url, 'http://localhost').searchParams;
+      const offset = Number(query.get('offset'));
+      const status = query.get('status') ?? '';
+      const total = status === 'interrupted' ? 101 : 1;
+      const runs = Array.from({ length: Math.min(total - offset, 100) }, (_, index) => makeRun({
+        id: `${status}-${offset + index}`, status, ended_at: '2027-01-01T10:05:00Z',
+      }));
+      return Promise.resolve(new Response(JSON.stringify({ runs, total, limit: 100, offset })));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<HookHarness runs={[]} pushToast={pushToast} />);
+    await waitFor(() => expect(pushToast).toHaveBeenCalledTimes(1));
+    expect(pushToast.mock.calls[0][0].title).toBe('102 runs failed or were interrupted since your last visit');
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url, 'http://localhost').searchParams.get('ended_since')))
+      .toEqual(Array(3).fill('2027-01-01T10:00:00.000Z'));
   });
 });
 
@@ -123,7 +161,7 @@ describe('useRunFailureToasts live transitions and notifications', () => {
     Object.assign(NotificationMock, { permission: 'granted', requestPermission: vi.fn() });
     vi.stubGlobal('Notification', NotificationMock);
     setStoredFailAlerts(true);
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
 
     const { rerender } = render(<HookHarness runs={[makeRun({ id: 'r1', workflow: 'Test (web-ui)', status: 'running' })]} isLoading={false} isUnauthorized={false} pushToast={pushToast} />);
     rerender(<HookHarness runs={[makeRun({ id: 'r1', workflow: 'Test (web-ui)', status: 'failed', ended_at: '2027-01-01T10:03:00Z' })]} isLoading={false} isUnauthorized={false} pushToast={pushToast} />);
@@ -131,13 +169,90 @@ describe('useRunFailureToasts live transitions and notifications', () => {
     await vi.advanceTimersByTimeAsync(2100);
     expect(NotificationMock).toHaveBeenCalledWith('Test (web-ui) failed', { body: 'aim, after 3m 24s' });
     expect(pushToast).not.toHaveBeenCalled();
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+  });
+
+  it('falls back to an in-app toast when browser notification creation throws', async () => {
+    const pushToast = vi.fn();
+    const NotificationMock = vi.fn(function () { throw new TypeError('Unsupported'); });
+    Object.assign(NotificationMock, { permission: 'granted' });
+    vi.stubGlobal('Notification', NotificationMock);
+    setStoredFailAlerts(true);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const { rerender } = render(<HookHarness runs={[makeRun()]} pushToast={pushToast} />);
+    rerender(<HookHarness runs={[makeRun({ status: 'failed' })]} pushToast={pushToast} />);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(NotificationMock).toHaveBeenCalledTimes(1);
+    expect(pushToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a genuine recent end time for unseen failures', async () => {
+    vi.setSystemTime(new Date('2027-01-01T10:00:00Z'));
+    const pushToast = vi.fn();
+    const { rerender } = render(<HookHarness runs={[]} pushToast={pushToast} />);
+    rerender(<HookHarness pushToast={pushToast} runs={[
+      makeRun({ id: 'empty', status: 'failed' }),
+      makeRun({ id: 'invalid', status: 'failed', ended_at: 'invalid' }),
+      makeRun({ id: 'old', status: 'interrupted', ended_at: '2027-01-01T09:59:59Z' }),
+      makeRun({ id: 'new', status: 'failed', ended_at: '2027-01-01T10:00:00Z' }),
+    ]} />);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(pushToast).toHaveBeenCalledTimes(1);
+    expect(pushToast.mock.calls[0][0].id).toBe('run-failed-new');
+  });
+
+  it.each(['catch-up', 'live'])('reports a failure once when the %s alert arrives first', async (first) => {
+    setStoredLastVisit(previousVisit);
+    const pushToast = vi.fn();
+    let completeCatchUp!: (runs: RunRecord[]) => void;
+    const fetchFailedRuns = () => new Promise<RunRecord[]>((resolve) => { completeCatchUp = resolve; });
+    const { rerender } = render(<HookHarness runs={[makeRun()]} pushToast={pushToast} fetchFailedRuns={fetchFailedRuns} />);
+    const failure = makeRun({ status: 'failed', ended_at: '2027-01-01T10:05:00Z' });
+    rerender(<HookHarness runs={[failure]} pushToast={pushToast} fetchFailedRuns={fetchFailedRuns} />);
+    if (first === 'live') {
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(pushToast).toHaveBeenCalledTimes(1);
+      expect(getStoredLastVisit()).toBe(previousVisit);
+    }
+    await act(async () => completeCatchUp([failure]));
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(pushToast).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('AppToastViewport integration', () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('waits for a valid runs response even when the rest of the dashboard loads', async () => {
+    const user = userEvent.setup();
+    setStoredLastVisit(previousVisit);
+    const firstRuns = vi.fn()
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ runs: [], total: 0, limit: 25, offset: 0 }))));
+    const catchUp = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
+      runs: [makeRun({ id: 'late', workflow: 'Delayed', status: 'failed', ended_at: '2027-01-01T10:05:00Z' })],
+      total: 1, limit: 100, offset: 0,
+    }))));
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('status=failed')) return catchUp();
+      if (url.includes('status=interrupted')) return Promise.resolve(new Response(JSON.stringify({ runs: [], total: 0, limit: 100, offset: 0 })));
+      if (url.startsWith('/api/runs')) return firstRuns();
+      return Promise.resolve(new Response('{}'));
+    }));
+    function Refresh() {
+      const { isLoading, refreshAll } = useAppContext();
+      return <button type="button" disabled={isLoading} onClick={() => void refreshAll()}>Refresh</button>;
+    }
+    render(<AppProvider><ToastProvider><Refresh /><AppToastViewport /></ToastProvider></AppProvider>);
+
+    const refresh = screen.getByRole('button', { name: 'Refresh' });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    expect(catchUp).not.toHaveBeenCalled();
+    expect(getStoredLastVisit()).toBe(previousVisit);
+    await user.click(refresh);
+    expect(await screen.findByText('Delayed failed')).toBeInTheDocument();
+    expect(catchUp).toHaveBeenCalledTimes(1);
+  });
 
   it('renders inside AppProvider and holds toasts while dialog is open', async () => {
     const user = userEvent.setup();

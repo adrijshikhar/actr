@@ -86,7 +86,7 @@ function DesktopRunRow({ run, onSelectRun }: { run: RunRecord; onSelectRun: (id:
       <TableCell className="max-w-[180px]">
         <span className="block truncate text-actr-muted-text" title={repoName}>{repoName}</span>
       </TableCell>
-      <TableCell className="text-[11px] leading-[16px] text-actr-muted-text whitespace-nowrap">{run.driver || 'docker'}</TableCell>
+      <TableCell className="text-[11px] leading-[16px] text-actr-muted-text whitespace-nowrap">{run.driver || '—'}</TableCell>
       <TableCell className="tabular-nums text-actr-muted-text whitespace-nowrap">{formatRunDuration(run)}</TableCell>
       <TableCell className="text-[11px] leading-[16px] text-actr-muted-text tabular-nums whitespace-nowrap">{formatRelativeTime(run.started_at)}</TableCell>
       <TableCell className="text-right whitespace-nowrap">

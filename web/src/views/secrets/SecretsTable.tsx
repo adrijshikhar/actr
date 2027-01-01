@@ -30,9 +30,9 @@ function SecretRow({
 }) {
   return (
     <TableRow className="h-12 hover:bg-actr-secondary">
-      <TableCell className="w-[34%]">
+      <TableCell className="w-[40%]">
         <Tooltip content={secret.key}>
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0" title={secret.key}>
             <KeyRound className="h-4 w-4 text-actr-muted-text flex-shrink-0" aria-hidden="true" />
             <span className="font-mono text-[13px] leading-[20px] font-semibold text-actr-heading truncate">
               {secret.key}
@@ -40,10 +40,10 @@ function SecretRow({
           </div>
         </Tooltip>
       </TableCell>
-      <TableCell className="w-[58%] text-[13px] leading-[20px] text-actr-muted-text truncate">
+      <TableCell className="text-[13px] leading-[20px] text-actr-muted-text truncate" title={secret.provider || '—'}>
         {secret.provider || '—'}
       </TableCell>
-      <TableCell className="w-[8%] text-right">
+      <TableCell className="w-[60px] px-2 text-right">
         <Tooltip content={`Delete ${secret.key}`}>
           <Button
             variant="ghost"
@@ -84,9 +84,9 @@ export function SecretsTable({ secrets, isPhone, onAddClick, onDeleteClick }: Se
       <Table className="table-fixed">
         <TableHeader>
           <TableRow className="h-9 hover:bg-transparent">
-            <TableHead className="w-[34%]">Key</TableHead>
-            <TableHead className="w-[58%]">Stored in</TableHead>
-            <TableHead className="w-[8%] text-right">
+            <TableHead className="w-[40%]">Key</TableHead>
+            <TableHead>Stored in</TableHead>
+            <TableHead className="w-[60px] px-2 text-right">
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>

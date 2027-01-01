@@ -18,9 +18,9 @@ export interface RunDetailViewProps {
 }
 
 function TruncatedLogsBanner({
-  lineCount, logLimit, loadingMore, onLoadMore,
+  lineCount, logLimit, loadingMore, onLoadMore, isPhone,
 }: {
-  lineCount: number; logLimit: number; loadingMore: boolean; onLoadMore: () => void;
+  lineCount: number; logLimit: number; loadingMore: boolean; onLoadMore: () => void; isPhone: boolean;
 }) {
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-actr border border-actr-warn-line bg-actr-warn-bg px-3 py-2 text-[12px] leading-[16px] text-actr-warn">
@@ -29,8 +29,8 @@ function TruncatedLogsBanner({
         <span>Showing last {lineCount.toLocaleString()} log lines — earlier lines were truncated.</span>
       </div>
       {logLimit < MAX_LOG_LIMIT ? (
-        <Button variant="outline" size="default" onClick={onLoadMore} disabled={loadingMore} className="h-7 px-2.5">
-          {loadingMore ? 'Loading...' : `Load up to ${MAX_LOG_LIMIT.toLocaleString()} lines`}
+        <Button variant="outline" size={isPhone ? "phone" : "default"} onClick={onLoadMore} pending={loadingMore} pendingLabel="Loading…">
+          {`Load up to ${MAX_LOG_LIMIT.toLocaleString()} lines`}
         </Button>
       ) : (
         <span className="text-[11px] text-actr-warn">Max display limit ({MAX_LOG_LIMIT.toLocaleString()}) reached</span>
@@ -67,12 +67,13 @@ function RunLogsTab({
       )}
       <div className="flex-1 flex flex-col min-h-0 min-w-0">
         {!detail.selectedStepId && detail.logsTruncated && (
-          <TruncatedLogsBanner lineCount={detail.logLines.length} logLimit={detail.logLimit} loadingMore={detail.loadingMoreLogs} onLoadMore={() => void detail.handleLoadMoreLogs()} />
+          <TruncatedLogsBanner isPhone={isPhone} lineCount={detail.logLines.length} logLimit={detail.logLimit} loadingMore={detail.loadingMoreLogs} onLoadMore={() => void detail.handleLoadMoreLogs()} />
         )}
         <LogViewer
           logs={detail.displayedLogs}
           isLoading={detail.loading}
-          isStreaming={isRunning}
+          isStreaming={detail.isStreamOpen}
+          isWaiting={isRunning}
           logTimes={logTimes}
           isPhone={isPhone}
           emptyMessage="No output received for this step."
@@ -84,7 +85,7 @@ function RunLogsTab({
 }
 
 export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
-  const { logTimes, isPhone, refreshHandlerRef } = useAppContext();
+  const { logTimes, isPhone, refreshHandlerRef, status } = useAppContext();
   const [activeTab, setActiveTab] = useState<'logs' | 'metrics'>('logs');
   const detail = useRunDetail(runId, isPhone);
 
@@ -101,12 +102,13 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
 
   return (
     <div className={cn('flex flex-col min-h-0', activeTab === 'logs' && !isPhone && 'lg:h-[calc(100vh-140px)] min-h-[420px]')}>
+      {detail.error && <div role="alert" className="mb-3 text-actr-err">{detail.error} <Button variant="outline" onClick={onBack}>Back to History</Button></div>}
       <RunHeaderCard runId={runId} run={detail.run} steps={detail.steps} isPhone={isPhone} onBack={onBack} />
       {isPhone && activeTab === 'logs' && (
         <StepsPanel steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} isPhone={true} className="mt-3 max-h-[300px]" />
       )}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'logs' | 'metrics')} className="flex-1 flex flex-col min-h-0">
-        <TabsList className="my-4 w-fit lg:ml-[328px] flex-shrink-0">
+        <TabsList className="my-4 w-fit flex-shrink-0">
           <TabsTrigger value="logs"><Terminal className="h-3.5 w-3.5" aria-hidden="true" /><span>Logs</span></TabsTrigger>
           <TabsTrigger value="metrics"><Activity className="h-3.5 w-3.5" aria-hidden="true" /><span>Metrics</span></TabsTrigger>
         </TabsList>
@@ -114,7 +116,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
           <RunLogsTab detail={detail} isPhone={isPhone} isRunning={isRunning} logTimes={logTimes} />
         </TabsContent>
         <TabsContent value="metrics" className="mt-0">
-          <RunMetricsTab run={detail.run} metrics={detail.metrics} isPhone={isPhone} logTimes={logTimes} />
+          <RunMetricsTab cpuCores={status?.cpu_cores} run={detail.run} metrics={detail.metrics} isPhone={isPhone} logTimes={logTimes} />
         </TabsContent>
       </Tabs>
     </div>

@@ -174,7 +174,7 @@ function VitalsPlot({
   return (
     <div style={{ height: plotHeight }} className="w-full flex-1 min-h-0">
       <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-        <LineChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+        <LineChart data={chartData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
           <CartesianGrid stroke="var(--actr-border)" vertical={false} />
           <XAxis dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickLine={false} axisLine={{ stroke: 'var(--actr-border)' }} minTickGap={50} />
           <YAxis yAxisId="cpu" orientation="left" domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => `${Math.round(v)}%`} tickLine={false} axisLine={false} />

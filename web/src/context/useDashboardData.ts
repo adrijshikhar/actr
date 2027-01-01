@@ -18,6 +18,8 @@ import type { ToastItemInput } from '@/lib/toast-queue';
 export interface DashboardDataState {
   status: StatusResponse | null;
   runs: RunRecord[];
+  runsSnapshotReady: boolean;
+  runsSnapshotAt: number | null;
   totalRunsCount: number;
   runners: RunnerInfo[];
   secrets: SecretMetadata[];
@@ -32,6 +34,8 @@ export interface DashboardDataState {
 const INITIAL_DATA_STATE: DashboardDataState = {
   status: null,
   runs: [],
+  runsSnapshotReady: false,
+  runsSnapshotAt: null,
   totalRunsCount: 0,
   runners: [],
   secrets: [],
@@ -184,12 +188,15 @@ function useSingleRefreshers(
 function applySnapshotToState(
   prev: DashboardDataState,
   statusRes: StatusResponse,
-  secondary: Awaited<ReturnType<typeof fetchSecondarySnapshot>>
+  secondary: Awaited<ReturnType<typeof fetchSecondarySnapshot>>,
+  requestedAt: number
 ): DashboardDataState {
   return {
     ...prev,
     status: statusRes,
     runs: secondary.runs ? secondary.runs.runs : prev.runs,
+    runsSnapshotReady: Boolean(secondary.runs) || prev.runsSnapshotReady,
+    runsSnapshotAt: secondary.runs ? requestedAt : prev.runsSnapshotAt,
     totalRunsCount: secondary.runs ? secondary.runs.total : prev.totalRunsCount,
     runners: secondary.runners ?? prev.runners,
     serviceStatus: secondary.service,
@@ -209,10 +216,11 @@ export function useDashboardData(pushToast: (toast: ToastItemInput) => void) {
 
   const pollGlobal = React.useCallback(async (): Promise<boolean> => {
     const req = pollCh.start();
+    const requestedAt = Date.now();
     try {
       const [statusRes, secondary] = await Promise.all([fetchStatus(req.signal), fetchSecondarySnapshot(req.signal)]);
       if (!req.isCurrent()) return false;
-      setState((prev) => applySnapshotToState(prev, statusRes, secondary));
+      setState((prev) => applySnapshotToState(prev, statusRes, secondary, requestedAt));
       if (connectionLostRef.current) {
         connectionLostRef.current = false;
         pushToast({ id: `connected-again-${Date.now()}`, key: 'connection', kind: 'success', title: 'Connected again', priorityGroup: 'connection' });

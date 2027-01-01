@@ -144,8 +144,9 @@ function CpuMetricCard({
   isPhone,
   onOpenVitals,
 }: Pick<DashboardMetricGridProps, 'status' | 'isLoading' | 'isUnauthorized' | 'isPhone' | 'onOpenVitals'>) {
-  const showData = !isUnauthorized && status !== null && Number.isFinite(status.host_cpu);
-  const cpu = showData ? Math.max(0, Math.min(100, status.host_cpu)) : 0;
+  const hostCpu = status?.host_cpu;
+  const showData = !isUnauthorized && typeof hostCpu === 'number' && Number.isFinite(hostCpu);
+  const cpu = showData ? Math.max(0, Math.min(100, hostCpu)) : 0;
 
   return (
     <MetricCard

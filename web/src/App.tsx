@@ -3,6 +3,7 @@ import { StopDaemonDialog, shouldConfirmStop } from '@/components/dialogs/StopDa
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import { AppToastViewport } from '@/components/toasts/AppToastViewport';
 import { AppProvider, useAppContext, type AppShellSlots, type NavTab } from '@/context/AppContext';
+import { isRunningStatus } from '@/lib/status';
 import {
   DashboardView,
   HistoryView,
@@ -15,7 +16,10 @@ import {
 function ActiveView() {
   const ctx = useAppContext();
   const { status, runs, runners, secrets, activeTab, setActiveTab, activeRunId, openRunDetail } = ctx;
-  const activeJobs = status?.active_jobs ?? 0;
+  const activeJobs = Math.max(
+    status?.active_jobs ?? 0,
+    runs.filter((r) => isRunningStatus(r.status)).length
+  );
 
   switch (activeTab) {
     case 'dashboard':

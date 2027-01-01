@@ -3,6 +3,7 @@ import { AccessTokenBanner, Banner, DaemonStoppedBanner } from '@/components/ui/
 import { ToastProvider, ToastStack } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAppContext, type AppShellSlots } from '@/context/AppContext';
+import { isStoppedServiceState } from '@/lib/daemon';
 import { Sidebar } from './Sidebar';
 import { StatusBar } from './StatusBar';
 import { TopBar } from './TopBar';
@@ -40,7 +41,7 @@ function useMobileDrawer(hasOpenModal: boolean) {
 function useHelpShortcut(openSettings: (section?: 'help') => void) {
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
@@ -55,10 +56,27 @@ function useHelpShortcut(openSettings: (section?: 'help') => void) {
 }
 
 function ShellBanners() {
-  const { serviceStatus, isLoading, isUnauthorized, requestError, serviceActionPending, handleStartDaemon } =
-    useAppContext();
+  const {
+    runners,
+    status,
+    runsSnapshotReady,
+    totalRunsCount,
+    serviceStatus,
+    isLoading,
+    isUnauthorized,
+    requestError,
+    serviceActionPending,
+    handleStartDaemon,
+  } = useAppContext();
+  const isFirstStart =
+    runsSnapshotReady && status?.total_runners === 0 && runners.length === 0 && totalRunsCount === 0 && !isLoading && !isUnauthorized;
   const showStopped =
-    !isLoading && !isUnauthorized && serviceStatus !== null && serviceStatus.status !== 'running';
+    !isLoading &&
+    !isUnauthorized &&
+    !isFirstStart &&
+    !serviceActionPending &&
+    !status?.daemon_connected &&
+    isStoppedServiceState(serviceStatus?.status) && serviceStatus?.status !== 'not installed';
 
   return (
     <>

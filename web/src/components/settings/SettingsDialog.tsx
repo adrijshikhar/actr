@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useAppContext, type NavTab, type SettingsSection } from '@/context/AppContext';
 import type { RunnerInfo, RunRecord, ServiceStatusResponse, StatusResponse } from '@/lib/api';
+import type { DaemonActionOptions, DaemonFailure } from '@/lib/daemon';
 import type { LogTimeMode } from '@/lib/format';
 import type { ThemePreference } from '@/lib/theme';
 import type { ToastItemInput } from '@/lib/toast-queue';
@@ -27,14 +28,14 @@ export interface SettingsDialogProps {
   status?: StatusResponse | null;
   runners?: RunnerInfo[];
   runs?: RunRecord[];
-  handleStartDaemon?: () => Promise<void>;
-  handleStopDaemon?: () => Promise<void>;
+  handleStartDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
+  handleStopDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
   serviceActionPending?: boolean;
   isPhone?: boolean;
   pushToast?: (toast: ToastItemInput) => void;
   setStopModalOpen?: (open: boolean) => void;
   setActiveTab?: (tab: NavTab) => void;
-  onRestartDaemon?: () => Promise<void>;
+  onRestartDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
   onRefreshAll?: () => Promise<void>;
   startErrorMessage?: string | null;
 }
@@ -78,6 +79,19 @@ function PhoneSettingsTabs({
   active: VisibleSettingsSection;
   onSelect: (id: VisibleSettingsSection) => void;
 }) {
+  const move = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const index = sections.findIndex((section) => section.id === active);
+    const next = {
+      ArrowRight: (index + 1) % sections.length,
+      ArrowLeft: (index + sections.length - 1) % sections.length,
+      Home: 0,
+      End: sections.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    onSelect(sections[next].id);
+    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+  };
   return (
     <div role="tablist" aria-label="Settings sections" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-actr-border px-4 py-2">
       {sections.map((sec) => {
@@ -88,6 +102,8 @@ function PhoneSettingsTabs({
             type="button"
             role="tab"
             aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            onKeyDown={move}
             onClick={() => onSelect(sec.id)}
             className={cn(
               'inline-flex h-11 shrink-0 items-center gap-2 rounded-actr border px-3 text-[13px] leading-[20px] font-medium transition-colors cursor-pointer',
@@ -164,6 +180,7 @@ function resolveDialogBindings(props: SettingsDialogProps) {
     setStopModalOpen: props.setStopModalOpen ?? ctx?.setStopModalOpen ?? (() => {}),
     setActiveTab: props.setActiveTab ?? ctx?.setActiveTab ?? (() => {}),
     onRefreshAll: props.onRefreshAll ?? ctx?.refreshAll,
+    onRestartDaemon: props.onRestartDaemon ?? ctx?.handleRestartDaemon,
   };
 }
 
@@ -175,11 +192,11 @@ function SettingsPane({
 }: {
   b: ReturnType<typeof resolveDialogBindings>;
   activeSection: VisibleSettingsSection;
-  onRestartDaemon?: () => Promise<void>;
+  onRestartDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
   startErrorMessage?: string | null;
 }) {
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="flex-1 overflow-y-auto p-4 md:p-6">
       {activeSection === 'general' && (
         <SettingsGeneralSection theme={b.theme} setTheme={b.setTheme} logTimes={b.logTimes} setLogTimes={b.setLogTimes} isPhone={b.isPhone} />
       )}
@@ -210,12 +227,25 @@ function SettingsPane({
 
 export function SettingsDialog(props: SettingsDialogProps) {
   const b = resolveDialogBindings(props);
+  const trigger = React.useRef<HTMLElement | null>(null);
   if (!b.activeSection) return null;
   const sections = b.isPhone ? PHONE_SECTIONS : DESKTOP_SECTIONS;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) b.closeSettings(); }}>
       <DialogContent
+        onOpenAutoFocus={() => {
+          const focused = document.activeElement;
+          trigger.current = focused instanceof HTMLElement ? focused : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = trigger.current;
+          const menu = document.querySelector<HTMLElement>('[aria-label="Open navigation menu"]');
+          const restore = target?.isConnected && !target.closest('[inert]') ? target : menu;
+          if (!restore) return;
+          event.preventDefault();
+          restore.focus();
+        }}
         className={cn(
           'flex flex-col gap-0 p-0 overflow-hidden bg-actr-surface border-actr-border',
           b.isPhone
@@ -236,7 +266,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
           {b.isPhone
             ? <PhoneSettingsTabs sections={sections} active={b.activeSection} onSelect={(s) => b.openSettings(s)} />
             : <DesktopSettingsNav sections={sections} active={b.activeSection} onSelect={(s) => b.openSettings(s)} />}
-          <SettingsPane b={b} activeSection={b.activeSection} onRestartDaemon={props.onRestartDaemon} startErrorMessage={props.startErrorMessage} />
+          <SettingsPane b={b} activeSection={b.activeSection} onRestartDaemon={b.onRestartDaemon} startErrorMessage={props.startErrorMessage} />
         </div>
       </DialogContent>
     </Dialog>

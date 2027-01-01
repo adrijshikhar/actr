@@ -1,15 +1,13 @@
 import * as React from 'react';
 import {
-  fetchServiceStatus,
   isUnauthorizedError,
-  startService,
-  stopService,
   type RunnerInfo,
   type RunRecord,
   type SecretMetadata,
   type ServiceStatusResponse,
   type StatusResponse,
 } from '@/lib/api';
+import { getDaemonFailure, runDaemonAction, type DaemonAction, type DaemonActionOptions, type DaemonFailure } from '@/lib/daemon';
 import { getStoredLogTimes, setStoredLogTimes, type LogTimeMode } from '@/lib/format';
 import {
   applyTheme,
@@ -34,6 +32,8 @@ export interface AppShellSlots {
 export interface AppContextValue {
   status: StatusResponse | null;
   runs: RunRecord[];
+  runsSnapshotReady: boolean;
+  runsSnapshotAt: number | null;
   totalRunsCount: number;
   runners: RunnerInfo[];
   secrets: SecretMetadata[];
@@ -49,7 +49,8 @@ export interface AppContextValue {
   activeRunId: string | null;
   openRunDetail: (runId: string) => void;
   historyInitialStatus: string | null;
-  openHistoryWithStatus: (statusFilter: string | null) => void;
+  historyInitialEndedSince: string | null;
+  openHistoryWithStatus: (statusFilter: string | null, endedSince?: string) => void;
   refreshHandlerRef: React.MutableRefObject<(() => void | Promise<void>) | null>;
   refreshAll: () => Promise<void>;
   refreshRunners: () => Promise<void>;
@@ -61,8 +62,9 @@ export interface AppContextValue {
   stopModalOpen: boolean;
   setStopModalOpen: (open: boolean) => void;
   serviceActionPending: boolean;
-  handleStartDaemon: () => Promise<void>;
-  handleStopDaemon: () => Promise<void>;
+  handleStartDaemon: (options?: DaemonActionOptions) => Promise<DaemonFailure | undefined>;
+  handleStopDaemon: (options?: DaemonActionOptions) => Promise<DaemonFailure | undefined>;
+  handleRestartDaemon: (options?: DaemonActionOptions) => Promise<DaemonFailure | undefined>;
   updateAvailable: boolean;
   setUpdateAvailable: (available: boolean) => void;
   theme: ThemePreference;
@@ -79,131 +81,51 @@ export interface AppContextValue {
 
 const AppContext = React.createContext<AppContextValue | null>(null);
 
-async function runStartConfirmation(
-  setServiceStatus: (s: ServiceStatusResponse | null) => void,
-  pollGlobal: () => Promise<boolean>,
-  pushToast: (t: ToastItemInput) => void,
-  retry: () => void
-) {
-  const ok = await pollGlobal();
-  if (!ok) return;
-  const svc = await fetchServiceStatus();
-  setServiceStatus(svc);
-  if (svc.status === 'running') {
-    pushToast({ id: `daemon-started-${Date.now()}`, kind: 'success', title: 'Daemon started' });
-  } else {
-    pushToast({
-      id: `daemon-start-stopped-${Date.now()}`,
-      kind: 'error',
-      title: 'It started and then stopped',
-      description: 'The cause is in ~/.actr/daemon.log',
-      action: { label: 'Try again', onClick: retry },
-    });
-  }
-}
-
-async function runStopConfirmation(
-  setServiceStatus: (s: ServiceStatusResponse | null) => void,
-  pollGlobal: () => Promise<boolean>,
-  pushToast: (t: ToastItemInput) => void,
-  retry: () => void
-) {
-  const ok = await pollGlobal();
-  if (!ok) return;
-  const svc = await fetchServiceStatus();
-  setServiceStatus(svc);
-  if (svc.status === 'stopped' || svc.status === 'installed/stopped') {
-    pushToast({ id: `daemon-stopped-${Date.now()}`, kind: 'success', title: 'Daemon stopped' });
-  } else {
-    pushToast({
-      id: `daemon-stop-err-${Date.now()}`,
-      kind: 'error',
-      title: 'Could not stop daemon',
-      description: 'The daemon is still running.',
-      action: { label: 'Try again', onClick: retry },
-    });
-  }
-}
-
-function makeToast(idPrefix: string, title: string, description: string, retry: () => void): ToastItemInput {
-  return {
-    id: `${idPrefix}-${Date.now()}`,
-    kind: 'error',
-    title,
-    description,
-    action: { label: 'Try again', onClick: retry },
-  };
-}
-
-function useStartDaemonAction(
-  inFlightRef: React.MutableRefObject<boolean>,
-  setPending: (v: boolean) => void,
-  pollGlobal: () => Promise<boolean>,
-  setServiceStatus: (s: ServiceStatusResponse | null) => void,
-  pushToast: (t: ToastItemInput) => void
-) {
-  const startDaemon = React.useCallback(async () => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setPending(true);
-    try {
-      try {
-        await startService();
-      } catch (err) {
-        if (isUnauthorizedError(err)) { await pollGlobal(); return; }
-        pushToast(makeToast('daemon-start-err', 'The start command failed', 'The cause is in ~/.actr/web.log', () => void startDaemon()));
-        return;
-      }
-      try {
-        await runStartConfirmation(setServiceStatus, pollGlobal, pushToast, () => void startDaemon());
-      } catch (err) {
-        if (isUnauthorizedError(err)) { await pollGlobal(); return; }
-        pushToast(makeToast('daemon-start-stopped', 'It started and then stopped', 'The cause is in ~/.actr/daemon.log', () => void startDaemon()));
-      }
-    } finally {
-      inFlightRef.current = false;
-      setPending(false);
-    }
-  }, [inFlightRef, setPending, pollGlobal, pushToast, setServiceStatus]);
-  return startDaemon;
-}
-
-function useStopDaemonAction(
-  inFlightRef: React.MutableRefObject<boolean>,
-  setPending: (v: boolean) => void,
-  pollGlobal: () => Promise<boolean>,
-  setServiceStatus: (s: ServiceStatusResponse | null) => void,
-  pushToast: (t: ToastItemInput) => void
-) {
-  const stopDaemon = React.useCallback(async () => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setPending(true);
-    try {
-      await stopService();
-      await runStopConfirmation(setServiceStatus, pollGlobal, pushToast, () => void stopDaemon());
-    } catch (err) {
-      if (isUnauthorizedError(err)) { await pollGlobal(); return; }
-      const desc = err instanceof Error ? err.message : 'Unable to stop daemon';
-      pushToast(makeToast('daemon-stop-err', 'Could not stop daemon', desc, () => void stopDaemon()));
-    } finally {
-      inFlightRef.current = false;
-      setPending(false);
-    }
-  }, [inFlightRef, setPending, pollGlobal, pushToast, setServiceStatus]);
-  return stopDaemon;
-}
+const SERVICE_SUCCESS: Record<DaemonAction, string> = {
+  start: 'Daemon started', stop: 'Daemon stopped', restart: 'Daemon restarted',
+};
 
 function useServiceActions(
   pollGlobal: () => Promise<boolean>,
   setServiceStatus: (s: ServiceStatusResponse | null) => void,
   pushToast: (t: ToastItemInput) => void
 ) {
-  const [serviceActionPending, setServiceActionPending] = React.useState(false);
-  const inFlightRef = React.useRef(false);
-  const handleStartDaemon = useStartDaemonAction(inFlightRef, setServiceActionPending, pollGlobal, setServiceStatus, pushToast);
-  const handleStopDaemon = useStopDaemonAction(inFlightRef, setServiceActionPending, pollGlobal, setServiceStatus, pushToast);
-  return { serviceActionPending, handleStartDaemon, handleStopDaemon };
+  const [serviceActionPending, setPending] = React.useState(false);
+  const busy = React.useRef(false);
+  const perform = React.useCallback(async function performAction(action: DaemonAction, options?: DaemonActionOptions) {
+    if (busy.current) return { title: 'Another daemon action is in progress' };
+    busy.current = true;
+    setPending(true);
+    try {
+      const service = await runDaemonAction(action, options);
+      if (options?.signal?.aborted) return;
+      setServiceStatus(service);
+      void pollGlobal();
+      pushToast({ id: `daemon-${action}-${Date.now()}`, kind: 'success', title: SERVICE_SUCCESS[action] });
+    } catch (error) {
+      if (options?.signal?.aborted) return;
+      void pollGlobal();
+      if (isUnauthorizedError(error)) return { title: 'Access token needed' };
+      const failure = getDaemonFailure(error);
+      if (!options?.inline) {
+        pushToast({
+          id: `daemon-${action}-error-${Date.now()}`, kind: 'error', ...failure,
+          action: { label: 'Try again', onClick: () => void performAction(action) },
+        });
+      }
+      return failure;
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }, [pollGlobal, pushToast, setServiceStatus]);
+
+  return {
+    serviceActionPending,
+    handleStartDaemon: (options?: DaemonActionOptions) => perform('start', options),
+    handleStopDaemon: (options?: DaemonActionOptions) => perform('stop', options),
+    handleRestartDaemon: (options?: DaemonActionOptions) => perform('restart', options),
+  };
 }
 
 function useThemeState() {
@@ -233,6 +155,7 @@ function useNavigationState() {
   const [activeTab, setActiveTab] = React.useState<NavTab>('dashboard');
   const [activeRunId, setActiveRunId] = React.useState<string | null>(null);
   const [historyInitialStatus, setHistoryInitialStatus] = React.useState<string | null>(null);
+  const [historyInitialEndedSince, setHistoryInitialEndedSince] = React.useState<string | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection | null>(null);
   const [stopModalOpen, setStopModalOpen] = React.useState(false);
   const [externalDialogOpen, setExternalDialogOpen] = React.useState(false);
@@ -243,8 +166,9 @@ function useNavigationState() {
     setActiveTab('run-detail');
   }, []);
 
-  const openHistoryWithStatus = React.useCallback((statusFilter: string | null) => {
+  const openHistoryWithStatus = React.useCallback((statusFilter: string | null, endedSince?: string) => {
     setHistoryInitialStatus(statusFilter);
+    setHistoryInitialEndedSince(endedSince ?? null);
     setActiveTab('history');
   }, []);
 
@@ -258,7 +182,7 @@ function useNavigationState() {
 
   return {
     activeTab, setActiveTab, activeRunId, openRunDetail,
-    historyInitialStatus, openHistoryWithStatus,
+    historyInitialStatus, historyInitialEndedSince, openHistoryWithStatus,
     settingsSection, openSettings, closeSettings,
     stopModalOpen, setStopModalOpen, externalDialogOpen, setExternalDialogOpen,
     updateAvailable, setUpdateAvailable,

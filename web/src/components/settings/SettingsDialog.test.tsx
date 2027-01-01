@@ -100,7 +100,9 @@ describe('SettingsDialog navigation and Rule 4 exclusions', () => {
     expect(screen.getByRole('tab', { name: 'Daemon' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Help' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Shortcuts' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Daemon' }));
+    screen.getByRole('tab', { name: 'General' }).focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Daemon' })).toHaveFocus();
     expect(screen.getByText('This dashboard')).toBeInTheDocument();
   });
 
@@ -227,7 +229,10 @@ describe('SettingsDialog Daemon actions', () => {
       settingsSection: 'daemon',
       serviceStatus: { status: 'stopped' },
       status: { ...BASE_STATUS, daemon_connected: false, active_jobs: 0 },
-      handleStartDaemon: vi.fn().mockRejectedValue(new Error('boom')),
+      handleStartDaemon: vi.fn().mockResolvedValue({
+        title: 'The start command failed',
+        description: 'The cause is in ~/.actr/web.log',
+      }),
     });
     await user.click(screen.getByRole('button', { name: 'Start daemon' }));
     expect(await screen.findByText('The start command failed. The cause is in ~/.actr/web.log')).toBeInTheDocument();

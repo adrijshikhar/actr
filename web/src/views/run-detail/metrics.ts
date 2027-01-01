@@ -33,7 +33,7 @@ export function extractCpuCoreCount(
 
 export function normalizeStepCpu(rawCpu: number, cores?: number): number {
   if (!Number.isFinite(rawCpu) || rawCpu < 0) return 0;
-  return cores && cores > 0 ? rawCpu / cores : rawCpu;
+  return Math.min(100, cores && cores > 0 ? rawCpu / cores : rawCpu);
 }
 
 export function computePeakCpu(
@@ -80,13 +80,13 @@ export function computeDiskWritten(
     return summaryDisk;
   }
   if (samples.length === 0) {
-    return typeof summaryDisk === 'number' && Number.isFinite(summaryDisk) ? summaryDisk : null;
+    return typeof summaryDisk === 'number' && Number.isFinite(summaryDisk) && summaryDisk >= 0 ? summaryDisk : null;
   }
   const latest = samples[samples.length - 1];
-  if (typeof latest.disk_written_bytes === 'number' && latest.disk_written_bytes > 0) {
+  if (typeof latest.disk_written_bytes === 'number' && Number.isFinite(latest.disk_written_bytes) && latest.disk_written_bytes >= 0) {
     return latest.disk_written_bytes;
   }
-  return Math.max(0, latest.disk_write_rate ?? 0);
+  return null;
 }
 
 export function computeNetworkIo(
@@ -99,13 +99,15 @@ export function computeNetworkIo(
     if (total > 0) return total;
   }
   if (samples.length === 0) {
-    return summary ? 0 : null;
+    return summary && (typeof summary.total_net_rx_bytes === 'number' || typeof summary.total_net_tx_bytes === 'number') ? 0 : null;
   }
   const latest = samples[samples.length - 1];
-  if (latest.net_rx_bytes || latest.net_tx_bytes) {
-    return (latest.net_rx_bytes || 0) + (latest.net_tx_bytes || 0);
+  const hasRx = typeof latest.net_rx_bytes === 'number' && Number.isFinite(latest.net_rx_bytes);
+  const hasTx = typeof latest.net_tx_bytes === 'number' && Number.isFinite(latest.net_tx_bytes);
+  if (hasRx || hasTx) {
+    return Math.max(0, latest.net_rx_bytes ?? 0) + Math.max(0, latest.net_tx_bytes ?? 0);
   }
-  return (latest.net_rx_rate || 0) + (latest.net_tx_rate || 0);
+  return null;
 }
 
 export function computeRunMemoryDomain(peakRssBytes: number): [number, number] {

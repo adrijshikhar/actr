@@ -20,7 +20,7 @@ function jsonRes(body: unknown, status = 200) {
   );
 }
 
-function createDashboardFetchMock(opts?: { statusCode?: number }) {
+function createDashboardFetchMock(opts?: { statusCode?: number; service?: string }) {
   const code = opts?.statusCode ?? 200;
   return vi.fn().mockImplementation((url: string) => {
     if (code === 401) return jsonRes({ error: 'unauthorized' }, 401);
@@ -38,7 +38,7 @@ function createDashboardFetchMock(opts?: { statusCode?: number }) {
     }
     if (url.startsWith('/api/runs')) return jsonRes({ runs: [], total: 0, limit: 25, offset: 0 });
     if (url.startsWith('/api/runners')) return jsonRes([{ name: 'r1' }, { name: 'r2' }]);
-    return jsonRes({ status: 'running' });
+    return jsonRes({ status: opts?.service ?? 'running' });
   });
 }
 
@@ -75,6 +75,13 @@ describe('AppShell & AppProvider 401 handling', () => {
 describe('AppShell & AppProvider refresh', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('shows a terminal-started daemon as running without offering Start', async () => {
+    vi.stubGlobal('fetch', createDashboardFetchMock({ service: 'installed/stopped' }));
+    render(<AppProvider><AppShell><div>Child</div></AppShell></AppProvider>);
+    expect(await screen.findByText('Daemon running')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start daemon' })).not.toBeInTheDocument();
   });
 
   it('shows version/nav badges and refetches status, runs, and view handler on Refresh', async () => {

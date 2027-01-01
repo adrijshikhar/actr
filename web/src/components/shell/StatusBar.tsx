@@ -1,14 +1,16 @@
 import { Clock, Cpu, MemoryStick } from 'lucide-react';
 import { SkeletonBlock } from '@/components/ui/empty-state';
 import { useAppContext } from '@/context/AppContext';
+import { isStoppedServiceState } from '@/lib/daemon';
 import { formatBytes, formatClockTime, formatDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-type DaemonState = 'running' | 'stopped' | 'unknown';
+type DaemonState = 'running' | 'stopping' | 'stopped' | 'unknown';
 
-function resolveDaemonState(statusText?: string): DaemonState {
-  if (!statusText) return 'unknown';
-  return statusText === 'running' ? 'running' : 'stopped';
+function resolveDaemonState(connected?: boolean, service?: string): DaemonState {
+  if (service === 'stopping') return 'stopping';
+  if (connected || service === 'running') return 'running';
+  return isStoppedServiceState(service) ? 'stopped' : 'unknown';
 }
 
 function formatStatusMetrics(
@@ -17,7 +19,7 @@ function formatStatusMetrics(
 ) {
   const uptimeText = daemonState === 'running' ? formatDuration(status?.uptime_seconds) : '—';
   const cpuText =
-    status?.host_cpu !== undefined && Number.isFinite(status.host_cpu)
+    typeof status?.host_cpu === 'number' && Number.isFinite(status.host_cpu)
       ? `${status.host_cpu.toFixed(1)}%`
       : '—';
   const memText =
@@ -39,7 +41,7 @@ function DaemonDotLabel({ state }: { state: DaemonState }) {
       ? 'Daemon running'
       : state === 'stopped'
         ? 'Daemon stopped'
-        : 'Daemon —';
+        : state === 'stopping' ? 'Daemon stopping' : 'Daemon —';
   return (
     <span className="inline-flex items-center gap-1.5 text-actr-fg">
       <span className={cn('h-2 w-2 rounded-full flex-shrink-0', dotClass)} aria-hidden="true" />
@@ -100,7 +102,7 @@ export function StatusBar() {
     );
   }
 
-  const daemonState = resolveDaemonState(serviceStatus?.status);
+  const daemonState = resolveDaemonState(status?.daemon_connected, serviceStatus?.status);
   const activeJobsCount = Math.max(
     status?.active_jobs ?? 0,
     runs.filter((r) => r.status === 'running' || r.status === 'in_progress').length
