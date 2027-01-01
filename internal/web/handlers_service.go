@@ -8,7 +8,12 @@ import (
 	"github.com/adrijshikhar/actr/internal/service"
 )
 
-var serviceMu sync.Mutex
+var (
+	serviceMu         sync.Mutex
+	serviceStatusFunc = service.Status
+	serviceStartFunc  = service.Start
+	serviceStopFunc   = service.Stop
+)
 
 type serviceStatusResponse struct {
 	Status string `json:"status"`
@@ -29,7 +34,7 @@ func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.DaemonController != nil {
 		status, err = s.cfg.DaemonController.Status()
 	} else {
-		status, err = service.Status()
+		status, err = serviceStatusFunc()
 	}
 
 	if err != nil {
@@ -56,7 +61,7 @@ func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.DaemonController != nil {
 		err = s.cfg.DaemonController.Start()
 	} else {
-		err = service.Start()
+		err = serviceStartFunc()
 	}
 
 	if err != nil {
@@ -83,7 +88,7 @@ func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.DaemonController != nil {
 		err = s.cfg.DaemonController.Stop()
 	} else {
-		err = service.Stop()
+		err = serviceStopFunc()
 	}
 
 	if err != nil {

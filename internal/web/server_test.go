@@ -2244,41 +2244,122 @@ func TestServer_Service(t *testing.T) {
 
 	// 8. Fallback behavior when DaemonController is nil
 	t.Run("fallback behavior when DaemonController nil", func(t *testing.T) {
+		origStatus := serviceStatusFunc
+		origStart := serviceStartFunc
+		origStop := serviceStopFunc
+		t.Cleanup(func() {
+			serviceStatusFunc = origStatus
+			serviceStartFunc = origStart
+			serviceStopFunc = origStop
+		})
+
+		var statusCalls, startCalls, stopCalls int
+		serviceStatusFunc = func() (string, error) {
+			statusCalls++
+			return "running", nil
+		}
+		serviceStartFunc = func() error {
+			startCalls++
+			return nil
+		}
+		serviceStopFunc = func() error {
+			stopCalls++
+			return nil
+		}
+
 		srv := NewServer(ServerConfig{DaemonController: nil})
 
-		// GET /api/service executes service.Status()
+		// GET /api/service executes serviceStatusFunc()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/service", nil)
 		srv.ServeHTTP(rec, req)
-
-		// Must return either 200 OK with status string or 500 on unsupported platform (never 404 API endpoint not found)
-		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
-			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
 		}
-		if rec.Code == http.StatusOK {
-			var res map[string]string
-			if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
-				t.Fatalf("unmarshal error: %v", err)
-			}
-			if _, ok := res["status"]; !ok {
-				t.Fatalf("expected 'status' key in response: %+v", res)
-			}
+		var res map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		if res["status"] != "running" {
+			t.Fatalf("expected status running, got %q", res["status"])
+		}
+		if statusCalls != 1 {
+			t.Fatalf("expected serviceStatusFunc to be called once, got %d", statusCalls)
 		}
 
-		// POST /api/service/start executes service.Start()
+		// POST /api/service/start executes serviceStartFunc()
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
-			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		res = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		if res["status"] != "started" {
+			t.Fatalf("expected status started, got %q", res["status"])
+		}
+		if startCalls != 1 {
+			t.Fatalf("expected serviceStartFunc to be called once, got %d", startCalls)
 		}
 
-		// POST /api/service/stop executes service.Stop()
+		// POST /api/service/stop executes serviceStopFunc()
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
-			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		res = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		if res["status"] != "stopped" {
+			t.Fatalf("expected status stopped, got %q", res["status"])
+		}
+		if stopCalls != 1 {
+			t.Fatalf("expected serviceStopFunc to be called once, got %d", stopCalls)
+		}
+
+		// Error paths return 500 Internal Server Error
+		serviceStatusFunc = func() (string, error) {
+			statusCalls++
+			return "", errors.New("status failed")
+		}
+		serviceStartFunc = func() error {
+			startCalls++
+			return errors.New("start failed")
+		}
+		serviceStopFunc = func() error {
+			stopCalls++
+			return errors.New("stop failed")
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/api/service", nil)
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 Internal Server Error, got %d", rec.Code)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/service/start", nil)
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 Internal Server Error, got %d", rec.Code)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/service/stop", nil)
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 Internal Server Error, got %d", rec.Code)
+		}
+
+		if statusCalls != 2 || startCalls != 2 || stopCalls != 2 {
+			t.Fatalf("expected 2 calls each, got status=%d start=%d stop=%d", statusCalls, startCalls, stopCalls)
 		}
 	})
 }
