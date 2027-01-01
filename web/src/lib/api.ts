@@ -10,22 +10,45 @@ export class ApiError extends Error {
   }
 }
 
+export class NetworkError extends Error {
+  constructor(message = 'Unable to reach actr web server') {
+    super(message);
+    this.name = 'NetworkError';
+  }
+}
+
+export function isUnauthorizedError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
+}
+
+export function isNetworkError(err: unknown): boolean {
+  return err instanceof NetworkError;
+}
+
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Actr-Web': '1',
-      ...options?.headers,
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Actr-Web': '1',
+        ...options?.headers,
+      },
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new NetworkError(err instanceof Error ? err.message : undefined);
+  }
 
   if (!res.ok) {
     let errMsg = `Request failed with status ${res.status}`;
     try {
       const errBody = await res.json();
-      if (errBody && errBody.error) {
+      if (errBody && typeof errBody.error === 'string') {
         errMsg = errBody.error;
       }
     } catch {
@@ -43,6 +66,7 @@ export interface StatusResponse {
   active_jobs: number;
   queued_jobs?: number;
   total_runners: number;
+  max_concurrent_jobs?: number;
   host_cpu: number;
   host_mem_used: number;
   host_mem_total: number;
@@ -173,23 +197,25 @@ export interface SecretMutationResponse {
 
 export interface ServiceStatusResponse {
   status: string;
+  daemon_socket?: string;
 }
 
 export interface ServiceActionResponse {
   status: string;
 }
 
-// REST API calls
-
-export async function fetchStatus(): Promise<StatusResponse> {
-  return request<StatusResponse>('/api/status');
+export async function fetchStatus(signal?: AbortSignal): Promise<StatusResponse> {
+  return request<StatusResponse>('/api/status', { signal });
 }
 
-export async function fetchRunners(): Promise<RunnerInfo[]> {
-  return request<RunnerInfo[]>('/api/runners');
+export async function fetchRunners(signal?: AbortSignal): Promise<RunnerInfo[]> {
+  return request<RunnerInfo[]>('/api/runners', { signal });
 }
 
-export async function fetchRuns(params?: RunsQueryParams): Promise<RunsListResponse> {
+export async function fetchRuns(
+  params?: RunsQueryParams,
+  signal?: AbortSignal
+): Promise<RunsListResponse> {
   const query = new URLSearchParams();
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
   if (params?.offset !== undefined) query.set('offset', String(params.offset));
@@ -198,17 +224,18 @@ export async function fetchRuns(params?: RunsQueryParams): Promise<RunsListRespo
   if (params?.q) query.set('q', params.q);
 
   const qs = query.toString();
-  return request<RunsListResponse>(`/api/runs${qs ? `?${qs}` : ''}`);
+  return request<RunsListResponse>(`/api/runs${qs ? `?${qs}` : ''}`, { signal });
 }
 
-export async function fetchRun(id: string): Promise<RunRecord> {
-  return request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`);
+export async function fetchRun(id: string, signal?: AbortSignal): Promise<RunRecord> {
+  return request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`, { signal });
 }
 
 export async function fetchLogs(
   id: string,
   stepId?: string,
-  options?: FetchLogsOptions
+  options?: FetchLogsOptions,
+  signal?: AbortSignal
 ): Promise<LogsResponse> {
   const query = new URLSearchParams();
   if (stepId) query.set('step_id', stepId);
@@ -216,19 +243,43 @@ export async function fetchLogs(
   if (options?.offset !== undefined) query.set('offset', String(options.offset));
   if (options?.tail !== undefined) query.set('tail', String(options.tail));
   const qs = query.toString();
-  return request<LogsResponse>(`/api/runs/${encodeURIComponent(id)}/logs${qs ? `?${qs}` : ''}`);
+  return request<LogsResponse>(
+    `/api/runs/${encodeURIComponent(id)}/logs${qs ? `?${qs}` : ''}`,
+    { signal }
+  );
 }
 
-export async function fetchRunMetrics(id: string): Promise<TelemetrySample[]> {
-  return request<TelemetrySample[]>(`/api/runs/${encodeURIComponent(id)}/metrics`);
+export async function fetchRunMetrics(
+  id: string,
+  signal?: AbortSignal
+): Promise<TelemetrySample[]> {
+  return request<TelemetrySample[]>(`/api/runs/${encodeURIComponent(id)}/metrics`, { signal });
 }
 
-export async function fetchCurrentMetrics(): Promise<RunnerMetrics> {
-  return request<RunnerMetrics>('/api/metrics/current');
+export async function fetchCurrentMetrics(signal?: AbortSignal): Promise<RunnerMetrics> {
+  return request<RunnerMetrics>('/api/metrics/current', { signal });
 }
 
-export async function fetchSecrets(): Promise<SecretMetadata[]> {
-  return request<SecretMetadata[]>('/api/secrets');
+export async function fetchMetricsHistory(
+  limit?: number,
+  runId?: string,
+  signal?: AbortSignal
+): Promise<TelemetrySample[]> {
+  const query = new URLSearchParams();
+  if (limit !== undefined) query.set('limit', String(limit));
+  if (runId) query.set('run_id', runId);
+  const qs = query.toString();
+  return request<TelemetrySample[]>(`/api/metrics/history${qs ? `?${qs}` : ''}`, { signal });
+}
+
+export async function fetchSecrets(signal?: AbortSignal): Promise<SecretMetadata[]> {
+  return request<SecretMetadata[]>('/api/secrets', { signal });
+}
+
+export async function secretExists(key: string, secrets?: SecretMetadata[]): Promise<boolean> {
+  const list = secrets ?? (await fetchSecrets());
+  const normalized = key.trim();
+  return list.some((item) => item.key === normalized);
 }
 
 export async function createSecret(
@@ -248,8 +299,8 @@ export async function deleteSecret(key: string): Promise<SecretMutationResponse>
   });
 }
 
-export async function fetchServiceStatus(): Promise<ServiceStatusResponse> {
-  return request<ServiceStatusResponse>('/api/service');
+export async function fetchServiceStatus(signal?: AbortSignal): Promise<ServiceStatusResponse> {
+  return request<ServiceStatusResponse>('/api/service', { signal });
 }
 
 export async function startService(): Promise<ServiceActionResponse> {

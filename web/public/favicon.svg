@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" role="img" aria-label="actr favicon">
+  <style>
+    .tile { fill: #0a0a0a; }
+    .a { fill: #ffffff; }
+    @media (prefers-color-scheme: light) {
+      .tile { fill: #ffffff; }
+      .a { fill: #000000; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="7"/>
+  <g transform="translate(-3.2 -3.2) scale(1.2)">
+    <path class="a" d="M13.75 6.57H18.25L23.4 15.49H18.9L16 10.47L9.88 21.07H11.39L13.75 19.71H18.25L21.01 21.3L19.06 24.68L16 22.91L11.64 25.43H7.14L5 21.73Z"/>
+    <path d="M19.76 16.99H24.26L27 21.73L24.86 25.43H20.36L22.5 21.73Z" fill="#0070f3"/>
+  </g>
+</svg>
