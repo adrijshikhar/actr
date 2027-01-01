@@ -160,7 +160,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		shell = "sh"
 	}
 
-	cmd := exec.CommandContext(ctx, shell, absScriptFile)
+	cmd := driver.CommandContext(ctx, shell, absScriptFile)
 	cmd.Dir = absWorkDir
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -171,7 +171,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 	}
 
 	// Environment layering
-	cmd.Env = driver.SanitizeHostEnvironment(os.Environ())
+	cmd.Env = driver.PreserveTermuxExecEnv(cmd.Env, driver.SanitizeHostEnvironment(os.Environ()))
 	for k, v := range step.Environment {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
 	}

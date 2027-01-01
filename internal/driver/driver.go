@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -138,18 +139,51 @@ func IsBlockedHostEnv(key string) bool {
 // SanitizeHostEnvironment filters sensitive and injection-prone environment variables
 // from the inherited host environment.
 func SanitizeHostEnvironment(environ []string) []string {
+	return sanitizeHostEnvironment(environ, runtime.GOOS, os.Getenv("PREFIX"))
+}
+
+func sanitizeHostEnvironment(environ []string, goos, prefix string) []string {
 	sanitized := make([]string, 0, len(environ))
 	for _, envVar := range environ {
 		idx := strings.IndexByte(envVar, '=')
 		if idx <= 0 {
 			continue
 		}
-		if IsBlockedHostEnv(envVar[:idx]) {
+		key := envVar[:idx]
+		val := envVar[idx+1:]
+		if IsBlockedHostEnv(key) {
+			if goos == "android" && isAllowedTermuxPreload(key, val, prefix) {
+				sanitized = append(sanitized, envVar)
+			}
 			continue
 		}
 		sanitized = append(sanitized, envVar)
 	}
 	return sanitized
+}
+
+func isAllowedTermuxPreload(key, value, prefix string) bool {
+	if key != "LD_PRELOAD" || value == "" || prefix == "" {
+		return false
+	}
+	if strings.ContainsAny(value, ": \t\r\n") || strings.Contains(value, "..") || strings.Contains(prefix, "..") {
+		return false
+	}
+	if !filepath.IsAbs(prefix) || !filepath.IsAbs(value) {
+		return false
+	}
+	cleanPrefix := filepath.Clean(prefix)
+	if !HasPathPrefix(cleanPrefix, defaultTermuxRoot) {
+		return false
+	}
+	if filepath.Clean(value) != value {
+		return false
+	}
+	if filepath.Dir(value) != filepath.Join(cleanPrefix, "lib") {
+		return false
+	}
+	base := filepath.Base(value)
+	return base == "libtermux-exec.so" || (strings.HasPrefix(base, "libtermux-exec-") && strings.HasSuffix(base, ".so") && len(base) > len("libtermux-exec-.so"))
 }
 
 // RunnerOS returns the GitHub Actions runner OS name for the current runtime.

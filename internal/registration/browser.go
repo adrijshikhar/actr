@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/adrijshikhar/actr/internal/driver"
 )
 
 var ErrHeadlessEnvironment = errors.New("headless environment: no display server available")
@@ -38,14 +40,14 @@ func browserCommand(goos, rawURL string) (*exec.Cmd, error) {
 	ctx := context.Background()
 	switch goos {
 	case "darwin":
-		return exec.CommandContext(ctx, "open", rawURL), nil
+		return driver.CommandContext(ctx, "open", rawURL), nil
 	case "linux":
 		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 			return nil, ErrHeadlessEnvironment
 		}
-		return exec.CommandContext(ctx, "xdg-open", rawURL), nil
+		return driver.CommandContext(ctx, "xdg-open", rawURL), nil
 	case "windows":
-		return exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", rawURL), nil
+		return driver.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", rawURL), nil
 	default:
 		return nil, fmt.Errorf("unsupported platform for browser launch: %s", goos)
 	}

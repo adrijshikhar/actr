@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -111,7 +110,7 @@ func ExecuteNodeAction(ctx context.Context, nodePath string, scriptPath string, 
 		return errors.New("script path is required")
 	}
 
-	cmd := exec.CommandContext(ctx, nodePath, scriptPath)
+	cmd := driver.CommandContext(ctx, nodePath, scriptPath)
 	if actCtx != nil && actCtx.WorkspaceDir != "" {
 		cmd.Dir = actCtx.WorkspaceDir
 	}
@@ -125,7 +124,7 @@ func ExecuteNodeAction(ctx context.Context, nodePath string, scriptPath string, 
 	cmd.WaitDelay = 5 * time.Second
 
 	// Layer sanitized host environment with built action environment
-	cmd.Env = SanitizeHostEnvironment(os.Environ())
+	cmd.Env = driver.PreserveTermuxExecEnv(cmd.Env, SanitizeHostEnvironment(os.Environ()))
 	if actCtx != nil {
 		actionEnv := BuildActionEnvironment(actCtx)
 		for k, v := range actionEnv {
