@@ -162,8 +162,10 @@ func TestLinuxUninstall_FailuresAndIdempotency(t *testing.T) {
 	if _, err := os.Stat(fakeUnit); err != nil {
 		t.Fatalf("expected unit file to be restored after failed daemon-reload: %v", err)
 	}
-	if _, err := os.Stat(fakeUnit + ".uninstall.bak"); !os.IsNotExist(err) {
-		t.Fatalf("expected backup unit file to be restored, stat err=%v", err)
+	if matches, globErr := filepath.Glob(fakeUnit + ".uninstall-*.bak"); globErr != nil {
+		t.Fatalf("glob backup files: %v", globErr)
+	} else if len(matches) != 0 {
+		t.Fatalf("expected backup unit file to be restored, found leftover backups: %v", matches)
 	}
 
 	// 4. Not-loaded unit during stop/disable still removes unit file cleanly.
@@ -213,6 +215,50 @@ func TestLinuxUninstall_FailuresAndIdempotency(t *testing.T) {
 	}
 	if err := Uninstall(); err != nil {
 		t.Fatalf("expected repeated Uninstall to be idempotent, got: %v", err)
+	}
+}
+
+func TestLinuxUninstall_PreservesExistingBackupFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := unitPathFunc
+	origExec := execCommand
+	defer func() {
+		unitPathFunc = origFunc
+		execCommand = origExec
+	}()
+
+	fakeUnit := filepath.Join(tmpDir, "actr.service")
+	unitPathFunc = func() (string, error) { return fakeUnit, nil }
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "true")
+	}
+
+	if err := os.WriteFile(fakeUnit, []byte("[Unit]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	preExistingBackup := fakeUnit + ".uninstall.bak"
+	const sentinelContent = "pre-existing recovery backup\n"
+	if err := os.WriteFile(preExistingBackup, []byte(sentinelContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Uninstall(); err != nil {
+		t.Fatalf("Uninstall failed: %v", err)
+	}
+	if _, err := os.Stat(fakeUnit); !os.IsNotExist(err) {
+		t.Fatalf("expected unit file to be deleted, stat err=%v", err)
+	}
+	if matches, err := filepath.Glob(fakeUnit + ".uninstall-*.bak"); err != nil {
+		t.Fatalf("glob backup files: %v", err)
+	} else if len(matches) != 0 {
+		t.Fatalf("expected temporary uninstall backups to be removed, found: %v", matches)
+	}
+	gotBackup, err := os.ReadFile(preExistingBackup)
+	if err != nil {
+		t.Fatalf("expected pre-existing backup file to remain untouched: %v", err)
+	}
+	if string(gotBackup) != sentinelContent {
+		t.Fatalf("expected pre-existing backup content %q, got %q", sentinelContent, string(gotBackup))
 	}
 }
 
@@ -268,11 +314,13 @@ func TestLinuxStatus_StatesAndTimeouts(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "active exit 0", script: `echo "active"; exit 0`, want: "running"},
+		{name: "reloading exit 0", script: `echo "reloading"; exit 0`, want: "running"},
+		{name: "refreshing exit 0", script: `echo "refreshing"; exit 0`, want: "running"},
 		{name: "inactive exit 3", script: `echo "inactive"; exit 3`, want: "installed/stopped"},
 		{name: "failed exit 3", script: `echo "failed"; exit 3`, want: "installed/stopped"},
 		{name: "deactivating exit 3", script: `echo "deactivating"; exit 3`, want: "installed/stopped"},
 		{name: "activating exit 3", script: `echo "activating"; exit 3`, want: "installed/stopped"},
-		{name: "reloading exit 3", script: `echo "reloading"; exit 3`, want: "installed/stopped"},
+		{name: "reloading exit 3 rejected", script: `echo "reloading"; exit 3`, wantErr: true},
 		{name: "unknown exit 4", script: `echo "unknown"; exit 4`, want: "installed/stopped"},
 		{name: "inactive exit 1 rejected", script: `echo "inactive"; exit 1`, wantErr: true},
 		{name: "unknown exit 1 rejected", script: `echo "unknown"; exit 1`, wantErr: true},

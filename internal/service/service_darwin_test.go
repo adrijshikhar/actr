@@ -359,3 +359,98 @@ func TestDarwinInstallWeb_CreatesWorkDir0700(t *testing.T) {
 		t.Fatalf("expected workDir perms 0700, got %o", info.Mode().Perm())
 	}
 }
+
+func TestDarwin_StrictExitCodeAndOutputPairing(t *testing.T) {
+	tmpDir := t.TempDir()
+	origFunc := plistPathFunc
+	origExec := execCommand
+	defer func() {
+		plistPathFunc = origFunc
+		execCommand = origExec
+	}()
+
+	fakePlist := filepath.Join(tmpDir, "com.github.actr.plist")
+	plistPathFunc = func() (string, error) { return fakePlist, nil }
+
+	t.Run("status rejects exit 113 with contradictory output", func(t *testing.T) {
+		if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, script := range []string{
+			`echo "Permission denied" >&2; exit 113`,
+			`echo "Operation timed out" >&2; exit 113`,
+			`echo "Permission denied: could not find service" >&2; exit 113`,
+			`echo "unexpected failure" >&2; exit 113`,
+			`echo "Could not find service" >&2; kill -KILL $$`,
+		} {
+			execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, "sh", "-c", script)
+			}
+			if status, err := Status(); err == nil {
+				t.Fatalf("expected error for %q, got status=%q", script, status)
+			}
+		}
+
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", `exit 113`)
+		}
+		status, err := Status()
+		if err != nil {
+			t.Fatalf("expected exit 113 with empty output to succeed, got: %v", err)
+		}
+		if status != "installed/stopped" {
+			t.Fatalf("expected installed/stopped, got %q", status)
+		}
+	})
+
+	t.Run("uninstall rejects exit 113 with contradictory output and preserves plist", func(t *testing.T) {
+		for _, script := range []string{
+			`echo "Permission denied" >&2; exit 113`,
+			`echo "Operation timed out" >&2; exit 113`,
+			`echo "unexpected error" >&2; exit 113`,
+			`echo "not loaded" >&2; exit 113`,
+			`echo "Could not find specified service" >&2; kill -KILL $$`,
+		} {
+			if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, "sh", "-c", script)
+			}
+			if err := Uninstall(); err == nil {
+				t.Fatalf("expected Uninstall error for %q", script)
+			}
+			if _, err := os.Stat(fakePlist); err != nil {
+				t.Fatalf("expected plist to remain for %q: %v", script, err)
+			}
+		}
+
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", `exit 113`)
+		}
+		if err := Uninstall(); err != nil {
+			t.Fatalf("expected Uninstall to succeed for exit 113 with empty output: %v", err)
+		}
+		if _, err := os.Stat(fakePlist); !os.IsNotExist(err) {
+			t.Fatalf("expected plist to be removed, stat err=%v", err)
+		}
+	})
+
+	t.Run("uninstall EIO rejects list exit 113 with contradictory output", func(t *testing.T) {
+		if err := os.WriteFile(fakePlist, []byte("<plist/>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			if len(args) > 0 && args[0] == "unload" {
+				return exec.CommandContext(ctx, "sh", "-c", `echo "Unload failed: 5: Input/output error" >&2; exit 5`)
+			}
+			return exec.CommandContext(ctx, "sh", "-c", `echo "Permission denied" >&2; exit 113`)
+		}
+		if err := Uninstall(); err == nil {
+			t.Fatal("expected error when launchctl list exits 113 with Permission denied")
+		}
+		if _, err := os.Stat(fakePlist); err != nil {
+			t.Fatalf("expected plist to remain: %v", err)
+		}
+	})
+}

@@ -114,7 +114,12 @@ func termuxSVCommand(ctx context.Context, svBase string, execFn termuxExecFunc, 
 	return strings.TrimSpace(string(out)), err
 }
 
-func isRunitMissingSupervise(lower string) bool {
+func isRunitMissingSupervise(err error, out string) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(out))
 	return strings.Contains(lower, "unable to open supervise/ok: file does not exist") ||
 		strings.Contains(lower, "unable to open supervise/ok: no such file or directory")
 }
@@ -141,8 +146,7 @@ func termuxStatusService(svBase string, execFn termuxExecFunc, svcName string) (
 		}
 		return "", fmt.Errorf("unexpected sv status %s output: %q", svcName, out)
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && isRunitMissingSupervise(strings.ToLower(out)) {
+	if isRunitMissingSupervise(err, out) {
 		return "installed/stopped", nil
 	}
 	if out != "" {
@@ -184,11 +188,7 @@ func isRunitNotSupervised(ctx context.Context, err error, out string) bool {
 	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return false
-	}
-	return isRunitMissingSupervise(strings.ToLower(strings.TrimSpace(out)))
+	return isRunitMissingSupervise(err, out)
 }
 
 func termuxUninstallService(svBase string, execFn termuxExecFunc, svcName string) error {

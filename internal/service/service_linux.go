@@ -89,7 +89,8 @@ func statusLinux(unitName string, pathFn func() (string, error)) (string, error)
 	}
 	state := strings.TrimSpace(string(out))
 	if err == nil {
-		if state == "active" {
+		switch state {
+		case "active", "reloading", "refreshing":
 			return "running", nil
 		}
 		return "", fmt.Errorf("unexpected systemctl is-active output for %s: %q", unitName, state)
@@ -98,7 +99,7 @@ func statusLinux(unitName string, pathFn func() (string, error)) (string, error)
 	if errors.As(err, &exitErr) {
 		code := exitErr.ExitCode()
 		switch state {
-		case "inactive", "failed", "deactivating", "activating", "reloading":
+		case "inactive", "failed", "deactivating", "activating":
 			if code == 3 {
 				return "installed/stopped", nil
 			}
@@ -204,8 +205,17 @@ func uninstallLinux(unitName string, pathFn func() (string, error)) error {
 		return fmt.Errorf("systemctl disable %s failed: %s: %w", unitName, strings.TrimSpace(string(outDisable)), errDisable)
 	}
 
-	backupPath := unitPath + ".uninstall.bak"
+	backupFile, err := os.CreateTemp(filepath.Dir(unitPath), filepath.Base(unitPath)+".uninstall-*.bak")
+	if err != nil {
+		return fmt.Errorf("create unit backup file: %w", err)
+	}
+	backupPath := backupFile.Name()
+	if err := backupFile.Close(); err != nil {
+		_ = os.Remove(backupPath)
+		return fmt.Errorf("close unit backup file: %w", err)
+	}
 	if err := os.Rename(unitPath, backupPath); err != nil {
+		_ = os.Remove(backupPath)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

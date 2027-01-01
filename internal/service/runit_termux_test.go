@@ -382,6 +382,20 @@ func TestTermuxStatus_ErrorVsUnsupervised(t *testing.T) {
 		t.Fatal("expected error on supervise/ok permission denied")
 	}
 
+	// Contradictory exit codes (e.g. exit 2, 127, or signal -1) MUST propagate error even with missing supervise/ok text.
+	for _, script := range []string{
+		`echo "warning: actr-web: unable to open supervise/ok: file does not exist"; exit 2`,
+		`echo "warning: actr-web: unable to open supervise/ok: no such file or directory"; exit 127`,
+		`echo "warning: actr-web: unable to open supervise/ok: file does not exist"; kill -KILL $$`,
+	} {
+		contradictoryExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", script)
+		}
+		if status, err := termuxStatusService(svBase, contradictoryExec, svcName); err == nil {
+			t.Fatalf("expected error for contradictory exit in %q, got status=%q", script, status)
+		}
+	}
+
 	// Unexpected sv failure propagates error.
 	failingExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "sh", "-c", `echo "fail: permission denied"; exit 1`)
@@ -487,6 +501,23 @@ func TestTermuxUninstall_FailurePreservesDirAndIdempotent(t *testing.T) {
 		}
 		if _, statErr := os.Stat(filepath.Join(svcDir, "run")); statErr != nil {
 			t.Fatalf("expected run script to be preserved after stat error: %v", statErr)
+		}
+	}
+
+	// 1e. Contradictory exit codes (e.g. exit 2, 127, or signal -1) must NOT delete service directory.
+	for _, script := range []string{
+		`echo "warning: actr-web: unable to open supervise/ok: file does not exist"; exit 2`,
+		`echo "warning: actr-web: unable to open supervise/ok: no such file or directory"; exit 127`,
+		`echo "warning: actr-web: unable to open supervise/ok: file does not exist"; kill -KILL $$`,
+	} {
+		contradictoryExec := func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, "sh", "-c", script)
+		}
+		if err := termuxUninstallService(svBase, contradictoryExec, svcName); err == nil {
+			t.Fatalf("expected error for contradictory exit in %q", script)
+		}
+		if _, err := os.Stat(filepath.Join(svcDir, "run")); err != nil {
+			t.Fatalf("expected run script to be preserved for %q: %v", script, err)
 		}
 	}
 

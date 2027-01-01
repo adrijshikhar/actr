@@ -80,7 +80,7 @@ func statusLaunchd(label string, pathFn func() (string, error)) (string, error) 
 		return "", fmt.Errorf("unexpected launchctl list %s output: %q", label, outStr)
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && (exitErr.ExitCode() == 113 || strings.Contains(strings.ToLower(outStr), "could not find service")) {
+	if errors.As(err, &exitErr) && isLaunchdExitNotFound(exitErr.ExitCode(), outStr) {
 		return "installed/stopped", nil
 	}
 	if outStr != "" {
@@ -111,6 +111,36 @@ func startLaunchd(pathFn func() (string, error)) error {
 	return nil
 }
 
+func hasLaunchdFatalError(lower string) bool {
+	for _, fatal := range []string{
+		"permission denied",
+		"operation not permitted",
+		"timed out",
+		"connection refused",
+		"input/output error",
+	} {
+		if strings.Contains(lower, fatal) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLaunchdExitNotFound(exitCode int, out string) bool {
+	if exitCode < 0 {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(out))
+	if hasLaunchdFatalError(lower) {
+		return false
+	}
+	if lower == "" {
+		return exitCode == 113
+	}
+	return strings.Contains(lower, "could not find specified service") ||
+		strings.Contains(lower, "could not find service")
+}
+
 func isLaunchdNotLoaded(ctx context.Context, err error, out string) bool {
 	if ctx != nil && ctx.Err() != nil {
 		return false
@@ -122,10 +152,21 @@ func isLaunchdNotLoaded(ctx context.Context, err error, out string) bool {
 	if !errors.As(err, &exitErr) {
 		return false
 	}
-	if exitErr.ExitCode() == 113 {
-		return true
+	code := exitErr.ExitCode()
+	if code < 0 {
+		return false
 	}
-	lower := strings.ToLower(out)
+	lower := strings.ToLower(strings.TrimSpace(out))
+	if hasLaunchdFatalError(lower) {
+		return false
+	}
+	if lower == "" {
+		return code == 113
+	}
+	if code == 113 {
+		return strings.Contains(lower, "could not find specified service") ||
+			strings.Contains(lower, "could not find service")
+	}
 	return strings.Contains(lower, "could not find specified service") ||
 		strings.Contains(lower, "could not find service") ||
 		strings.Contains(lower, "not loaded") ||
@@ -143,10 +184,7 @@ func isLaunchdServiceAbsent(label string) bool {
 	if !errors.As(err, &exitErr) {
 		return false
 	}
-	lower := strings.ToLower(strings.TrimSpace(string(out)))
-	return exitErr.ExitCode() == 113 ||
-		strings.Contains(lower, "could not find service") ||
-		strings.Contains(lower, "could not find specified service")
+	return isLaunchdExitNotFound(exitErr.ExitCode(), string(out))
 }
 
 func stopLaunchdContext(ctx context.Context, pathFn func() (string, error)) (string, error) {
