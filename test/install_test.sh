@@ -116,4 +116,112 @@ if [ -f "$BAD_DEST/actr" ]; then
 fi
 
 echo "✓ Test Case 2: Corrupt checksum rejection passed."
+
+# 8. Termux android/arm64 install + sv restart hint test
+REAL_UNAME="$(command -v uname)"
+MOCK_BIN="$TEST_DIR/mock_bin"
+TERMUX_PREFIX="$TEST_DIR/termux_prefix"
+mkdir -p "$MOCK_BIN" "$TERMUX_PREFIX/bin" "$TERMUX_PREFIX/var/service/actr-runner" "$TERMUX_PREFIX/var/service/actr-web"
+
+cat > "$MOCK_BIN/uname" <<EOF
+#!/bin/sh
+case "\${1:-}" in
+  -s) echo "Linux" ;;
+  -m) echo "aarch64" ;;
+  -o) echo "Android" ;;
+  *) exec "$REAL_UNAME" "\$@" ;;
+esac
+EOF
+chmod +x "$MOCK_BIN/uname"
+
+cat > "$MOCK_BIN/sv" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$MOCK_BIN/sv"
+
+ANDROID_TARBALL="actr_${VERSION}_android_arm64.tar.gz"
+tar -czf "$TEST_DIR/fixture/$ANDROID_TARBALL" -C "$TEST_DIR/bin" actr
+if command -v shasum >/dev/null 2>&1; then
+  ANDROID_HASH=$(shasum -a 256 "$TEST_DIR/fixture/$ANDROID_TARBALL" | awk '{print $1}')
+else
+  ANDROID_HASH=$(sha256sum "$TEST_DIR/fixture/$ANDROID_TARBALL" | awk '{print $1}')
+fi
+echo "$ANDROID_HASH  $ANDROID_TARBALL" > "$TEST_DIR/fixture/checksums.txt"
+
+TERMUX_OUT=$(env -u ACTR_INSTALL_DIR -u SVDIR \
+  ACTR_VERSION="v$VERSION" \
+  ACTR_DOWNLOAD_BASE_URL="http://127.0.0.1:$PORT" \
+  HOME="$FAKE_HOME" \
+  TERMUX_VERSION="0.118.0" \
+  PREFIX="$TERMUX_PREFIX" \
+  PATH="$MOCK_BIN:$PATH" \
+  /bin/sh "$REPO_ROOT/install.sh")
+
+test -x "$TERMUX_PREFIX/bin/actr"
+TERMUX_PROBE_OUT=$("$TERMUX_PREFIX/bin/actr" -v)
+echo "Verified Termux installed binary: $TERMUX_PROBE_OUT"
+
+if ! grep -qF "SVDIR=\"$TERMUX_PREFIX/var/service\" sv restart actr-runner actr-web" <<< "$TERMUX_OUT"; then
+  echo "Error: Expected 'SVDIR=\"$TERMUX_PREFIX/var/service\" sv restart actr-runner actr-web' hint in Termux install output!" >&2
+  printf '%s\n' "$TERMUX_OUT" >&2
+  exit 1
+fi
+
+TERMUX_SVDIR_OUT=$(env -u ACTR_INSTALL_DIR \
+  SVDIR="$TERMUX_PREFIX/var/service" \
+  ACTR_VERSION="v$VERSION" \
+  ACTR_DOWNLOAD_BASE_URL="http://127.0.0.1:$PORT" \
+  HOME="$FAKE_HOME" \
+  TERMUX_VERSION="0.118.0" \
+  PREFIX="$TERMUX_PREFIX" \
+  PATH="$MOCK_BIN:$PATH" \
+  /bin/sh "$REPO_ROOT/install.sh")
+
+if ! grep -qE '(^|[[:space:]])sv restart actr-runner actr-web' <<< "$TERMUX_SVDIR_OUT" || grep -qF "SVDIR=" <<< "$TERMUX_SVDIR_OUT"; then
+  echo "Error: Expected plain 'sv restart actr-runner actr-web' hint when SVDIR is set!" >&2
+  printf '%s\n' "$TERMUX_SVDIR_OUT" >&2
+  exit 1
+fi
+
+echo "✓ Test Case 3: Termux android/arm64 install and sv hint passed."
+
+# 9. Termux non-arm64 rejection test
+MOCK_ARMV7_BIN="$TEST_DIR/mock_armv7_bin"
+mkdir -p "$MOCK_ARMV7_BIN"
+cat > "$MOCK_ARMV7_BIN/uname" <<EOF
+#!/bin/sh
+case "\${1:-}" in
+  -s) echo "Linux" ;;
+  -m) echo "armv7l" ;;
+  -o) echo "Android" ;;
+  *) exec "$REAL_UNAME" "\$@" ;;
+esac
+EOF
+chmod +x "$MOCK_ARMV7_BIN/uname"
+
+set +e
+ARMV7_ERR=$(env -u ACTR_INSTALL_DIR -u SVDIR \
+  ACTR_VERSION="v$VERSION" \
+  ACTR_DOWNLOAD_BASE_URL="http://127.0.0.1:$PORT" \
+  HOME="$FAKE_HOME" \
+  TERMUX_VERSION="0.118.0" \
+  PREFIX="$TERMUX_PREFIX" \
+  PATH="$MOCK_ARMV7_BIN:$PATH" \
+  /bin/sh "$REPO_ROOT/install.sh" 2>&1)
+ARMV7_RESULT=$?
+set -e
+
+if [ "$ARMV7_RESULT" -eq 0 ]; then
+  echo "Error: Installer succeeded for unsupported Android armv7l architecture!" >&2
+  exit 1
+fi
+
+if ! grep -q "Unsupported Android architecture" <<< "$ARMV7_ERR"; then
+  echo "Error: Expected 'Unsupported Android architecture' error message, got:" >&2
+  printf '%s\n' "$ARMV7_ERR" >&2
+  exit 1
+fi
+
+echo "✓ Test Case 4: Termux non-arm64 rejection passed."
 echo "==> All install.sh test cases PASSED successfully."
