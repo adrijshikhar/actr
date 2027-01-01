@@ -440,7 +440,7 @@ func TestHostDriver_ScriptAndTempPermissions0700(t *testing.T) {
 		ID:               "perm/../check",
 		WorkingDirectory: t.TempDir(),
 		Environment:      map[string]string{"RUNNER_TEMP": runnerTemp},
-		Script:           `stat -f '%Lp' "$0" 2>/dev/null || stat -c '%a' "$0"`,
+		Script:           `stat -c '%a' "$0" 2>/dev/null || stat -f '%Lp' "$0"`,
 	}, &out, &out)
 	require.NoError(t, err)
 	assert.Equal(t, 0, res.ExitCode)
