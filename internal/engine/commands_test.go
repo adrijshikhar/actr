@@ -255,4 +255,65 @@ func TestParseCommandFile_EnforcesCaps(t *testing.T) {
 	_, err = ParseCommandFile(pMulti)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "multiline value")
+
+	// Single-line value cap
+	pSingle := filepath.Join(dir, "single")
+	hugeSingle := "S=" + strings.Repeat("b", maxCommandValueBytes+1) + "\n"
+	require.NoError(t, os.WriteFile(pSingle, []byte(hugeSingle), 0o600))
+	_, err = ParseCommandFile(pSingle)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds maximum size")
+}
+
+func TestParseCommandFile_ExactLimitUnterminatedAccepted(t *testing.T) {
+	dir := t.TempDir()
+
+	// Build a command file of exact maxCommandFileBytes with no trailing newline.
+	line := "K=" + strings.Repeat("a", 1021) + "\n" // 1024 bytes per line
+	fullLines := maxCommandFileBytes / len(line)
+	var b strings.Builder
+	b.Grow(maxCommandFileBytes)
+	for i := 0; i < fullLines-1; i++ {
+		b.WriteString(line)
+	}
+	rem := maxCommandFileBytes - b.Len()
+	b.WriteString("L=")
+	b.WriteString(strings.Repeat("z", rem-2))
+	require.Equal(t, maxCommandFileBytes, b.Len())
+
+	pExact := filepath.Join(dir, "exact")
+	require.NoError(t, os.WriteFile(pExact, []byte(b.String()), 0o600))
+	got, err := ParseCommandFile(pExact)
+	require.NoError(t, err)
+	assert.Len(t, got["L"], rem-2)
+
+	// One byte over limit must still be rejected.
+	pOver := filepath.Join(dir, "over")
+	require.NoError(t, os.WriteFile(pOver, []byte(b.String()+"x"), 0o600))
+	_, err = ParseCommandFile(pOver)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds maximum size")
+}
+
+func TestParsePathFile_ExactLimitUnterminatedAccepted(t *testing.T) {
+	dir := t.TempDir()
+
+	line := "/" + strings.Repeat("p", 2046) + "\n" // 2048 bytes per line -> 5120 entries (< maxCommandFileEntries)
+	fullLines := maxCommandFileBytes / len(line)
+	var b strings.Builder
+	b.Grow(maxCommandFileBytes)
+	for i := 0; i < fullLines-1; i++ {
+		b.WriteString(line)
+	}
+	rem := maxCommandFileBytes - b.Len()
+	b.WriteByte('/')
+	b.WriteString(strings.Repeat("q", rem-1))
+	require.Equal(t, maxCommandFileBytes, b.Len())
+
+	pExact := filepath.Join(dir, "path-exact")
+	require.NoError(t, os.WriteFile(pExact, []byte(b.String()), 0o600))
+	got, err := ParsePathFile(pExact)
+	require.NoError(t, err)
+	assert.Len(t, got, fullLines)
+	assert.Len(t, got[len(got)-1], rem)
 }

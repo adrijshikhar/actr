@@ -435,3 +435,84 @@ func TestSecretMasker_CapAndDescendingOrder(t *testing.T) {
 	}
 	assert.Len(t, sm.Masks(), maxSecretMasks)
 }
+
+func TestSecretMasker_DescendingLengthPrecedenceOverLeftmost(t *testing.T) {
+	sm := NewSecretMasker()
+	sm.AddMask("id=ghp_")
+	sm.AddMask("ghp_SAMPLEVALUE")
+	assert.Equal(t, "id=***", sm.Mask("id=ghp_SAMPLEVALUE"))
+}
+
+func TestStepWriter_MasksSecretAcrossBoundedChunkBoundary(t *testing.T) {
+	t.Run("exact offset sweep around 1 MiB", func(t *testing.T) {
+		secret := "SECRET1234"
+		for offset := maxLineBufferBytes - len(secret) - 10; offset <= maxLineBufferBytes+2; offset++ {
+			var chunks []string
+			sw := NewLineWriter(func(line string) {
+				chunks = append(chunks, line)
+			})
+			sw.AddMask(secret)
+
+			payload := strings.Repeat("x", offset) + secret + "tail"
+			_, err := sw.Write([]byte(payload))
+			require.NoError(t, err)
+			sw.Flush()
+
+			joined := strings.Join(chunks, "")
+			assert.NotContains(t, joined, secret, "offset=%d leaked full secret", offset)
+			assert.NotContains(t, joined, "SEC", "offset=%d leaked prefix of secret", offset)
+			assert.NotContains(t, joined, "RET1234", "offset=%d leaked suffix of secret", offset)
+			assert.Equal(t, strings.Repeat("x", offset)+"***tail", joined, "offset=%d mismatch", offset)
+		}
+	})
+
+	t.Run("exact codex repro with newline tail", func(t *testing.T) {
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask("SECRET1234")
+		_, err := sw.Write([]byte(strings.Repeat("x", 1048573) + "SECRET1234\n"))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.Equal(t, strings.Repeat("x", 1048573)+"***", joined)
+	})
+
+	t.Run("secret with whitespace spanning chunk boundary", func(t *testing.T) {
+		secret := "my secret token value"
+		for offset := maxLineBufferBytes - len(secret) - 5; offset <= maxLineBufferBytes+2; offset++ {
+			var chunks []string
+			sw := NewLineWriter(func(line string) {
+				chunks = append(chunks, line)
+			})
+			sw.AddMask(secret)
+
+			payload := strings.Repeat("x", offset) + secret + " end"
+			_, err := sw.Write([]byte(payload))
+			require.NoError(t, err)
+			sw.Flush()
+
+			joined := strings.Join(chunks, "")
+			assert.NotContains(t, joined, "my secret", "offset=%d leaked secret prefix", offset)
+			assert.NotContains(t, joined, "token value", "offset=%d leaked secret suffix", offset)
+			assert.Equal(t, strings.Repeat("x", offset)+"*** end", joined, "offset=%d mismatch", offset)
+		}
+	})
+
+	t.Run("pathological overlapping secret chain terminates and masks", func(t *testing.T) {
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask("aba")
+		payload := strings.Repeat("ab", (maxLineBufferBytes/2)+50)
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		assert.NotEmpty(t, chunks)
+		assert.NotContains(t, strings.Join(chunks, ""), "aba")
+	})
+}

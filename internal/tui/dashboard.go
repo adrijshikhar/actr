@@ -85,6 +85,7 @@ const (
 )
 
 const maxStepLogLines = 10000
+const historicalFailureRetryTTL = 20 * time.Second
 
 // DashboardModel is the unified Bubbletea model integrating the Runner Explorer tree,
 // live process telemetry gauges, and ANSI log streaming viewport with zoom mode.
@@ -140,12 +141,15 @@ type DashboardModel struct {
 	autoFocused          bool
 
 	historicalSummaries      map[string]*HistoricalRunSummary
-	historicalSummaryFailed  map[string]bool
+	historicalSummaryFailed  map[string]time.Time
 	historicalSummaryLoading map[string]bool
-	historicalLogsFailed     map[string]bool
+	historicalLogsFailed     map[string]time.Time
+	historicalLogsLoading    map[string]bool
+	historicalLogsEmpty      map[string]bool
 	historicalSamples        map[string][]*monitor.TelemetrySample
-	historicalSamplesFailed  map[string]bool
+	historicalSamplesFailed  map[string]time.Time
 	historicalSamplesLoading map[string]bool
+	lastSelectedNodeKey      string
 	seenRepoExpansion        map[string]bool
 
 	// Coalesced log viewport rendering state
@@ -225,11 +229,13 @@ func NewDashboardModel(sockPath string) *DashboardModel {
 		autoFollow:               true,
 		stepLogs:                 make(map[string][]string),
 		historicalSummaries:      make(map[string]*HistoricalRunSummary),
-		historicalSummaryFailed:  make(map[string]bool),
+		historicalSummaryFailed:  make(map[string]time.Time),
 		historicalSummaryLoading: make(map[string]bool),
-		historicalLogsFailed:     make(map[string]bool),
+		historicalLogsFailed:     make(map[string]time.Time),
+		historicalLogsLoading:    make(map[string]bool),
+		historicalLogsEmpty:      make(map[string]bool),
 		historicalSamples:        make(map[string][]*monitor.TelemetrySample),
-		historicalSamplesFailed:  make(map[string]bool),
+		historicalSamplesFailed:  make(map[string]time.Time),
 		historicalSamplesLoading: make(map[string]bool),
 		seenRepoExpansion:        make(map[string]bool),
 		focus:                    FocusTree,
@@ -789,7 +795,7 @@ func (m *DashboardModel) maybeLoadHistoricalTelemetryCmd() tea.Cmd {
 	if _, ok := m.historicalSamples[jobNode.ID]; ok {
 		return nil
 	}
-	if m.historicalSamplesLoading[jobNode.ID] || m.historicalSamplesFailed[jobNode.ID] {
+	if m.historicalSamplesLoading[jobNode.ID] || isHistoricalRetryBlocked(m.historicalSamplesFailed, jobNode.ID) {
 		return nil
 	}
 	if m.historicalSamplesLoading == nil {
@@ -976,6 +982,9 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.maybeLoadHistoricalTelemetryCmd()
 			}
 			return m, nil
+		case "r", "R":
+			m.clearHistoricalFailuresForNode(m.tree.SelectedNode())
+			return m, m.updateActiveStepLogs()
 		case "m", "M":
 			m.mouseEnabled = !m.mouseEnabled
 			var cmd tea.Cmd
@@ -1373,6 +1382,9 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastErr = nil
 		wasOffline := m.isOffline
 		m.isOffline = false
+		if wasOffline {
+			m.clearAllHistoricalFailures()
+		}
 		cmd := m.applySnapshot((*monitor.Snapshot)(msg))
 		ctx := m.ctx
 		if ctx == nil {
@@ -1528,11 +1540,12 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delete(m.historicalSummaryLoading, msg.runID)
 		if msg.err != nil || msg.summary == nil {
 			if m.historicalSummaryFailed == nil {
-				m.historicalSummaryFailed = make(map[string]bool)
+				m.historicalSummaryFailed = make(map[string]time.Time)
 			}
-			m.historicalSummaryFailed[msg.runID] = true
+			m.historicalSummaryFailed[msg.runID] = time.Now()
 			return m, nil
 		}
+		delete(m.historicalSummaryFailed, msg.runID)
 		m.SetHistoricalRunSummary(msg.runID, msg.summary)
 		m.syncHistoricalHUD()
 		return m, nil
@@ -1541,11 +1554,12 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delete(m.historicalSamplesLoading, msg.runID)
 		if msg.err != nil {
 			if m.historicalSamplesFailed == nil {
-				m.historicalSamplesFailed = make(map[string]bool)
+				m.historicalSamplesFailed = make(map[string]time.Time)
 			}
-			m.historicalSamplesFailed[msg.runID] = true
+			m.historicalSamplesFailed[msg.runID] = time.Now()
 			return m, nil
 		}
+		delete(m.historicalSamplesFailed, msg.runID)
 		if m.historicalSamples == nil {
 			m.historicalSamples = make(map[string][]*monitor.TelemetrySample)
 		}
@@ -1555,8 +1569,10 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case historicalLogsLoadedMsg:
 		key := msg.runID + "/" + msg.stepID
+		delete(m.historicalLogsLoading, key)
 		if msg.err == nil && len(msg.logs) > 0 {
 			delete(m.historicalLogsFailed, key)
+			delete(m.historicalLogsEmpty, key)
 			m.storeStepLogs(key, msg.logs)
 			sel := m.tree.SelectedNode()
 			if sel != nil && sel.ID == msg.stepID && (sel.Parent == nil || sel.Parent.ID == msg.runID) {
@@ -1567,18 +1583,21 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else if msg.err != nil {
 			if m.historicalLogsFailed == nil {
-				m.historicalLogsFailed = make(map[string]bool)
+				m.historicalLogsFailed = make(map[string]time.Time)
 			}
-			m.historicalLogsFailed[key] = true
+			m.historicalLogsFailed[key] = time.Now()
+			delete(m.historicalLogsEmpty, key)
 			sel := m.tree.SelectedNode()
 			if sel != nil && sel.ID == msg.stepID && (sel.Parent == nil || sel.Parent.ID == msg.runID) {
 				m.viewport.SetContent(fmt.Sprintf("Failed to load logs: %v", msg.err))
 			}
 		} else {
-			if m.historicalLogsFailed == nil {
-				m.historicalLogsFailed = make(map[string]bool)
+			// Empty log responses from a successful fetch are not failures.
+			delete(m.historicalLogsFailed, key)
+			if m.historicalLogsEmpty == nil {
+				m.historicalLogsEmpty = make(map[string]bool)
 			}
-			m.historicalLogsFailed[key] = true
+			m.historicalLogsEmpty[key] = true
 			sel := m.tree.SelectedNode()
 			if sel != nil && sel.ID == msg.stepID && (sel.Parent == nil || sel.Parent.ID == msg.runID) {
 				m.viewport.SetContent(renderStepEmptyState(sel))
@@ -3030,6 +3049,47 @@ func (m *DashboardModel) renderRepoState(sel *TreeNode) string {
 	return sb.String()
 }
 
+func isHistoricalRetryBlocked(failed map[string]time.Time, key string) bool {
+	if failed == nil {
+		return false
+	}
+	failedAt, ok := failed[key]
+	if !ok {
+		return false
+	}
+	if time.Since(failedAt) >= historicalFailureRetryTTL {
+		delete(failed, key)
+		return false
+	}
+	return true
+}
+
+func (m *DashboardModel) clearHistoricalFailuresForNode(sel *TreeNode) {
+	if sel == nil {
+		return
+	}
+	parentJob := sel.FindParentJob()
+	if parentJob != nil && parentJob.ID != "" {
+		delete(m.historicalSummaryFailed, parentJob.ID)
+		delete(m.historicalSamplesFailed, parentJob.ID)
+		if sel.NodeType == NodeStep && sel.ID != "" {
+			key := parentJob.ID + "/" + sel.ID
+			delete(m.historicalLogsFailed, key)
+			delete(m.historicalLogsEmpty, key)
+		}
+	} else if sel.ID != "" {
+		delete(m.historicalSummaryFailed, sel.ID)
+		delete(m.historicalSamplesFailed, sel.ID)
+	}
+}
+
+func (m *DashboardModel) clearAllHistoricalFailures() {
+	clear(m.historicalSummaryFailed)
+	clear(m.historicalLogsFailed)
+	clear(m.historicalLogsEmpty)
+	clear(m.historicalSamplesFailed)
+}
+
 // UpdateActiveStepLogs triggers log loading for the currently selected step.
 func (m *DashboardModel) UpdateActiveStepLogs() tea.Cmd {
 	return m.updateActiveStepLogs()
@@ -3043,6 +3103,14 @@ func (m *DashboardModel) updateActiveStepLogs() tea.Cmd {
 	var cmds []tea.Cmd
 	sel := m.tree.SelectedNode()
 	if sel != nil {
+		selKey := sel.ID
+		if parentJob := sel.FindParentJob(); parentJob != nil && parentJob.ID != "" {
+			selKey = parentJob.ID + "/" + sel.ID
+		}
+		if selKey != m.lastSelectedNodeKey {
+			m.lastSelectedNodeKey = selKey
+			m.clearHistoricalFailuresForNode(sel)
+		}
 		m.activeStepID = sel.ID
 
 		// Asynchronously fetch missing historical summary / telemetry samples (never inside View()).
@@ -3058,7 +3126,7 @@ func (m *DashboardModel) updateActiveStepLogs() tea.Cmd {
 				}
 			}
 			if histJob != nil && histJob.ID != "" {
-				if _, ok := m.historicalSummaries[histJob.ID]; !ok && !m.historicalSummaryLoading[histJob.ID] && !m.historicalSummaryFailed[histJob.ID] {
+				if _, ok := m.historicalSummaries[histJob.ID]; !ok && !m.historicalSummaryLoading[histJob.ID] && !isHistoricalRetryBlocked(m.historicalSummaryFailed, histJob.ID) {
 					if m.historicalSummaryLoading == nil {
 						m.historicalSummaryLoading = make(map[string]bool)
 					}
@@ -3105,12 +3173,20 @@ func (m *DashboardModel) updateActiveStepLogs() tea.Cmd {
 			jobID := parentJob.ID
 			stepID := sel.ID
 			key := jobID + "/" + stepID
-			if !m.historicalLogsFailed[key] {
+			if !m.historicalLogsLoading[key] && !m.historicalLogsEmpty[key] && !isHistoricalRetryBlocked(m.historicalLogsFailed, key) {
 				if m.isOffline && m.historyStore != nil {
+					if m.historicalLogsLoading == nil {
+						m.historicalLogsLoading = make(map[string]bool)
+					}
+					m.historicalLogsLoading[key] = true
 					m.viewport.SetContent("(loading logs...)")
 					cmds = append(cmds, fetchOfflineHistoricalLogsCmd(m.historyStore, jobID, stepID))
 					return tea.Batch(cmds...)
 				} else if m.client != nil {
+					if m.historicalLogsLoading == nil {
+						m.historicalLogsLoading = make(map[string]bool)
+					}
+					m.historicalLogsLoading[key] = true
 					m.viewport.SetContent("(loading logs...)")
 					cmds = append(cmds, fetchHistoricalLogsCmd(m.ctx, m.client, jobID, stepID))
 					return tea.Batch(cmds...)

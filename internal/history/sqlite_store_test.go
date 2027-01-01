@@ -1,6 +1,7 @@
 package history
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -488,4 +489,81 @@ func TestSQLiteStore_StreamingReaderAndTail(t *testing.T) {
 	require.Len(t, meta.Steps, 1)
 	assert.Equal(t, 600, meta.Steps[0].LogLines)
 	assert.Equal(t, int64(len(data)), meta.Steps[0].LogBytes)
+}
+
+func TestSQLiteStore_MultiHandleAppendStepLogs(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "multi_handle.db")
+
+	storeA, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = storeA.Close() }()
+
+	storeB, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = storeB.Close() }()
+
+	require.NoError(t, storeA.AppendStepLogs("job-multi", "step-1", []string{"line-1"}))
+	require.NoError(t, storeB.AppendStepLogs("job-multi", "step-1", []string{"line-2"}))
+	require.NoError(t, storeA.AppendStepLogs("job-multi", "step-1", []string{"line-3"}))
+
+	logs, err := storeB.GetStepLogs("job-multi", "step-1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"line-1", "line-2", "line-3"}, logs)
+
+	meta, err := storeA.GetRun("job-multi")
+	require.NoError(t, err)
+	require.Len(t, meta.Steps, 1)
+	assert.Equal(t, 3, meta.Steps[0].LogLines)
+}
+
+func TestSQLiteStore_MigrationRepairsStaleLogTotalsWithoutVersionRow(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "migration_repair.db")
+
+	store, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	require.NoError(t, store.AppendStepLogs("job-mig", "step-1", []string{"alpha", "beta"}))
+	require.NoError(t, store.Close())
+
+	// Simulate an interrupted migration where columns already exist with stale 0 totals
+	// and the migration-completion row in schema_migrations is absent.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.Exec(`UPDATE steps SET log_bytes = 0, log_lines = 0; UPDATE runs SET log_bytes = 0; DELETE FROM schema_migrations WHERE version = 2;`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	reopened, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+
+	expectedBytes := int64(len("alpha") + 1 + len("beta") + 1)
+	var runLogBytes int64
+	err = reopened.db.QueryRow(`SELECT log_bytes FROM runs WHERE id = 'job-mig'`).Scan(&runLogBytes)
+	require.NoError(t, err)
+	assert.Equal(t, expectedBytes, runLogBytes)
+
+	meta, err := reopened.GetRun("job-mig")
+	require.NoError(t, err)
+	require.Len(t, meta.Steps, 1)
+	assert.Equal(t, 2, meta.Steps[0].LogLines)
+	assert.Equal(t, expectedBytes, meta.Steps[0].LogBytes)
+
+	var v2Count int
+	err = reopened.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 2`).Scan(&v2Count)
+	require.NoError(t, err)
+	assert.Equal(t, 1, v2Count)
+	require.NoError(t, reopened.Close())
+
+	// Once version 2 is recorded, reopening must not re-run the backfill.
+	rawDB, err = sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.Exec(`UPDATE runs SET log_bytes = 999 WHERE id = 'job-mig'`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	reopenedAgain, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = reopenedAgain.Close() }()
+	err = reopenedAgain.db.QueryRow(`SELECT log_bytes FROM runs WHERE id = 'job-mig'`).Scan(&runLogBytes)
+	require.NoError(t, err)
+	assert.Equal(t, int64(999), runLogBytes)
 }

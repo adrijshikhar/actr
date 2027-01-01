@@ -557,3 +557,158 @@ func TestSupervisor_ReloadRecreatesModifiedRepoWorker(t *testing.T) {
 	cancel()
 	require.NoError(t, <-done)
 }
+
+type trackingCloser struct {
+	closed atomic.Bool
+}
+
+func (c *trackingCloser) Close() error {
+	c.closed.Store(true)
+	return nil
+}
+
+func TestSupervisor_ReloadDuringShutdownDrainsDetachedWorkers(t *testing.T) {
+	cfg := &config.SupervisorConfig{
+		Version: "1",
+		Global:  config.GlobalConfig{MaxConcurrentJobs: 4},
+		Repos: map[string]config.RepoConfig{
+			"repo-replace": {URL: "https://github.com/o/replace", MaxConcurrentJobs: 1},
+			"repo-remove":  {URL: "https://github.com/o/remove", MaxConcurrentJobs: 1},
+		},
+	}
+	s, err := NewSupervisor(cfg, "")
+	require.NoError(t, err)
+
+	replaceWorker := s.Workers()["repo-replace"]
+	removeWorker := s.Workers()["repo-remove"]
+	require.NotNil(t, replaceWorker)
+	require.NotNil(t, removeWorker)
+
+	replaceCloser := &trackingCloser{}
+	removeCloser := &trackingCloser{}
+	replaceWorker.dockerCloser = replaceCloser
+	removeWorker.dockerCloser = removeCloser
+
+	replaceStarted := make(chan struct{})
+	replaceRelease := make(chan struct{})
+	var replaceFinished atomic.Bool
+	replaceBroker := &mockBrokerClient{msgQueue: make(chan *protocol.BrokerMessage, 1)}
+	replaceBroker.msgQueue <- &protocol.BrokerMessage{
+		MessageType: "RunnerJobRequest",
+		MessageID:   1,
+		Body:        `{"runner_request_id":"req-replace"}`,
+	}
+	replaceWorker.SetBrokerClient(replaceBroker)
+	replaceWorker.SetRunServiceClient(&mockRunServiceClient{
+		acquireFn: func(ctx context.Context, _, _, _, _ string) (*protocol.JobSpecification, error) {
+			return &protocol.JobSpecification{JobID: "job-replace", PlanID: "plan-1"}, nil
+		},
+	})
+	replaceWorker.SetCoordinator(&mockCoordinator{
+		executeFn: func(ctx context.Context, job *protocol.JobSpecification, _, _ string) (*protocol.CompleteJobRequest, error) {
+			close(replaceStarted)
+			<-replaceRelease
+			replaceFinished.Store(true)
+			return &protocol.CompleteJobRequest{JobID: job.JobID, PlanID: job.PlanID, Conclusion: "success"}, nil
+		},
+	})
+
+	removeStarted := make(chan struct{})
+	removeRelease := make(chan struct{})
+	var removeFinished atomic.Bool
+	removeBroker := &mockBrokerClient{msgQueue: make(chan *protocol.BrokerMessage, 1)}
+	removeBroker.msgQueue <- &protocol.BrokerMessage{
+		MessageType: "RunnerJobRequest",
+		MessageID:   2,
+		Body:        `{"runner_request_id":"req-remove"}`,
+	}
+	removeWorker.SetBrokerClient(removeBroker)
+	removeWorker.SetRunServiceClient(&mockRunServiceClient{
+		acquireFn: func(ctx context.Context, _, _, _, _ string) (*protocol.JobSpecification, error) {
+			return &protocol.JobSpecification{JobID: "job-remove", PlanID: "plan-2"}, nil
+		},
+	})
+	removeWorker.SetCoordinator(&mockCoordinator{
+		executeFn: func(ctx context.Context, job *protocol.JobSpecification, _, _ string) (*protocol.CompleteJobRequest, error) {
+			close(removeStarted)
+			<-removeRelease
+			removeFinished.Store(true)
+			return &protocol.CompleteJobRequest{JobID: job.JobID, PlanID: job.PlanID, Conclusion: "success"}, nil
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	startDone := make(chan error, 1)
+	go func() { startDone <- s.Start(ctx) }()
+
+	select {
+	case <-replaceStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for repo-replace job to start")
+	}
+	select {
+	case <-removeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for repo-remove job to start")
+	}
+
+	// Trigger Reload that replaces repo-replace and deletes repo-remove.
+	// Reload will detach both workers and block draining repo-replace.
+	newCfg := &config.SupervisorConfig{
+		Version: "1",
+		Global:  config.GlobalConfig{MaxConcurrentJobs: 4},
+		Repos: map[string]config.RepoConfig{
+			"repo-replace": {URL: "https://github.com/o/replace", MaxConcurrentJobs: 2},
+		},
+	}
+	reloadDone := make(chan error, 1)
+	go func() { reloadDone <- s.Reload(newCfg) }()
+
+	// Wait until Reload has detached both workers from s.workers.
+	require.Eventually(t, func() bool {
+		return len(s.Workers()) == 0
+	}, 2*time.Second, 5*time.Millisecond)
+
+	// Begin supervisor shutdown while Reload is still draining repo-replace.
+	cancel()
+
+	// Start must wait for detached workers to finish draining.
+	select {
+	case err := <-startDone:
+		t.Fatalf("Start exited before detached workers drained: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	// Allow repo-replace to finish; Reload should observe shutdown, return an error,
+	// close unstarted replacement workers, and still drain/close repo-remove.
+	close(replaceRelease)
+
+	select {
+	case err := <-reloadDone:
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "shutting down")
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Reload to return during shutdown")
+	}
+
+	// Start must STILL wait while repo-remove's in-flight job is active.
+	select {
+	case err := <-startDone:
+		t.Fatalf("Start exited before detached repo-remove finished draining: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	close(removeRelease)
+
+	select {
+	case err := <-startDone:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Start to finish graceful shutdown")
+	}
+
+	assert.True(t, replaceFinished.Load(), "replaced worker job must finish draining")
+	assert.True(t, removeFinished.Load(), "removed worker job must finish draining")
+	assert.True(t, replaceCloser.closed.Load(), "replaced worker must be closed")
+	assert.True(t, removeCloser.closed.Load(), "removed worker must be closed")
+}

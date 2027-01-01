@@ -689,6 +689,8 @@ func executeSingleTenantJob(
 	logger.Info("acquired job", "jobId", jobSpec.JobID, "jobName", jobSpec.JobName)
 
 	// Never fall back to the runner's broker auth token for job step execution.
+	// Coordinator keeps the passed token strictly on the control plane (lease renewal
+	// and log masking) while reading step env credentials solely from jobSpec.
 	jobToken := ""
 	if jobSpec.JobToken != "" {
 		jobToken = jobSpec.JobToken
@@ -697,8 +699,12 @@ func executeSingleTenantJob(
 	} else if jt, ok := jobSpec.Variables["ACTIONS_RUNTIME_TOKEN"]; ok && jt != "" {
 		jobToken = jt
 	}
+	controlToken := jobToken
+	if controlToken == "" {
+		controlToken = token
+	}
 
-	completeReq, execErr := coord.ExecuteJob(ctx, jobSpec, runServiceURL, jobToken)
+	completeReq, execErr := coord.ExecuteJob(ctx, jobSpec, runServiceURL, controlToken)
 	if execErr != nil {
 		logger.Error("job execution encountered error", "error", execErr)
 	}
@@ -714,12 +720,8 @@ func executeSingleTenantJob(
 	}
 
 	if completeReq != nil {
-		completeToken := jobToken
-		if completeToken == "" {
-			completeToken = token
-		}
 		completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		if completeErr := runServiceClient.CompleteJob(completeCtx, runServiceURL, completeToken, completeReq); completeErr != nil {
+		if completeErr := runServiceClient.CompleteJob(completeCtx, runServiceURL, controlToken, completeReq); completeErr != nil {
 			logger.Error("failed to report job completion", "error", completeErr)
 			if execErr == nil {
 				execErr = fmt.Errorf("complete job: %w", completeErr)

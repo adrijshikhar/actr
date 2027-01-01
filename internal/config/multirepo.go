@@ -27,75 +27,124 @@ func ValidateRepoAlias(alias string) error {
 	return nil
 }
 
-// evalSymlinksWithMissingLeaf resolves symlinks for target. When target (or trailing
-// components) do not exist, it resolves the nearest existing ancestor (and follows
-// any dangling symlinks encountered) so containment checks cannot be bypassed by
-// non-existent leaf directories or dangling symlinks.
+// splitPathComponents splits p (after removing any volume prefix) into non-empty,
+// non-"." path components while preserving ".." so symlinks preceding ".." are
+// resolved before parent traversal is applied.
+func splitPathComponents(p string) []string {
+	var parts []string
+	start := 0
+	for i := 0; i <= len(p); i++ {
+		if i == len(p) || p[i] == '/' || p[i] == filepath.Separator {
+			seg := p[start:i]
+			if seg != "" && seg != "." {
+				parts = append(parts, seg)
+			}
+			start = i + 1
+		}
+	}
+	return parts
+}
+
+// evalSymlinksWithMissingLeaf resolves symlinks for target component by component.
+// It preserves ".." until preceding symlinks have been expanded so dangling symlinks
+// or missing leaf directories cannot bypass containment checks via lexical cleaning.
 func evalSymlinksWithMissingLeaf(target string) (string, error) {
 	const maxSymlinkHops = 40
-	cur := filepath.Clean(target)
-	hops := 0
-	for {
-		resolved, err := filepath.EvalSymlinks(cur)
-		if err == nil {
-			return resolved, nil
+
+	rawPath := target
+	if !filepath.IsAbs(rawPath) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		rawPath = wd + string(filepath.Separator) + rawPath
+	}
+
+	vol := filepath.VolumeName(rawPath)
+	root := vol + string(filepath.Separator)
+	remaining := splitPathComponents(rawPath[len(vol):])
+
+	var resolvedParts []string
+	missing := false
+	hops := 0
+
+	buildPath := func() string {
+		if len(resolvedParts) == 0 {
+			return root
+		}
+		return root + strings.Join(resolvedParts, string(filepath.Separator))
+	}
+
+	for len(remaining) > 0 {
+		comp := remaining[0]
+		remaining = remaining[1:]
+
+		if comp == ".." {
+			if len(resolvedParts) > 0 {
+				resolvedParts = resolvedParts[:len(resolvedParts)-1]
+			}
+			if missing {
+				if _, err := os.Lstat(buildPath()); err == nil {
+					missing = false
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return "", err
+				}
+			}
+			continue
+		}
+
+		if missing {
+			resolvedParts = append(resolvedParts, comp)
+			continue
+		}
+
+		candidate := buildPath()
+		if candidate == root {
+			candidate = root + comp
+		} else {
+			candidate = candidate + string(filepath.Separator) + comp
+		}
+
+		info, err := os.Lstat(candidate)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				resolvedParts = append(resolvedParts, comp)
+				missing = true
+				continue
+			}
 			return "", err
 		}
 
-		// Walk up to the nearest path that exists via Lstat (catches dangling symlinks)
-		// or whose parent we can resolve.
-		var tail []string
-		probe := cur
-		followedDangling := false
-		for {
-			info, lerr := os.Lstat(probe)
-			if lerr == nil {
-				if info.Mode()&os.ModeSymlink != 0 {
-					hops++
-					if hops > maxSymlinkHops {
-						return "", fmt.Errorf("too many symlink hops resolving %q", target)
-					}
-					linkTarget, rerr := os.Readlink(probe)
-					if rerr != nil {
-						return "", rerr
-					}
-					if !filepath.IsAbs(linkTarget) {
-						linkTarget = filepath.Join(filepath.Dir(probe), linkTarget)
-					}
-					rejoined := filepath.Clean(linkTarget)
-					for i := len(tail) - 1; i >= 0; i-- {
-						rejoined = filepath.Join(rejoined, tail[i])
-					}
-					cur = rejoined
-					followedDangling = true
-					break
-				}
-				// probe exists and is not a symlink; resolve it and rejoin tail.
-				baseResolved, rerr := filepath.EvalSymlinks(probe)
-				if rerr != nil {
-					return "", rerr
-				}
-				for i := len(tail) - 1; i >= 0; i-- {
-					baseResolved = filepath.Join(baseResolved, tail[i])
-				}
-				return baseResolved, nil
+		if info.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxSymlinkHops {
+				return "", fmt.Errorf("too many symlink hops resolving %q", target)
 			}
-			if !errors.Is(lerr, os.ErrNotExist) {
-				return "", lerr
+			linkTarget, err := os.Readlink(candidate)
+			if err != nil {
+				return "", err
 			}
-			parent := filepath.Dir(probe)
-			if parent == probe {
-				return cur, nil
+			var targetParts []string
+			if filepath.IsAbs(linkTarget) {
+				tVol := filepath.VolumeName(linkTarget)
+				vol = tVol
+				root = vol + string(filepath.Separator)
+				resolvedParts = nil
+				targetParts = splitPathComponents(linkTarget[len(tVol):])
+			} else {
+				targetParts = splitPathComponents(linkTarget)
 			}
-			tail = append(tail, filepath.Base(probe))
-			probe = parent
+			next := make([]string, 0, len(targetParts)+len(remaining))
+			next = append(next, targetParts...)
+			next = append(next, remaining...)
+			remaining = next
+			continue
 		}
-		if !followedDangling {
-			return cur, nil
-		}
+
+		resolvedParts = append(resolvedParts, comp)
 	}
+
+	return buildPath(), nil
 }
 
 // verifyDirContained checks that targetDir does not escape absBaseDir via traversal or symlinks.
@@ -114,7 +163,7 @@ func verifyDirContained(absBaseDir, targetDir string) error {
 	}
 
 	if evalBase, err := filepath.EvalSymlinks(absBaseDir); err == nil {
-		evalTarget, err := evalSymlinksWithMissingLeaf(absTarget)
+		evalTarget, err := evalSymlinksWithMissingLeaf(targetDir)
 		if err != nil {
 			return fmt.Errorf("repo config_dir containment check failed: %w", err)
 		}
@@ -227,10 +276,11 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 				return nil, fmt.Errorf("repo %q: %w", alias, err)
 			}
 		} else if !filepath.IsAbs(repo.ConfigDir) {
-			repo.ConfigDir = filepath.Join(baseDir, repo.ConfigDir)
-			if err := verifyDirContained(absBaseDir, repo.ConfigDir); err != nil {
+			rawConfigDir := baseDir + string(filepath.Separator) + repo.ConfigDir
+			if err := verifyDirContained(absBaseDir, rawConfigDir); err != nil {
 				return nil, fmt.Errorf("repo %q: %w", alias, err)
 			}
+			repo.ConfigDir = filepath.Join(baseDir, repo.ConfigDir)
 		}
 		if _, err := repo.ParseLimits(); err != nil {
 			return nil, fmt.Errorf("repo %q: %w", alias, err)

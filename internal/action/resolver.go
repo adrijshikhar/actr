@@ -88,7 +88,39 @@ var (
 	ErrPathTraversal = errors.New("archive contains invalid path traversal")
 	// ErrInvalidReference indicates an invalid action step reference name or format.
 	ErrInvalidReference = errors.New("invalid action reference")
+
+	errCacheRootMissing = errors.New("action cache root directory missing")
 )
+
+func writeFileAtomic(target string, data []byte, perm os.FileMode) error {
+	tmpF, err := os.CreateTemp(filepath.Dir(target), ".tmp-marker-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpF.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmpF.Write(data); err != nil {
+		_ = tmpF.Close()
+		return err
+	}
+	if err := tmpF.Chmod(perm); err != nil {
+		_ = tmpF.Close()
+		return err
+	}
+	if err := tmpF.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
 
 // Resolver resolves action references to local filesystem paths.
 type Resolver interface {
@@ -196,6 +228,9 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		}
 		evalDest, err := filepath.EvalSymlinks(absDest)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return "", errCacheRootMissing
+			}
 			return "", err
 		}
 		evalCand, err := filepath.EvalSymlinks(candidate)
@@ -218,7 +253,7 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		}
 		if _, err := verifyWithinDest(resolved); err == nil {
 			return resolved, nil
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, errCacheRootMissing) {
 			return "", err
 		}
 		// Cache directory missing despite marker; fall through to re-download.
@@ -256,10 +291,14 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		}
 		if _, err := verifyWithinDest(resolved); err == nil {
 			return resolved, nil
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, errCacheRootMissing) {
 			return "", err
 		}
-		// Cache directory missing despite marker; fall through to re-download.
+		// Remove stale marker before repairing so concurrent fast-path readers
+		// never observe a partially extracted directory.
+		if err := os.Remove(markerFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("failed to remove stale completed marker %s: %w", markerFile, err)
+		}
 	}
 
 	baseURL := r.BaseURL
@@ -308,14 +347,20 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 	gzReader := &boundedReader{r: gz, remaining: maxTotalArchiveBytes + maxArchiveHeaderBytes}
 	tr := tar.NewReader(gzReader)
 
-	if err := os.RemoveAll(destDir); err != nil {
-		return "", fmt.Errorf("clean destination %s: %w", destDir, err)
+	destParent := filepath.Dir(destDir)
+	if err := os.MkdirAll(destParent, 0755); err != nil {
+		return "", fmt.Errorf("failed to create destination parent directory: %w", err)
 	}
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		return "", fmt.Errorf("failed to create destination directory: %w", err)
+	tmpDir, err := os.MkdirTemp(destParent, ".tmp-*")
+	if err != nil {
+		return "", fmt.Errorf("failed to create staging directory: %w", err)
+	}
+	if err := os.Chmod(tmpDir, 0755); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", fmt.Errorf("failed to chmod staging directory: %w", err)
 	}
 
-	cleanDest := filepath.Clean(destDir)
+	cleanDest := filepath.Clean(tmpDir)
 	if evalDest, err := filepath.EvalSymlinks(cleanDest); err == nil {
 		cleanDest = filepath.Clean(evalDest)
 	}
@@ -323,7 +368,7 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 	var success bool
 	defer func() {
 		if !success {
-			_ = os.RemoveAll(destDir)
+			_ = os.RemoveAll(tmpDir)
 		}
 	}()
 
@@ -566,7 +611,24 @@ func (r *ActionResolver) Resolve(ctx context.Context, ref *protocol.StepReferenc
 		return "", err
 	}
 
-	if err := os.WriteFile(markerFile, []byte(time.Now().UTC().Format(time.RFC3339)), 0644); err != nil {
+	var oldDir string
+	if _, statErr := os.Lstat(destDir); statErr == nil {
+		oldDir = filepath.Join(destParent, ".old-"+filepath.Base(tmpDir))
+		if err := os.Rename(destDir, oldDir); err != nil {
+			return "", fmt.Errorf("failed to move stale destination %s: %w", destDir, err)
+		}
+	}
+	if err := os.Rename(tmpDir, destDir); err != nil {
+		if oldDir != "" {
+			_ = os.Rename(oldDir, destDir)
+		}
+		return "", fmt.Errorf("failed to publish action directory %s: %w", destDir, err)
+	}
+	if oldDir != "" {
+		_ = os.RemoveAll(oldDir)
+	}
+
+	if err := writeFileAtomic(markerFile, []byte(time.Now().UTC().Format(time.RFC3339)), 0644); err != nil {
 		return "", fmt.Errorf("failed to write completed marker: %w", err)
 	}
 

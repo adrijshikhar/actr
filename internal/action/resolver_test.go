@@ -690,3 +690,79 @@ func TestActionResolver_RedownloadsWhenCacheDirMissing(t *testing.T) {
 	assert.Equal(t, int32(2), atomic.LoadInt32(&hits))
 	assert.FileExists(t, filepath.Join(dir2, "action.yml"))
 }
+
+func TestActionResolver_MissingSubpathDoesNotInvalidateCache(t *testing.T) {
+	archiveData := createTarGz(t, []tarEntry{
+		{Name: "repo-v1/action.yml", Content: "name: test\nruns:\n  using: node20\n  main: index.js\n"},
+		{Name: "repo-v1/sub/action.yml", Content: "name: sub\n"},
+	})
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write(archiveData)
+	}))
+	defer srv.Close()
+
+	baseDir := t.TempDir()
+	r := action.NewActionResolver(baseDir, srv.Client())
+	r.BaseURL = srv.URL
+
+	rootDir, err := r.Resolve(context.Background(), &protocol.StepReference{Name: "org/subpath-repo", Version: "v1"})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&hits))
+
+	// Requesting a non-existent subpath must return an error without re-downloading or removing the cache root.
+	_, err = r.Resolve(context.Background(), &protocol.StepReference{Name: "org/subpath-repo/does-not-exist", Version: "v1"})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, os.ErrNotExist))
+	assert.Equal(t, int32(1), atomic.LoadInt32(&hits))
+	assert.FileExists(t, filepath.Join(rootDir, "action.yml"))
+	markerPath, _ := action.ActionMetaPathsForTest(baseDir, "org", "subpath-repo", "v1")
+	assert.FileExists(t, markerPath)
+}
+
+func TestActionResolver_StaleMarkerRemovedBeforeExtraction(t *testing.T) {
+	archiveData := createTarGz(t, []tarEntry{
+		{Name: "repo-v1/action.yml", Content: "name: test\nruns:\n  using: node20\n  main: index.js\n"},
+	})
+	baseDir := t.TempDir()
+	markerPath, _ := action.ActionMetaPathsForTest(baseDir, "org", "atomic-repo", "v1")
+
+	var markerExistsDuringDownload bool
+	var destExistsDuringDownload bool
+	var requestCount int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&requestCount, 1)
+		if n == 2 {
+			_, err := os.Stat(markerPath)
+			markerExistsDuringDownload = err == nil
+			_, err = os.Stat(filepath.Join(baseDir, "_actions", "org", "atomic-repo", "v1"))
+			destExistsDuringDownload = err == nil
+		}
+		_, _ = w.Write(archiveData)
+	}))
+	defer srv.Close()
+
+	r := action.NewActionResolver(baseDir, srv.Client())
+	r.BaseURL = srv.URL
+
+	ref := &protocol.StepReference{Name: "org/atomic-repo", Version: "v1"}
+	dir, err := r.Resolve(context.Background(), ref)
+	require.NoError(t, err)
+	assert.FileExists(t, markerPath)
+
+	// Simulate missing cache directory with stale marker left behind.
+	require.NoError(t, os.RemoveAll(dir))
+
+	dir2, err := r.Resolve(context.Background(), ref)
+	require.NoError(t, err)
+	assert.Equal(t, dir, dir2)
+	assert.Equal(t, int32(2), atomic.LoadInt32(&requestCount))
+	assert.False(t, markerExistsDuringDownload, "stale .completed marker must be removed before downloading/extracting")
+	assert.False(t, destExistsDuringDownload, "staging extraction must happen in temp sibling dir, not destDir")
+	assert.FileExists(t, markerPath)
+	assert.FileExists(t, filepath.Join(dir2, "action.yml"))
+	fi, err := os.Stat(dir2)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), fi.Mode().Perm())
+}

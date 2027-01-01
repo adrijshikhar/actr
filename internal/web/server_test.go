@@ -968,6 +968,214 @@ func TestServer_RunLogs_Masking(t *testing.T) {
 	}
 }
 
+type mockTailRunStore struct {
+	*mockRunStore
+	fullCalls int
+	tailCalls []string
+}
+
+func (m *mockTailRunStore) GetStepLogs(ctx context.Context, runID, stepID string) ([]string, error) {
+	m.fullCalls++
+	return m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+}
+
+func (m *mockTailRunStore) GetStepLogsTail(ctx context.Context, runID, stepID string, maxLines int) ([]string, error) {
+	m.tailCalls = append(m.tailCalls, fmt.Sprintf("%s:%d", stepID, maxLines))
+	lines, err := m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+	if err != nil {
+		return nil, err
+	}
+	if maxLines > 0 && len(lines) > maxLines {
+		return lines[len(lines)-maxLines:], nil
+	}
+	return lines, nil
+}
+
+func TestServer_RunLogs_TailAndPagination(t *testing.T) {
+	steps := []*history.StepRecord{
+		{ID: "step-1", Number: 1, Name: "Step 1"},
+		{ID: "step-2", Number: 2, Name: "Step 2"},
+		{ID: "step-3", Number: 3, Name: "Step 3"},
+	}
+	run := &history.RunRecord{
+		ID:    "run-tail-1",
+		Steps: steps,
+	}
+	stepLogs := map[string][]string{
+		"step-1": {"s1-1", "s1-2"},
+		"step-2": {"s2-1", "s2-2", "s2-3"},
+		"step-3": {"s3-1", "s3-2", "s3-3", "s3-4"},
+	}
+
+	assertSliceEq := func(t *testing.T, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %v (len %d), want %v (len %d)", got, len(got), want, len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("index %d: got %q, want %q (full got=%v want=%v)", i, got[i], want[i], got, want)
+			}
+		}
+	}
+
+	t.Run("tailer stops early in last step without reading earlier steps", func(t *testing.T) {
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=3", nil)
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s3-2", "s3-3", "s3-4"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+		assertSliceEq(t, store.tailCalls, []string{"step-3:4"})
+	})
+
+	t.Run("tailer exact boundary probes earlier step for truncation", func(t *testing.T) {
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=4", nil)
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s3-1", "s3-2", "s3-3", "s3-4"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true when earlier step has lines")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+		assertSliceEq(t, store.tailCalls, []string{"step-3:5", "step-2:1"})
+	})
+
+	t.Run("tailer across steps without truncation", func(t *testing.T) {
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=10", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s1-1", "s1-2", "s2-1", "s2-2", "s2-3", "s3-1", "s3-2", "s3-3", "s3-4"})
+		if res.Truncated {
+			t.Fatalf("expected truncated=false")
+		}
+	})
+
+	t.Run("tailer empty earlier step does not falsely mark truncated", func(t *testing.T) {
+		emptyFirstSteps := []*history.StepRecord{
+			{ID: "step-0", Number: 0, Name: "Empty"},
+			{ID: "step-1", Number: 1, Name: "One"},
+		}
+		emptyRun := &history.RunRecord{ID: "run-empty-first", Steps: emptyFirstSteps}
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{emptyRun},
+				steps: map[string][]*history.StepRecord{"run-empty-first": emptyFirstSteps},
+				logs: map[string][]string{
+					"step-0": {},
+					"step-1": {"a", "b"},
+				},
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-empty-first/logs?tail=true&max_lines=2", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"a", "b"})
+		if res.Truncated {
+			t.Fatalf("expected truncated=false when earlier step is empty")
+		}
+	})
+
+	t.Run("fallback without StepLogsTailer returns tail in chronological order", func(t *testing.T) {
+		store := &mockRunStore{
+			runs:  []*history.RunRecord{run},
+			steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+			logs:  stepLogs,
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=5", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s2-3", "s3-1", "s3-2", "s3-3", "s3-4"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true")
+		}
+	})
+
+	t.Run("forward offset pagination remains unchanged when tail is omitted", func(t *testing.T) {
+		store := &mockRunStore{
+			runs:  []*history.RunRecord{run},
+			steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+			logs:  stepLogs,
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?offset=1&max_lines=3", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s1-2", "s2-1", "s2-2"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true")
+		}
+	})
+}
+
 type mockEventSubscriber struct {
 	eventsCh    chan monitor.Event
 	subscribeFn func(ctx context.Context) (<-chan monitor.Event, func(), error)

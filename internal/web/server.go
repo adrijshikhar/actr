@@ -85,6 +85,11 @@ type RunStatusCounter interface {
 	CountRunsByStatus(ctx context.Context) (queued, running int, err error)
 }
 
+// Optional RunStore extension for bounded tail reads without loading entire large steps into memory.
+type StepLogsTailer interface {
+	GetStepLogsTail(ctx context.Context, runID, stepID string, maxLines int) ([]string, error)
+}
+
 // ServerConfig configures the Web Dashboard HTTP server.
 type ServerConfig struct {
 	Port             int

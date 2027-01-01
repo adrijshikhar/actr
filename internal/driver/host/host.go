@@ -86,8 +86,23 @@ func (d *Driver) PrepareJob(ctx context.Context, job *driver.JobContext) error {
 		if err := os.MkdirAll(job.TempDir, 0o700); err != nil {
 			return fmt.Errorf("prepare temp dir: %w", err)
 		}
+		if !isSystemTempDir(job.TempDir) {
+			if err := os.Chmod(job.TempDir, 0o700); err != nil {
+				return fmt.Errorf("chmod temp dir: %w", err)
+			}
+		}
 	}
 	return nil
+}
+
+func isSystemTempDir(dir string) bool {
+	cleanDir := filepath.Clean(dir)
+	for _, sysTmp := range []string{os.TempDir(), "/tmp", "/var/tmp"} {
+		if sysTmp != "" && cleanDir == filepath.Clean(sysTmp) {
+			return true
+		}
+	}
+	return false
 }
 
 // ExecuteStep runs a single GitHub Actions step script as a local OS process with resource limits applied.

@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
@@ -1295,8 +1297,8 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 	}
-	if coord.token != "" {
-		t.Fatalf("expected empty job token passed to coordinator, got %q", coord.token)
+	if coord.token != "broker-auth-tok" {
+		t.Fatalf("expected control-plane broker token passed for lease renewal, got %q", coord.token)
 	}
 	if rs.completeToken != "broker-auth-tok" {
 		t.Fatalf("expected CompleteJob to retain broker token fallback, got %q", rs.completeToken)
@@ -1315,4 +1317,78 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 	if coord.token != "job-access-tok" {
 		t.Fatalf("expected explicit job token, got %q", coord.token)
 	}
+
+	// Verify end-to-end with a real engine.Coordinator: RenewJob carries the broker
+	// Authorization header while step environment tokens stay empty.
+	var renewAuthMu sync.Mutex
+	var renewAuthHeaders []string
+	renewSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renewAuthMu.Lock()
+		renewAuthHeaders = append(renewAuthHeaders, r.Header.Get("Authorization"))
+		renewAuthMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jobId":"j3","planId":"p3"}`))
+	}))
+	defer renewSrv.Close()
+
+	var capturedEnv map[string]string
+	stepDriver := &envCapturingDriver{
+		onStep: func(env map[string]string) {
+			capturedEnv = env
+			time.Sleep(60 * time.Millisecond)
+		},
+	}
+	runClient := protocol.NewRunServiceClient(renewSrv.Client())
+	realCoord := engine.NewCoordinator(stepDriver, runClient, t.TempDir()).
+		WithRenewInterval(15 * time.Millisecond).
+		WithTracer(nil).
+		WithStepLogger(false)
+
+	rsReal := &tokenCapturingRunServiceClient{
+		jobSpec: &protocol.JobSpecification{
+			JobID:  "j3",
+			PlanID: "p3",
+			Steps:  []protocol.JobStep{{ID: "s1", Name: "check", Script: "echo ok"}},
+		},
+	}
+	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rsReal, realCoord, renewSrv.URL, protocol.JobRequestReference{}, "broker-auth-tok", true)
+	if err != nil || !ok {
+		t.Fatalf("unexpected real coordinator error: ok=%v err=%v", ok, err)
+	}
+	renewAuthMu.Lock()
+	headers := append([]string(nil), renewAuthHeaders...)
+	renewAuthMu.Unlock()
+	if len(headers) == 0 {
+		t.Fatalf("expected at least one RenewJob request")
+	}
+	for _, h := range headers {
+		if h != "Bearer broker-auth-tok" {
+			t.Fatalf("expected RenewJob Authorization 'Bearer broker-auth-tok', got %q", h)
+		}
+	}
+	if capturedEnv["GITHUB_TOKEN"] != "" || capturedEnv["ACTIONS_RUNTIME_TOKEN"] != "" {
+		t.Fatalf("expected broker token to stay out of step env, got GITHUB_TOKEN=%q ACTIONS_RUNTIME_TOKEN=%q",
+			capturedEnv["GITHUB_TOKEN"], capturedEnv["ACTIONS_RUNTIME_TOKEN"])
+	}
+	if rsReal.completeToken != "broker-auth-tok" {
+		t.Fatalf("expected CompleteJob to use broker token fallback, got %q", rsReal.completeToken)
+	}
+}
+
+type envCapturingDriver struct {
+	onStep func(env map[string]string)
+}
+
+func (d *envCapturingDriver) Name() string                                         { return "env-capturing" }
+func (d *envCapturingDriver) PrepareJob(context.Context, *driver.JobContext) error { return nil }
+func (d *envCapturingDriver) CleanupJob(context.Context) error                     { return nil }
+func (d *envCapturingDriver) ExecuteStep(_ context.Context, step *driver.StepSpec, _, _ io.Writer) (*driver.StepResult, error) {
+	envCopy := make(map[string]string, len(step.Environment))
+	for k, v := range step.Environment {
+		envCopy[k] = v
+	}
+	if d.onStep != nil {
+		d.onStep(envCopy)
+	}
+	return &driver.StepResult{ExitCode: 0}, nil
 }

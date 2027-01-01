@@ -38,11 +38,9 @@ const (
 
 // SecretMasker maintains a thread-safe list of sensitive values and redacts them with ***.
 type SecretMasker struct {
-	mu       sync.RWMutex
-	masks    []string
-	maskSet  map[string]struct{}
-	replacer *strings.Replacer
-	dirty    bool
+	mu      sync.RWMutex
+	masks   []string
+	maskSet map[string]struct{}
 }
 
 // NewSecretMasker creates a new SecretMasker.
@@ -91,41 +89,127 @@ func (sm *SecretMasker) AddMask(secret string) {
 	copy(sm.masks[idx+1:], sm.masks[idx:])
 	sm.masks[idx] = secret
 	sm.maskSet[secret] = struct{}{}
-	sm.dirty = true
 }
 
-// Mask replaces all occurrences of registered secrets with ***.
+// Mask replaces all occurrences of registered secrets with *** in descending-length order
+// so longer secrets take precedence over shorter overlapping prefixes or substrings.
 func (sm *SecretMasker) Mask(s string) string {
-	if sm == nil {
+	if sm == nil || s == "" {
 		return s
 	}
 	sm.mu.RLock()
+	defer sm.mu.RUnlock()
 	if len(sm.masks) == 0 {
-		sm.mu.RUnlock()
 		return s
 	}
-	replacer := sm.replacer
-	dirty := sm.dirty
-	sm.mu.RUnlock()
-
-	if dirty || replacer == nil {
-		sm.mu.Lock()
-		if len(sm.masks) == 0 {
-			sm.mu.Unlock()
-			return s
-		}
-		if sm.dirty || sm.replacer == nil {
-			oldNew := make([]string, 0, len(sm.masks)*2)
-			for _, m := range sm.masks {
-				oldNew = append(oldNew, m, "***")
-			}
-			sm.replacer = strings.NewReplacer(oldNew...)
-			sm.dirty = false
-		}
-		replacer = sm.replacer
-		sm.mu.Unlock()
+	result := s
+	for _, secret := range sm.masks {
+		result = strings.ReplaceAll(result, secret, "***")
 	}
-	return replacer.Replace(s)
+	return result
+}
+
+// MaxMaskLen returns the length in bytes of the longest registered secret mask.
+func (sm *SecretMasker) MaxMaskLen() int {
+	if sm == nil {
+		return 0
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	if len(sm.masks) == 0 {
+		return 0
+	}
+	return len(sm.masks[0])
+}
+
+// adjustSplitBoundary moves splitAt so no registered secret spans the chunk boundary.
+// It normally pulls splitAt back before the earliest crossing match; if a match starts
+// at index 0 or forms a pathological overlapping chain, it advances past the crossing
+// match(es) at the original boundary to guarantee forward progress.
+func (sm *SecretMasker) adjustSplitBoundary(data []byte, splitAt int) int {
+	if sm == nil || splitAt <= 0 || splitAt >= len(data) {
+		return splitAt
+	}
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	if len(sm.masks) == 0 {
+		return splitAt
+	}
+
+	const maxPullbacks = 16
+	origSplitAt := splitAt
+	for iter := 0; iter < maxPullbacks; iter++ {
+		earliestStart := -1
+		for _, secret := range sm.masks {
+			sLen := len(secret)
+			winStart := splitAt - sLen + 1
+			if winStart < 0 {
+				winStart = 0
+			}
+			winEnd := splitAt + sLen - 1
+			if winEnd > len(data) {
+				winEnd = len(data)
+			}
+			if winStart >= splitAt || winEnd <= splitAt {
+				continue
+			}
+			secretBytes := []byte(secret)
+			searchFrom := winStart
+			for searchFrom < splitAt {
+				idx := bytes.Index(data[searchFrom:winEnd], secretBytes)
+				if idx == -1 {
+					break
+				}
+				matchStart := searchFrom + idx
+				matchEnd := matchStart + sLen
+				if matchStart < splitAt && matchEnd > splitAt {
+					if earliestStart == -1 || matchStart < earliestStart {
+						earliestStart = matchStart
+					}
+					break
+				}
+				searchFrom = matchStart + 1
+			}
+		}
+		if earliestStart == -1 {
+			return splitAt
+		}
+		if earliestStart == 0 {
+			break
+		}
+		splitAt = earliestStart
+	}
+
+	bestEnd := origSplitAt
+	for _, secret := range sm.masks {
+		sLen := len(secret)
+		winStart := origSplitAt - sLen + 1
+		if winStart < 0 {
+			winStart = 0
+		}
+		winEnd := origSplitAt + sLen - 1
+		if winEnd > len(data) {
+			winEnd = len(data)
+		}
+		if winStart >= origSplitAt || winEnd <= origSplitAt {
+			continue
+		}
+		secretBytes := []byte(secret)
+		searchFrom := winStart
+		for searchFrom < origSplitAt {
+			idx := bytes.Index(data[searchFrom:winEnd], secretBytes)
+			if idx == -1 {
+				break
+			}
+			matchStart := searchFrom + idx
+			matchEnd := matchStart + sLen
+			if matchStart < origSplitAt && matchEnd > origSplitAt && matchEnd > bestEnd {
+				bestEnd = matchEnd
+			}
+			searchFrom = matchStart + 1
+		}
+	}
+	return bestEnd
 }
 
 // Masks returns a copy of registered secret masks.
@@ -429,20 +513,37 @@ func (sw *StepWriter) flushBoundedChunk() {
 	if len(data) == 0 {
 		return
 	}
-	// Prefer splitting at whitespace inside the trailing 4 KiB so tokens aren't split mid-secret.
-	splitAt := len(data)
-	searchStart := 0
-	if len(data) > 4096 {
-		searchStart = len(data) - 4096
+	m := sw.ensureMaskerLocked()
+	overlap := 0
+	if m != nil {
+		if maxLen := m.MaxMaskLen(); maxLen > 1 {
+			overlap = maxLen - 1
+			if overlap > maxLineBufferBytes/2 {
+				overlap = maxLineBufferBytes / 2
+			}
+		}
 	}
-	for i := len(data) - 1; i >= searchStart; i-- {
+	splitLimit := len(data) - overlap
+	if splitLimit <= 0 {
+		splitLimit = len(data)
+	}
+	// Prefer splitting at whitespace inside the trailing 4 KiB before splitLimit so tokens aren't split mid-secret.
+	splitAt := splitLimit
+	searchStart := 0
+	if splitLimit > 4096 {
+		searchStart = splitLimit - 4096
+	}
+	for i := splitLimit - 1; i >= searchStart; i-- {
 		if data[i] == ' ' || data[i] == '\t' || data[i] == '\r' {
 			splitAt = i + 1
 			break
 		}
 	}
+	if overlap > 0 && m != nil {
+		splitAt = m.adjustSplitBoundary(data, splitAt)
+	}
 	if splitAt <= 0 {
-		splitAt = len(data)
+		splitAt = splitLimit
 	}
 	line := string(data[:splitAt])
 	tail := append([]byte(nil), data[splitAt:]...)

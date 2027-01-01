@@ -35,9 +35,8 @@ var (
 
 // SQLiteStore provides pure-Go SQLite persistence for run metadata and step logs.
 type SQLiteStore struct {
-	db          *sql.DB
-	mu          sync.RWMutex
-	nextLineNum map[string]int
+	db *sql.DB
+	mu sync.RWMutex
 }
 
 // NewSQLiteStore initializes a pure-Go SQLite storage engine at dbPath.
@@ -80,8 +79,7 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	db.SetConnMaxLifetime(0)
 
 	store := &SQLiteStore{
-		db:          db,
-		nextLineNum: make(map[string]int),
+		db: db,
 	}
 
 	if err := store.initSchema(); err != nil {
@@ -210,57 +208,74 @@ func (s *SQLiteStore) initSchema() error {
 
 	CREATE INDEX IF NOT EXISTS idx_telemetry_run_ts ON telemetry_samples(run_id, timestamp ASC);
 	CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry_samples(timestamp DESC);
+
+	CREATE TABLE IF NOT EXISTS schema_migrations (
+		version INTEGER PRIMARY KEY,
+		applied_at DATETIME NOT NULL
+	);
 	`
 
 	if _, err := s.db.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("exec schema ddl: %w", err)
 	}
 
-	// Backward-compatible schema migrations checked via PRAGMA table_info.
-	if err := s.ensureColumn(ctx, "runs", "limits_json", "TEXT"); err != nil {
-		return err
-	}
-	runsLogBytesAdded, err := s.ensureColumnAdded(ctx, "runs", "log_bytes", "INTEGER NOT NULL DEFAULT 0")
+	// Backward-compatible schema migrations executed atomically inside a single transaction.
+	// Version 2 tracks log_bytes/log_lines columns and completion of the full backfill so
+	// interrupted or partial migrations re-run until completion is committed.
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("begin migration tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := s.ensureColumnTx(ctx, tx, "runs", "limits_json", "TEXT"); err != nil {
 		return err
 	}
-	stepsLogBytesAdded, err := s.ensureColumnAdded(ctx, "steps", "log_bytes", "INTEGER NOT NULL DEFAULT 0")
-	if err != nil {
-		return err
+
+	var v2Applied int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = 2").Scan(&v2Applied); err != nil {
+		return fmt.Errorf("check schema_migrations version 2: %w", err)
 	}
-	stepsLogLinesAdded, err := s.ensureColumnAdded(ctx, "steps", "log_lines", "INTEGER NOT NULL DEFAULT 0")
-	if err != nil {
-		return err
-	}
-	if stepsLogBytesAdded || stepsLogLinesAdded {
-		if _, err := s.db.ExecContext(ctx, `
+	if v2Applied == 0 {
+		if err := s.ensureColumnTx(ctx, tx, "runs", "log_bytes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		if err := s.ensureColumnTx(ctx, tx, "steps", "log_bytes", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		if err := s.ensureColumnTx(ctx, tx, "steps", "log_lines", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE steps SET
 				log_lines = COALESCE((SELECT COUNT(*) FROM step_logs WHERE step_logs.run_id = steps.run_id AND step_logs.step_id = steps.id), 0),
 				log_bytes = COALESCE((SELECT SUM(LENGTH(CAST(log_line AS BLOB)) + 1) FROM step_logs WHERE step_logs.run_id = steps.run_id AND step_logs.step_id = steps.id), 0)
 		`); err != nil {
 			return fmt.Errorf("backfill steps log stats: %w", err)
 		}
-	}
-	if runsLogBytesAdded {
-		if _, err := s.db.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE runs SET
 				log_bytes = COALESCE((SELECT SUM(log_bytes) FROM steps WHERE steps.run_id = runs.id), 0)
 		`); err != nil {
 			return fmt.Errorf("backfill runs log_bytes: %w", err)
 		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (2, ?)
+		`, time.Now().UTC()); err != nil {
+			return fmt.Errorf("record schema migration 2: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration tx: %w", err)
 	}
 
 	return nil
 }
 
-func (s *SQLiteStore) ensureColumn(ctx context.Context, table, column, colDef string) error {
-	_, err := s.ensureColumnAdded(ctx, table, column, colDef)
-	return err
-}
-
-func (s *SQLiteStore) ensureColumnAdded(ctx context.Context, table, column, colDef string) (bool, error) {
+func (s *SQLiteStore) ensureColumnTx(ctx context.Context, tx *sql.Tx, table, column, colDef string) error {
 	found, err := func() (bool, error) {
-		rows, err := s.db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s);", table))
+		rows, err := tx.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s);", table))
 		if err != nil {
 			return false, fmt.Errorf("inspect table_info(%s): %w", table, err)
 		}
@@ -284,15 +299,15 @@ func (s *SQLiteStore) ensureColumnAdded(ctx context.Context, table, column, colD
 		return false, nil
 	}()
 	if err != nil {
-		return false, err
+		return err
 	}
 	if found {
-		return false, nil
+		return nil
 	}
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s;", table, column, colDef)); err != nil {
-		return false, fmt.Errorf("add column %s.%s: %w", table, column, err)
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s;", table, column, colDef)); err != nil {
+		return fmt.Errorf("add column %s.%s: %w", table, column, err)
 	}
-	return true, nil
+	return nil
 }
 
 // Close closes the underlying SQLite database connection.
@@ -769,16 +784,12 @@ func (s *SQLiteStore) AppendStepLogs(jobID, stepID string, lines []string) error
 		return fmt.Errorf("ensure step %s/%s for logs: %w", jobID, stepID, err)
 	}
 
-	key := jobID + "/" + stepID
-	startLine, cached := s.nextLineNum[key]
-	if !cached {
-		var maxLine int
-		err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(line_num), 0) FROM step_logs WHERE run_id = ? AND step_id = ?", jobID, stepID).Scan(&maxLine)
-		if err != nil {
-			return fmt.Errorf("query max line num: %w", err)
-		}
-		startLine = maxLine + 1
+	var maxLine int
+	err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(line_num), 0) FROM step_logs WHERE run_id = ? AND step_id = ?", jobID, stepID).Scan(&maxLine)
+	if err != nil {
+		return fmt.Errorf("query max line num: %w", err)
 	}
+	startLine := maxLine + 1
 
 	stmt, err := tx.PrepareContext(ctx, "INSERT INTO step_logs (run_id, step_id, line_num, log_line) VALUES (?, ?, ?, ?)")
 	if err != nil {
@@ -811,9 +822,6 @@ func (s *SQLiteStore) AppendStepLogs(jobID, stepID string, lines []string) error
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit log batch tx: %w", err)
-	}
-	if s.nextLineNum != nil {
-		s.nextLineNum[key] = startLine + len(lines)
 	}
 	return nil
 }
@@ -1108,7 +1116,6 @@ func (s *SQLiteStore) FinishStep(jobID, stepID, conclusion string, exitCode int,
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit finish step %s/%s: %w", jobID, stepID, err)
 	}
-	delete(s.nextLineNum, jobID+"/"+stepID)
 	return nil
 }
 
@@ -1185,12 +1192,6 @@ func (s *SQLiteStore) FinishRun(jobID string, status monitor.StepStatus, metrics
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit finish run %s: %w", jobID, err)
-	}
-	prefix := jobID + "/"
-	for k := range s.nextLineNum {
-		if strings.HasPrefix(k, prefix) {
-			delete(s.nextLineNum, k)
-		}
 	}
 	return nil
 }
@@ -1359,7 +1360,6 @@ func (s *SQLiteStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
 	}
 
 	// 2. Disk size retention: prune oldest completed runs until total tracked log bytes <= maxDiskBytes[0]
-	var prunedIDs []string
 	if len(maxDiskBytes) > 0 && maxDiskBytes[0] > 0 {
 		diskLimit := maxDiskBytes[0]
 		var totalBytes int64
@@ -1387,7 +1387,6 @@ func (s *SQLiteStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM runs WHERE id = ?", oldestID); err != nil {
 				return 0, fmt.Errorf("delete pruned run %s: %w", oldestID, err)
 			}
-			prunedIDs = append(prunedIDs, oldestID)
 			totalBytes -= runBytes
 			prunedCount++
 		}
@@ -1395,14 +1394,6 @@ func (s *SQLiteStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit prune tx: %w", err)
-	}
-	for _, id := range prunedIDs {
-		prefix := id + "/"
-		for k := range s.nextLineNum {
-			if strings.HasPrefix(k, prefix) {
-				delete(s.nextLineNum, k)
-			}
-		}
 	}
 	return prunedCount, nil
 }

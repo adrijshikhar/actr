@@ -450,6 +450,23 @@ func TestHostDriver_ScriptAndTempPermissions0700(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
 }
 
+func TestHostDriver_PrepareJobTightensTempPermissions0700(t *testing.T) {
+	d := NewDriver()
+	runnerTemp := filepath.Join(t.TempDir(), "existing-rtemp")
+	require.NoError(t, os.MkdirAll(runnerTemp, 0o755))
+	require.NoError(t, os.Chmod(runnerTemp, 0o755))
+
+	err := d.PrepareJob(context.Background(), &driver.JobContext{
+		JobID:   "job-temp-perm",
+		TempDir: runnerTemp,
+	})
+	require.NoError(t, err)
+
+	fi, err := os.Stat(runnerTemp)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+}
+
 func TestSanitizeHostEnviron_ExpandedKeysAndPrefixes(t *testing.T) {
 	raw := []string{
 		"AZURE_CLIENT_SECRET=s",

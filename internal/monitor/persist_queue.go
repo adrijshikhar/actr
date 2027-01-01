@@ -9,6 +9,7 @@ import (
 
 type persistTask struct {
 	fn        func()
+	wait      bool
 	done      chan struct{}
 	logStore  HistoryStore
 	logJobID  string
@@ -51,6 +52,9 @@ func (s *Server) logPersistError(op string, err error) {
 }
 
 func (s *Server) ensurePersistWorkerLocked() {
+	if s.persistNextSeq == 0 {
+		s.persistNextSeq = 1
+	}
 	if s.persistCond != nil {
 		return
 	}
@@ -133,51 +137,61 @@ func (s *Server) runPersistWorker() {
 	}
 }
 
-func (s *Server) enqueuePersist(fn func(), wait bool) <-chan struct{} {
-	return s.enqueuePersistTask(persistTask{fn: fn}, wait)
-}
-
-func (s *Server) enqueuePersistLog(store HistoryStore, jobID, stepID, line string) {
-	s.enqueuePersistTask(persistTask{
-		logStore:  store,
-		logJobID:  jobID,
-		logStepID: stepID,
-		logLine:   line,
-	}, false)
-}
-
-func (s *Server) enqueuePersistTask(task persistTask, wait bool) <-chan struct{} {
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-
-	s.ensurePersistWorkerLocked()
-
-	for len(s.persistQueue) >= maxPersistQueue && !s.persistClosed {
-		s.persistCond.Wait()
-	}
-
-	if s.persistClosed {
-		if task.logStore != nil && task.logJobID != "" && task.logStepID != "" {
-			if err := task.logStore.AppendStepLog(task.logJobID, task.logStepID, task.logLine); err != nil {
-				s.logPersistError("AppendStepLog", err)
-			}
-		} else if task.fn != nil {
-			task.fn()
-		}
-		if wait {
-			done := make(chan struct{})
-			close(done)
-			return done
-		}
+// enqueuePersistBatch admits all tasks belonging to a single event atomically
+// with respect to other sequenced publishers while never holding s.mu.
+func (s *Server) enqueuePersistBatch(seq uint64, tasks []persistTask) <-chan struct{} {
+	if len(tasks) == 0 {
 		return nil
 	}
 
-	var done chan struct{}
-	if wait {
-		done = make(chan struct{})
-		task.done = done
+	s.persistMu.Lock()
+	s.ensurePersistWorkerLocked()
+
+	turnAcquired := false
+	if seq > 0 {
+		for seq != s.persistNextSeq {
+			s.persistCond.Wait()
+		}
+		turnAcquired = true
 	}
-	s.persistQueue = append(s.persistQueue, task)
-	s.persistCond.Signal()
-	return done
+	defer func() {
+		if turnAcquired {
+			s.persistNextSeq++
+			s.persistCond.Broadcast()
+		}
+		s.persistMu.Unlock()
+	}()
+
+	var waitDone chan struct{}
+	for _, task := range tasks {
+		for len(s.persistQueue) >= maxPersistQueue && !s.persistClosed {
+			s.persistCond.Wait()
+		}
+
+		if s.persistClosed {
+			if task.logStore != nil && task.logJobID != "" && task.logStepID != "" {
+				if err := task.logStore.AppendStepLog(task.logJobID, task.logStepID, task.logLine); err != nil {
+					s.logPersistError("AppendStepLog", err)
+				}
+			} else if task.fn != nil {
+				task.fn()
+			}
+			if task.wait {
+				done := make(chan struct{})
+				close(done)
+				waitDone = done
+			}
+			continue
+		}
+
+		if task.wait {
+			done := make(chan struct{})
+			task.done = done
+			waitDone = done
+		}
+		s.persistQueue = append(s.persistQueue, task)
+		s.persistCond.Broadcast()
+	}
+
+	return waitDone
 }

@@ -14,6 +14,17 @@ const (
 	maxCommandValueBytes  = 1 * 1024 * 1024 // 1 MiB
 )
 
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
 // ParseCommandFile parses a GitHub Actions command file containing key-value pairs
 // in single-line (KEY=VAL) or multiline (KEY<<DELIMITER\n...\nDELIMITER) format.
 func ParseCommandFile(path string) (map[string]string, error) {
@@ -31,9 +42,8 @@ func ParseCommandFile(path string) (map[string]string, error) {
 	}
 
 	results := make(map[string]string)
-	limited := io.LimitReader(file, maxCommandFileBytes+1)
-	var bytesRead int64
-	scanner := bufio.NewScanner(limited)
+	counter := &countingReader{r: io.LimitReader(file, maxCommandFileBytes+1)}
+	scanner := bufio.NewScanner(counter)
 	scanner.Buffer(make([]byte, 64*1024), maxCommandFileBytes)
 
 	var currentKey, delimiter string
@@ -41,11 +51,10 @@ func ParseCommandFile(path string) (map[string]string, error) {
 	inMultiLine := false
 
 	for scanner.Scan() {
-		rawLine := scanner.Text()
-		bytesRead += int64(len(rawLine)) + 1
-		if bytesRead > maxCommandFileBytes {
+		if counter.n > maxCommandFileBytes {
 			return nil, fmt.Errorf("command file exceeds maximum size of %d bytes", maxCommandFileBytes)
 		}
+		rawLine := scanner.Text()
 		line := strings.TrimRight(rawLine, "\r")
 		if inMultiLine {
 			if line == delimiter {
@@ -89,10 +98,16 @@ func ParseCommandFile(path string) (map[string]string, error) {
 				return nil, fmt.Errorf("command file exceeds maximum entry count of %d", maxCommandFileEntries)
 			}
 			v := line[eqIdx+1:]
+			if len(v) > maxCommandValueBytes {
+				return nil, fmt.Errorf("value for key %q exceeds maximum size of %d bytes", k, maxCommandValueBytes)
+			}
 			results[k] = v
 		}
 	}
 
+	if counter.n > maxCommandFileBytes {
+		return nil, fmt.Errorf("command file exceeds maximum size of %d bytes", maxCommandFileBytes)
+	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
@@ -135,16 +150,14 @@ func ParsePathFile(path string) ([]string, error) {
 	}
 
 	var paths []string
-	limited := io.LimitReader(file, maxCommandFileBytes+1)
-	var bytesRead int64
-	scanner := bufio.NewScanner(limited)
+	counter := &countingReader{r: io.LimitReader(file, maxCommandFileBytes+1)}
+	scanner := bufio.NewScanner(counter)
 	scanner.Buffer(make([]byte, 64*1024), maxCommandFileBytes)
 	for scanner.Scan() {
-		rawLine := scanner.Text()
-		bytesRead += int64(len(rawLine)) + 1
-		if bytesRead > maxCommandFileBytes {
+		if counter.n > maxCommandFileBytes {
 			return nil, fmt.Errorf("path file exceeds maximum size of %d bytes", maxCommandFileBytes)
 		}
+		rawLine := scanner.Text()
 		line := strings.TrimSpace(rawLine)
 		if line != "" {
 			if len(paths) >= maxCommandFileEntries {
@@ -154,6 +167,9 @@ func ParsePathFile(path string) ([]string, error) {
 		}
 	}
 
+	if counter.n > maxCommandFileBytes {
+		return nil, fmt.Errorf("path file exceeds maximum size of %d bytes", maxCommandFileBytes)
+	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}

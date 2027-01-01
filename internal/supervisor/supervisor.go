@@ -313,19 +313,36 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 
 	isRunning := s.running
 	baseJobCtx := s.jobCtx
+	// Register all detached workers on drainWg before releasing s.mu so Start()
+	// cannot finish shutdown or exit before Reload drains or closes them.
+	if isRunning {
+		detachedCount := len(replacedOldWorkers) + len(workersToRemove)
+		if detachedCount > 0 {
+			s.drainWg.Add(detachedCount)
+		}
+	}
 	s.mu.Unlock()
+
+	drainParentCtx := context.Background()
+	if baseJobCtx != nil {
+		drainParentCtx = context.WithoutCancel(baseJobCtx)
+	}
+	drainAndCloseWorker := func(worker *RepoWorker, label string) {
+		defer s.drainWg.Done()
+		drainCtx, drainCancel := context.WithTimeout(drainParentCtx, 30*time.Second)
+		defer drainCancel()
+		if err := worker.Stop(drainCtx); err != nil {
+			logger.Warn("failed to cleanly stop "+label+" worker", "repo", worker.repoAlias, "error", err)
+		}
+		if err := worker.Close(); err != nil {
+			logger.Warn("failed to close "+label+" worker resources", "repo", worker.repoAlias, "error", err)
+		}
+	}
 
 	// For replaced workers, stop the old worker without holding s.mu before starting the replacement worker on the same repo
 	if isRunning && len(replacedOldWorkers) > 0 {
 		for _, oldWorker := range replacedOldWorkers {
-			drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(baseJobCtx), 30*time.Second)
-			if err := oldWorker.Stop(drainCtx); err != nil {
-				logger.Warn("failed to cleanly stop replaced worker", "repo", oldWorker.repoAlias, "error", err)
-			}
-			drainCancel()
-			if err := oldWorker.Close(); err != nil {
-				logger.Warn("failed to close replaced worker resources", "repo", oldWorker.repoAlias, "error", err)
-			}
+			drainAndCloseWorker(oldWorker, "replaced")
 		}
 	} else {
 		for _, oldWorker := range replacedOldWorkers {
@@ -339,6 +356,15 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			_ = rw.Close()
 		}
 		s.mu.Unlock()
+		if isRunning && len(workersToRemove) > 0 {
+			for _, w := range workersToRemove {
+				go drainAndCloseWorker(w, "removed")
+			}
+		} else {
+			for _, w := range workersToRemove {
+				_ = w.Close()
+			}
+		}
 		return fmt.Errorf("cannot reload supervisor while shutting down")
 	}
 
@@ -353,30 +379,12 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 	}
 
 	s.cfg = newCfg
-	if s.running && len(workersToRemove) > 0 {
-		s.drainWg.Add(len(workersToRemove))
-	}
-	stillRunning := s.running
 	s.mu.Unlock()
 
 	// Drain removed workers concurrently, tracked by drainWg so Start cannot exit prematurely
-	if stillRunning && len(workersToRemove) > 0 {
-		parentCtx := context.Background()
-		if baseJobCtx != nil {
-			parentCtx = context.WithoutCancel(baseJobCtx)
-		}
+	if isRunning && len(workersToRemove) > 0 {
 		for _, w := range workersToRemove {
-			go func(worker *RepoWorker) {
-				defer s.drainWg.Done()
-				drainCtx, drainCancel := context.WithTimeout(parentCtx, 30*time.Second)
-				defer drainCancel()
-				if err := worker.Stop(drainCtx); err != nil {
-					logger.Warn("failed to cleanly stop removed worker", "repo", worker.repoAlias, "error", err)
-				}
-				if err := worker.Close(); err != nil {
-					logger.Warn("failed to close removed worker resources", "repo", worker.repoAlias, "error", err)
-				}
-			}(w)
+			go drainAndCloseWorker(w, "removed")
 		}
 	} else {
 		for _, w := range workersToRemove {

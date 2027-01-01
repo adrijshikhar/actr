@@ -4088,3 +4088,24 @@ func TestIngestPathFile_EnforcesEntryCap(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "entry count")
 }
+
+func TestCoordinator_RunnerTempPermissions0700(t *testing.T) {
+	workDir := t.TempDir()
+	preExisting := filepath.Join(workDir, "_temp", "perm-job")
+	require.NoError(t, os.MkdirAll(preExisting, 0o755))
+	require.NoError(t, os.Chmod(preExisting, 0o755))
+
+	d := &mockDriver{}
+	coord := NewCoordinator(d, nil, workDir).WithTracer(nil)
+	job := &protocol.JobSpecification{
+		JobID: "perm-job",
+		Steps: []protocol.JobStep{{ID: "s1", Script: "echo ok"}},
+	}
+	res, err := coord.ExecuteJob(context.Background(), job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Conclusion)
+
+	fi, err := os.Stat(preExisting)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+}

@@ -42,6 +42,8 @@ type Server struct {
 	persistMu            sync.Mutex
 	persistCond          *sync.Cond
 	persistQueue         []persistTask
+	persistSeq           uint64 // guarded by s.mu; monotonic admission order assigned before releasing s.mu
+	persistNextSeq       uint64 // guarded by persistMu; next sequence permitted to enter persistQueue
 	persistWg            sync.WaitGroup
 	persistClosed        bool
 	persistErrMu         sync.Mutex
@@ -70,6 +72,7 @@ func NewServer(sockPath string, runnerName string) *Server {
 		peakMetrics:          make(map[string]*RunMetricsSummary),
 		lastTelemetryTime:    make(map[string]time.Time),
 		lastTelemetryPersist: make(map[string]time.Time),
+		persistNextSeq:       1,
 	}
 }
 
@@ -675,16 +678,7 @@ func (s *Server) Publish(ev Event) {
 	}
 
 	var persistDone <-chan struct{}
-
-	type pendingPersist struct {
-		fn        func()
-		wait      bool
-		logStore  HistoryStore
-		logJobID  string
-		logStepID string
-		logLine   string
-	}
-	var pending []pendingPersist
+	var pending []persistTask
 
 	s.mu.Lock()
 	store := s.historyStore
@@ -757,7 +751,7 @@ func (s *Server) Publish(ev Event) {
 					lc := *startLimits
 					startLimits = &lc
 				}
-				pending = append(pending, pendingPersist{
+				pending = append(pending, persistTask{
 					fn: func() {
 						if err := store.StartRun(startJob, startLimits, driver); err != nil {
 							s.logPersistError("StartRun", err)
@@ -866,7 +860,7 @@ func (s *Server) Publish(ev Event) {
 			if finishMaxDisk <= 0 {
 				finishMaxDisk = 200 * 1024 * 1024
 			}
-			pending = append(pending, pendingPersist{
+			pending = append(pending, persistTask{
 				wait: true,
 				fn: func() {
 					if err := store.FinishRun(finishJobID, finishStatus, finishMetrics); err != nil {
@@ -876,7 +870,7 @@ func (s *Server) Publish(ev Event) {
 			})
 			finishMaxTelemetryRows := s.maxTelemetryRows
 			finishMaxTelemetryAge := s.maxTelemetryAge
-			pending = append(pending, pendingPersist{
+			pending = append(pending, persistTask{
 				fn: func() {
 					if _, err := store.Prune(finishMaxRuns, finishMaxDisk); err != nil {
 						s.logPersistError("Prune", err)
@@ -935,7 +929,7 @@ func (s *Server) Publish(ev Event) {
 				if stepExitCode == 0 && ev.Step.Status == StatusFailed {
 					stepExitCode = 1
 				}
-				pending = append(pending, pendingPersist{
+				pending = append(pending, persistTask{
 					fn: func() {
 						if err := store.FinishStep(stepJobID, stepFinishID, stepConclusion, stepExitCode, stepFinishedAt, stepStartedAt); err != nil {
 							s.logPersistError("FinishStep", err)
@@ -961,7 +955,7 @@ func (s *Server) Publish(ev Event) {
 					targetJobID = s.activeJobs[0].ID
 				}
 				if targetJobID != "" {
-					pending = append(pending, pendingPersist{
+					pending = append(pending, persistTask{
 						logStore:  store,
 						logJobID:  targetJobID,
 						logStepID: ev.StepID,
@@ -1062,7 +1056,7 @@ func (s *Server) Publish(ev Event) {
 					shouldPrune := s.telemetryPersistCount%300 == 0 && (s.maxTelemetryRows > 0 || s.maxTelemetryAge > 0)
 					pruneRows := s.maxTelemetryRows
 					pruneAge := s.maxTelemetryAge
-					pending = append(pending, pendingPersist{
+					pending = append(pending, persistTask{
 						fn: func() {
 							if err := tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy); err != nil {
 								s.logPersistError("RecordTelemetrySample", err)
@@ -1079,17 +1073,15 @@ func (s *Server) Publish(ev Event) {
 			s.enforceRetentionBoundsLocked()
 		}
 	}
+	var persistSeq uint64
+	if len(pending) > 0 {
+		s.persistSeq++
+		persistSeq = s.persistSeq
+	}
 	s.mu.Unlock()
 
-	for _, p := range pending {
-		if p.logStore != nil {
-			s.enqueuePersistLog(p.logStore, p.logJobID, p.logStepID, p.logLine)
-		} else {
-			done := s.enqueuePersist(p.fn, p.wait)
-			if done != nil {
-				persistDone = done
-			}
-		}
+	if len(pending) > 0 {
+		persistDone = s.enqueuePersistBatch(persistSeq, pending)
 	}
 
 	if persistDone != nil {

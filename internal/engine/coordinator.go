@@ -391,7 +391,9 @@ func newFailedCompleteJobRequest(job *protocol.JobSpecification) *protocol.Compl
 
 // ExecuteJob runs all steps of the given JobSpecification sequentially, maintaining cumulative
 // environment updates, aggregating step outputs, managing background lease renewal, and returning
-// the CompleteJobRequest summary.
+// the CompleteJobRequest summary. The token argument is the control-plane credential used for
+// lease renewal and log masking; it is never injected into workflow step environments (which only
+// read credentials directly from job).
 func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecification, runServiceURL, token string) (resp *protocol.CompleteJobRequest, err error) {
 	if job == nil {
 		return nil, errors.New("nil job specification")
@@ -583,9 +585,13 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 	}
 
 	runnerTemp := filepath.Join(baseWorkDir, "_temp", sanitizeJobDirComponent(jobID))
-	if err := os.MkdirAll(runnerTemp, 0o755); err != nil {
+	if err := os.MkdirAll(runnerTemp, 0o700); err != nil {
 		conclusion = "failure"
 		return newFailedCompleteJobRequest(job), fmt.Errorf("create runner temp directory: %w", err)
+	}
+	if err := os.Chmod(runnerTemp, 0o700); err != nil {
+		conclusion = "failure"
+		return newFailedCompleteJobRequest(job), fmt.Errorf("chmod runner temp directory: %w", err)
 	}
 
 	runnerToolCache := os.Getenv("RUNNER_TOOL_CACHE")
@@ -663,7 +669,11 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 	if renewInterval <= 0 {
 		renewInterval = 50 * time.Second
 	}
-	stopRenew := c.startLeaseRenewal(ctx, job, jobID, runServiceURL, token, renewInterval, cancelExec)
+	renewalToken := token
+	if renewalToken == "" {
+		renewalToken = resolveJobEnvToken(job)
+	}
+	stopRenew := c.startLeaseRenewal(ctx, job, jobID, runServiceURL, renewalToken, renewInterval, cancelExec)
 	defer stopRenew()
 
 	stepResults := make([]protocol.StepResult, 0, len(job.Steps))

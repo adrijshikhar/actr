@@ -721,6 +721,7 @@ type historyRunStoreAdapter struct {
 var _ web.RunStore = (*historyRunStoreAdapter)(nil)
 var _ web.TelemetryHistoryStore = (*historyRunStoreAdapter)(nil)
 var _ web.RunStatusCounter = (*historyRunStoreAdapter)(nil)
+var _ web.StepLogsTailer = (*historyRunStoreAdapter)(nil)
 
 // Optional *history.SQLiteStore fast-path query interfaces (cross-area contract with Area C).
 type runQueryStore interface {
@@ -857,6 +858,10 @@ func (a *historyRunStoreAdapter) GetRunSteps(ctx context.Context, runID string) 
 
 func (a *historyRunStoreAdapter) GetStepLogs(ctx context.Context, runID, stepID string) ([]string, error) {
 	return a.store.GetStepLogs(runID, stepID)
+}
+
+func (a *historyRunStoreAdapter) GetStepLogsTail(ctx context.Context, runID, stepID string, maxLines int) ([]string, error) {
+	return a.store.GetStepLogsTail(runID, stepID, maxLines)
 }
 
 func (a *historyRunStoreAdapter) GetRunMetrics(ctx context.Context, runID string) ([]*monitor.TelemetrySample, error) {

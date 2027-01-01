@@ -703,3 +703,27 @@ func TestWebCmd_HistoryAdapterCountRunsByStatus(t *testing.T) {
 	assert.Equal(t, 1, q)
 	assert.Equal(t, 2, r)
 }
+
+func TestWebCmd_HistoryAdapterGetStepLogsTail(t *testing.T) {
+	tmpDir := t.TempDir()
+	store, err := history.NewSQLiteStore(filepath.Join(tmpDir, "history.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-tail-adapter",
+		Name:      "Tail Test",
+		Repo:      "test/repo",
+		Status:    monitor.StatusSuccess,
+		StartedAt: time.Now(),
+		Steps: []*monitor.StepMetadata{
+			{ID: "step-1", Name: "Step 1", Status: monitor.StatusSuccess},
+		},
+	}))
+	require.NoError(t, store.AppendStepLogs("run-tail-adapter", "step-1", []string{"l1", "l2", "l3", "l4", "l5"}))
+
+	adapter := newHistoryRunStoreAdapter(store, nil)
+	tail, err := adapter.GetStepLogsTail(context.Background(), "run-tail-adapter", "step-1", 3)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"l3", "l4", "l5"}, tail)
+}

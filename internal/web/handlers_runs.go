@@ -196,43 +196,108 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 			steps = run.Steps
 		}
 
-		seen := 0
-		for _, st := range steps {
-			if st == nil {
-				continue
-			}
-			lines, err := s.cfg.RunStore.GetStepLogs(r.Context(), id, st.ID)
-			if err != nil {
-				logger.Error("web: failed to get step logs", "run_id", id, "step_id", st.ID, "error", err)
-				writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
-				return
-			}
-			if len(lines) == 0 {
-				continue
-			}
-			if tail {
-				rawLogs = append(rawLogs, lines...)
-				if len(rawLogs) > maxLines {
-					truncated = true
-					rawLogs = rawLogs[len(rawLogs)-maxLines:]
-				}
-				continue
-			}
-			for _, line := range lines {
-				if seen < offset {
-					seen++
+		if tail {
+			tailer, hasTailer := s.cfg.RunStore.(StepLogsTailer)
+			remaining := maxLines
+			chunks := make([][]string, 0, len(steps))
+			for i := len(steps) - 1; i >= 0; i-- {
+				st := steps[i]
+				if st == nil {
 					continue
 				}
-				if len(rawLogs) < maxLines {
-					rawLogs = append(rawLogs, line)
-					seen++
-				} else {
+				if hasTailer {
+					if remaining == 0 {
+						probe, err := tailer.GetStepLogsTail(r.Context(), id, st.ID, 1)
+						if err != nil {
+							logger.Error("web: failed to probe step logs tail", "run_id", id, "step_id", st.ID, "error", err)
+							writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
+							return
+						}
+						if len(probe) > 0 {
+							truncated = true
+							break
+						}
+						continue
+					}
+					lines, err := tailer.GetStepLogsTail(r.Context(), id, st.ID, remaining+1)
+					if err != nil {
+						logger.Error("web: failed to get step logs tail", "run_id", id, "step_id", st.ID, "error", err)
+						writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
+						return
+					}
+					if len(lines) == 0 {
+						continue
+					}
+					if len(lines) > remaining {
+						truncated = true
+						chunks = append(chunks, lines[len(lines)-remaining:])
+						break
+					}
+					chunks = append(chunks, lines)
+					remaining -= len(lines)
+					continue
+				}
+
+				lines, err := s.cfg.RunStore.GetStepLogs(r.Context(), id, st.ID)
+				if err != nil {
+					logger.Error("web: failed to get step logs", "run_id", id, "step_id", st.ID, "error", err)
+					writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
+					return
+				}
+				if len(lines) == 0 {
+					continue
+				}
+				if remaining == 0 {
 					truncated = true
 					break
 				}
+				if len(lines) > remaining {
+					truncated = true
+					chunks = append(chunks, lines[len(lines)-remaining:])
+					break
+				}
+				chunks = append(chunks, lines)
+				remaining -= len(lines)
 			}
-			if truncated {
-				break
+			totalLines := 0
+			for _, ch := range chunks {
+				totalLines += len(ch)
+			}
+			rawLogs = make([]string, 0, totalLines)
+			for i := len(chunks) - 1; i >= 0; i-- {
+				rawLogs = append(rawLogs, chunks[i]...)
+			}
+		} else {
+			seen := 0
+			for _, st := range steps {
+				if st == nil {
+					continue
+				}
+				lines, err := s.cfg.RunStore.GetStepLogs(r.Context(), id, st.ID)
+				if err != nil {
+					logger.Error("web: failed to get step logs", "run_id", id, "step_id", st.ID, "error", err)
+					writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
+					return
+				}
+				if len(lines) == 0 {
+					continue
+				}
+				for _, line := range lines {
+					if seen < offset {
+						seen++
+						continue
+					}
+					if len(rawLogs) < maxLines {
+						rawLogs = append(rawLogs, line)
+						seen++
+					} else {
+						truncated = true
+						break
+					}
+				}
+				if truncated {
+					break
+				}
 			}
 		}
 	}
