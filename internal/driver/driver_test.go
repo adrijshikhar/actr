@@ -91,6 +91,38 @@ func TestSanitizeHostEnvironment(t *testing.T) {
 	assert.Empty(t, SanitizeHostEnvironment(nil))
 }
 
+func TestSanitizeHostEnvironment_TermuxPreload(t *testing.T) {
+	const prefix = "/data/data/com.termux/files/usr"
+	raw := []string{
+		"PATH=" + prefix + "/bin",
+		"LD_PRELOAD=" + prefix + "/lib/libtermux-exec.so",
+		"LD_PRELOAD=" + prefix + "/lib/libtermux-exec-ld-preload.so",
+		"LD_PRELOAD=/tmp/evil.so",
+		"LD_PRELOAD=" + prefix + "/lib/libtermux-exec.so:/tmp/evil.so",
+		"LD_PRELOAD=" + prefix + "/lib/../tmp/libtermux-exec.so",
+		"LD_LIBRARY_PATH=" + prefix + "/lib",
+		"AWS_SECRET_ACCESS_KEY=secret",
+	}
+
+	gotAndroid := sanitizeHostEnvironment(raw, "android", prefix)
+	assert.Equal(t, []string{
+		"PATH=" + prefix + "/bin",
+		"LD_PRELOAD=" + prefix + "/lib/libtermux-exec.so",
+		"LD_PRELOAD=" + prefix + "/lib/libtermux-exec-ld-preload.so",
+	}, gotAndroid)
+
+	gotLinux := sanitizeHostEnvironment(raw, "linux", prefix)
+	assert.Equal(t, []string{
+		"PATH=" + prefix + "/bin",
+	}, gotLinux)
+
+	// Non-Termux PREFIX must never allow LD_PRELOAD even on android
+	gotFakePrefix := sanitizeHostEnvironment([]string{
+		"LD_PRELOAD=/tmp/fake/lib/libtermux-exec.so",
+	}, "android", "/tmp/fake")
+	assert.Empty(t, gotFakePrefix)
+}
+
 func TestRunnerOS(t *testing.T) {
 	assert.Equal(t, runnerOSFor(runtime.GOOS), RunnerOS())
 

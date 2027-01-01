@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/adrijshikhar/actr/internal/driver"
 )
 
 type CheckResult struct {
@@ -43,7 +45,7 @@ func checkGit() CheckResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	out, err := driver.CommandContext(ctx, path, "--version").Output()
 	if err != nil {
 		return CheckResult{Name: "Git", Passed: false, Message: fmt.Sprintf("git execution failed: %v", err)}
 	}
@@ -57,7 +59,7 @@ func checkNode() CheckResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	out, err := driver.CommandContext(ctx, path, "--version").Output()
 	if err != nil {
 		return CheckResult{Name: "Node.js (for JS actions)", Passed: false, Message: fmt.Sprintf("node execution failed: %v", err)}
 	}

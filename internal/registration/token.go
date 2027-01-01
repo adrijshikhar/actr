@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os/exec"
 	"strings"
+
+	"github.com/adrijshikhar/actr/internal/driver"
 )
 
 // DefaultGHRunner executes a command using the local `gh` binary.
 func DefaultGHRunner(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd := driver.CommandContext(ctx, "gh", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

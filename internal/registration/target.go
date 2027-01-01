@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strings"
+
+	"github.com/adrijshikhar/actr/internal/driver"
 )
 
 type ScopeType string
@@ -165,7 +166,7 @@ func ParseTargetURL(raw string) (*TargetInfo, error) {
 }
 
 func DefaultGitRunner(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := driver.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
