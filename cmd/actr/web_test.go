@@ -425,6 +425,10 @@ func TestWebCmd_Adapters(t *testing.T) {
 		Status:    monitor.StatusSuccess,
 		StartedAt: time.Now().Add(-10 * time.Minute),
 		EndedAt:   time.Now(),
+		MetricsSummary: monitor.RunMetricsSummary{
+			PeakCPUPercent: 75,
+			PeakRSSBytes:   256 * 1024 * 1024,
+		},
 		Steps: []*monitor.StepMetadata{
 			{ID: "step-1", Name: "Step 1", Status: monitor.StatusSuccess},
 		},
@@ -615,7 +619,7 @@ func TestWebCmd_UnboundedStepLogsLookup(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 
 	// Step from oldest run (step-unbounded-00) must be retrievable even though there are 60 runs
 	logs, err := adapter.GetStepLogs(ctx, "run-unbounded-00", "step-unbounded-00")
@@ -703,7 +707,7 @@ func TestWebCmd_HistoryAdapterCountRunsByStatus(t *testing.T) {
 		ID: "r-s1", Name: "S1", Repo: "test/repo", Status: monitor.StatusSuccess, StartedAt: time.Now(),
 	}))
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 	q, r, err := adapter.CountRunsByStatus(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, q)
@@ -728,7 +732,7 @@ func TestWebCmd_HistoryAdapterGetStepLogsTail(t *testing.T) {
 	}))
 	require.NoError(t, store.AppendStepLogs("run-tail-adapter", "step-1", []string{"l1", "l2", "l3", "l4", "l5"}))
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 	tail, err := adapter.GetStepLogsTail(context.Background(), "run-tail-adapter", "step-1", 3)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"l3", "l4", "l5"}, tail)
@@ -738,7 +742,7 @@ func TestWebCmd_HistoryAdapterGetTelemetryHistoryAndStepLogsRange(t *testing.T) 
 	ctx := context.Background()
 
 	// Nil store returns empty telemetry slice without error
-	nilAdapter := newHistoryRunStoreAdapter(nil, nil)
+	nilAdapter := newHistoryRunStoreAdapter(nil)
 	emptyNil, err := nilAdapter.GetTelemetryHistory(ctx, "run-1", 10)
 	require.NoError(t, err)
 	assert.Empty(t, emptyNil)
@@ -748,7 +752,7 @@ func TestWebCmd_HistoryAdapterGetTelemetryHistoryAndStepLogsRange(t *testing.T) 
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 
 	// Empty SQLite store returns empty slice
 	emptyRun, err := adapter.GetTelemetryHistory(ctx, "run-tel-1", 10)
@@ -1453,13 +1457,22 @@ func TestWebCmd_HistoryAdapterSearchWorkflowCaseInsensitiveAndCancelled(t *testi
 	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
 		ID:        "run-wf-2",
 		Name:      "macos-test",
-		Workflow:  "CI_50%_Matrix",
+		Workflow:  `CI_50%_Matrix build	est`,
 		Repo:      "owner/actr",
 		Status:    monitor.StatusFailed,
 		StartedAt: base.Add(time.Minute),
 	}))
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-wf-3",
+		Name:      "search-decoy",
+		Workflow:  "CIa50xMatrix buildtest",
+		Repo:      "owner/actr",
+		Status:    monitor.StatusSuccess,
+		StartedAt: base.Add(2 * time.Minute),
+	}))
+
+	adapter := newHistoryRunStoreAdapter(store)
 	ctx := context.Background()
 
 	// Matches workflow case-insensitively
@@ -1469,12 +1482,13 @@ func TestWebCmd_HistoryAdapterSearchWorkflowCaseInsensitiveAndCancelled(t *testi
 	require.Len(t, runs, 1)
 	assert.Equal(t, "run-wf-1", runs[0].ID)
 
-	// Escapes SQL LIKE wildcards
-	runs, total, err = adapter.GetRuns(ctx, 25, 0, "", "", "50%")
-	require.NoError(t, err)
-	assert.Equal(t, 1, total)
-	require.Len(t, runs, 1)
-	assert.Equal(t, "run-wf-2", runs[0].ID)
+	for _, query := range []string{"50%", "CI_", `build	est`} {
+		runs, total, err = adapter.GetRuns(ctx, 25, 0, "", "", query)
+		require.NoError(t, err)
+		assert.Equal(t, 1, total, "query %q", query)
+		require.Len(t, runs, 1)
+		assert.Equal(t, "run-wf-2", runs[0].ID, "query %q", query)
+	}
 
 	// Filters by cancelled without matching failed
 	runs, total, err = adapter.GetRuns(ctx, 25, 0, "", "cancelled", "")
@@ -1488,25 +1502,18 @@ func TestWebCmd_ResolveMaxConcurrentJobsAndMonitorUptime(t *testing.T) {
 	// Multi-repo supervisor defaults to 2
 	multiDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(multiDir, "config.yaml"), []byte("version: \"1\"\nrepos:\n  a:\n    url: https://github.com/o/a\n"), 0o600))
-	assert.Equal(t, 2, resolveMaxConcurrentJobsForDir(multiDir))
+	assert.Equal(t, 2, web.ResolveMaxConcurrentJobs(multiDir))
 
 	// Explicit multi-repo limit
 	require.NoError(t, os.WriteFile(filepath.Join(multiDir, "config.yaml"), []byte("version: \"1\"\nglobal:\n  max_concurrent_jobs: 5\nrepos:\n  a:\n    url: https://github.com/o/a\n"), 0o600))
-	assert.Equal(t, 5, resolveMaxConcurrentJobsForDir(multiDir))
+	assert.Equal(t, 5, web.ResolveMaxConcurrentJobs(multiDir))
 
 	// Single runner defaults to 1
 	singleDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(singleDir, ".runner"), []byte(`{"agentName":"r1"}`), 0o600))
-	assert.Equal(t, 1, resolveMaxConcurrentJobsForDir(singleDir))
+	assert.Equal(t, 1, web.ResolveMaxConcurrentJobs(singleDir))
 
-	// Demo runners capacity matches demoMaxConcurrentJobs()
-	runners, err := (&demoRunnerProvider{}).GetRunners(context.Background())
-	require.NoError(t, err)
-	var sumCap int
-	for _, r := range runners {
-		sumCap += r.MaxConcurrency
-	}
-	assert.Equal(t, sumCap, demoMaxConcurrentJobs())
+	assert.Equal(t, 8, demoMaxConcurrentJobs())
 
 	// monitorClientAdapter implements web.UptimeProvider and returns daemon uptime from monitor.Server
 	sockDir, err := os.MkdirTemp("", "actr-web-mon-*")
@@ -1519,7 +1526,8 @@ func TestWebCmd_ResolveMaxConcurrentJobsAndMonitorUptime(t *testing.T) {
 
 	adapter := &monitorClientAdapter{client: monitor.NewClient(sockPath)}
 	var upProv web.UptimeProvider = adapter
+	time.Sleep(time.Second)
 	up, err := upProv.GetUptime(context.Background())
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, up, int64(0))
+	assert.GreaterOrEqual(t, up, int64(1))
 }

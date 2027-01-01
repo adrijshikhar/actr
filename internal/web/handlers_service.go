@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -111,6 +112,10 @@ func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 	defer serviceMu.Unlock()
 
 	if err := s.serviceStop(); err != nil {
+		if errors.Is(err, service.ErrStopPending) {
+			writeJSON(w, http.StatusAccepted, serviceActionResponse{Status: "stopping"})
+			return
+		}
 		logger.Error("web: failed to stop service", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -118,15 +123,16 @@ func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 
 	status, err := s.serviceStatus()
 	if err != nil {
-		logger.Error("web: failed to get service status after stop", "error", err)
-		writeJSONError(w, http.StatusInternalServerError, "failed to get service status")
+		logger.Warn("web: failed to confirm service status after stop", "error", err)
+		writeJSON(w, http.StatusAccepted, serviceActionResponse{Status: "stopping"})
 		return
 	}
-	if status == "" {
+	switch status {
+	case "active", "running", "starting", "stopping", "activating", "deactivating", "reloading", "refreshing":
+		writeJSON(w, http.StatusAccepted, serviceActionResponse{Status: "stopping"})
+		return
+	case "":
 		status = "stopped"
 	}
-
-	writeJSON(w, http.StatusOK, serviceActionResponse{
-		Status: status,
-	})
+	writeJSON(w, http.StatusOK, serviceActionResponse{Status: status})
 }

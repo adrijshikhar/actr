@@ -17,7 +17,6 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/monitor"
-	_ "modernc.org/sqlite"
 )
 
 var (
@@ -51,6 +50,15 @@ func withQueryTimeout(ctx context.Context) (context.Context, context.CancelFunc)
 // NewSQLiteStore initializes a pure-Go SQLite storage engine at dbPath.
 // Parent directories are created automatically if they do not exist.
 func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
+	return newSQLiteStore(dbPath, 5000)
+}
+
+// NewRunnerEventWriter opens a separate connection with a short lock wait for daemon events.
+func NewRunnerEventWriter(dbPath string) (*SQLiteStore, error) {
+	return newSQLiteStore(dbPath, 50)
+}
+
+func newSQLiteStore(dbPath string, busyTimeoutMS int) (*SQLiteStore, error) {
 	if dbPath == "" {
 		return nil, errors.New("dbPath cannot be empty")
 	}
@@ -62,7 +70,7 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	u := url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(dbPath),
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)",
+		RawQuery: fmt.Sprintf("_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)", busyTimeoutMS),
 	}
 	if dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file:") {
 		dir := filepath.Dir(dbPath)
@@ -273,6 +281,10 @@ func (s *SQLiteStore) initSchema() error {
 		`, time.Now().UTC()); err != nil {
 			return fmt.Errorf("record schema migration 2: %w", err)
 		}
+	}
+
+	if err := migrateRunnerEvents(ctx, tx); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -643,6 +655,20 @@ func escapeSQLLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
+// toLowerASCII folds only ASCII A-Z to match SQLite's built-in ASCII-only LOWER().
+func toLowerASCII(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 // QueryRuns filters, counts, and paginates run summaries entirely in SQL without calling GetRun.
 // When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
 func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string, q ...string) ([]*monitor.RunSummary, int, error) {
@@ -653,6 +679,15 @@ func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string, q ...str
 // honoring caller context cancellation with a 15-second query timeout.
 // When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
 func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, repo, status string, q ...string) ([]*monitor.RunSummary, int, error) {
+	var search string
+	if len(q) > 0 {
+		search = q[0]
+	}
+	return s.QueryRunsEndedSinceContext(ctx, limit, offset, repo, status, search, time.Time{})
+}
+
+// QueryRunsEndedSinceContext also filters by the inclusive end time when endedSince is set.
+func (s *SQLiteStore) QueryRunsEndedSinceContext(ctx context.Context, limit, offset int, repo, status, q string, endedSince time.Time) ([]*monitor.RunSummary, int, error) {
 	if offset < 0 {
 		offset = 0
 	}
@@ -662,30 +697,7 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
-	var conditions []string
-	var filterArgs []any
-	if repo != "" {
-		conditions = append(conditions, "(repo = ? OR repo_alias = ?)")
-		filterArgs = append(filterArgs, repo, repo)
-	}
-	if status != "" {
-		if strings.EqualFold(status, "cancelled") || strings.EqualFold(status, "canceled") {
-			conditions = append(conditions, "status IN (?, ?)")
-			filterArgs = append(filterArgs, string(monitor.StatusCancelled), "canceled")
-		} else {
-			conditions = append(conditions, "status = ?")
-			filterArgs = append(filterArgs, status)
-		}
-	}
-	if len(q) > 0 && q[0] != "" {
-		pattern := "%" + escapeSQLLike(strings.ToLower(q[0])) + "%"
-		conditions = append(conditions, `(LOWER(workflow) LIKE ? ESCAPE '\' OR LOWER(name) LIKE ? ESCAPE '\' OR LOWER(id) LIKE ? ESCAPE '\')`)
-		filterArgs = append(filterArgs, pattern, pattern, pattern)
-	}
-	whereClause := ""
-	if len(conditions) > 0 {
-		whereClause = " WHERE " + strings.Join(conditions, " AND ")
-	}
+	whereClause, filterArgs := runFiltersSQL(repo, status, q, endedSince)
 
 	var total int
 	countQuery := "SELECT COUNT(*) FROM runs" + whereClause
@@ -715,6 +727,14 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 	}
 	defer func() { _ = rows.Close() }()
 
+	runs, err := scanQueriedRuns(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return runs, total, nil
+}
+
+func scanQueriedRuns(rows *sql.Rows) ([]*monitor.RunSummary, error) {
 	runs := make([]*monitor.RunSummary, 0)
 	for rows.Next() {
 		var (
@@ -738,7 +758,7 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 			&summary.PeakRSSBytes,
 			&summary.StepCount,
 		); err != nil {
-			return nil, 0, fmt.Errorf("scan run summary: %w", err)
+			return nil, fmt.Errorf("scan run summary: %w", err)
 		}
 		if endedAt.Valid {
 			summary.EndedAt = endedAt.Time
@@ -746,10 +766,41 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 		runs = append(runs, &summary)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("iterate queried run summaries: %w", err)
+		return nil, fmt.Errorf("iterate queried run summaries: %w", err)
 	}
 
-	return runs, total, nil
+	return runs, nil
+}
+
+func runFiltersSQL(repo, status, q string, endedSince time.Time) (string, []any) {
+	var conditions []string
+	var filterArgs []any
+	if repo != "" {
+		conditions = append(conditions, "(repo = ? OR repo_alias = ?)")
+		filterArgs = append(filterArgs, repo, repo)
+	}
+	if status != "" {
+		if strings.EqualFold(status, "cancelled") || strings.EqualFold(status, "canceled") {
+			conditions = append(conditions, "status IN (?, ?)")
+			filterArgs = append(filterArgs, string(monitor.StatusCancelled), "canceled")
+		} else {
+			conditions = append(conditions, "status = ?")
+			filterArgs = append(filterArgs, status)
+		}
+	}
+	if q != "" {
+		pattern := "%" + escapeSQLLike(toLowerASCII(q)) + "%"
+		conditions = append(conditions, `(LOWER(workflow) LIKE ? ESCAPE '\' OR LOWER(name) LIKE ? ESCAPE '\' OR LOWER(id) LIKE ? ESCAPE '\')`)
+		filterArgs = append(filterArgs, pattern, pattern, pattern)
+	}
+	if !endedSince.IsZero() {
+		conditions = append(conditions, "actr_utc_datetime(ended_at) >= ?")
+		filterArgs = append(filterArgs, endedSince.UTC().Format(sortableDateTime))
+	}
+	if len(conditions) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conditions, " AND "), filterArgs
 }
 
 // CountRunsByStatus returns counts of queued and running runs via a single grouped query.

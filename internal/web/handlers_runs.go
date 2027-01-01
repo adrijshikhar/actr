@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/logger"
@@ -31,13 +32,11 @@ type LogsResponse struct {
 	Truncated bool     `json:"truncated,omitempty"`
 }
 
-// handleRuns returns a paginated and filtered list of runs.
-func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.RunStore == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "run store not configured")
-		return
-	}
+type runStoreEndedSince interface {
+	GetRunsEndedSince(ctx context.Context, limit, offset int, repo, status, q string, endedSince time.Time) ([]*history.RunRecord, int, error)
+}
 
+func runListPagination(r *http.Request) (int, int) {
 	limit := 25
 	if lStr := r.URL.Query().Get("limit"); lStr != "" {
 		if parsed, err := strconv.Atoi(lStr); err == nil {
@@ -60,11 +59,39 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 
+	return limit, offset
+}
+
+// handleRuns returns a paginated and filtered list of runs.
+func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.RunStore == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "run store not configured")
+		return
+	}
+
+	limit, offset := runListPagination(r)
 	repo := r.URL.Query().Get("repo")
 	status := r.URL.Query().Get("status")
 	q := r.URL.Query().Get("q")
 
-	runs, total, err := s.cfg.RunStore.GetRuns(r.Context(), limit, offset, repo, status, q)
+	var runs []*history.RunRecord
+	var total int
+	var err error
+	if since := r.URL.Query().Get("ended_since"); since != "" {
+		cutoff, parseErr := time.Parse(time.RFC3339, since)
+		if parseErr != nil || cutoff.IsZero() {
+			writeJSONError(w, http.StatusBadRequest, "invalid ended_since timestamp")
+			return
+		}
+		store, ok := s.cfg.RunStore.(runStoreEndedSince)
+		if !ok {
+			writeJSONError(w, http.StatusNotImplemented, "end time filter not supported")
+			return
+		}
+		runs, total, err = store.GetRunsEndedSince(r.Context(), limit, offset, repo, status, q, cutoff)
+	} else {
+		runs, total, err = s.cfg.RunStore.GetRuns(r.Context(), limit, offset, repo, status, q)
+	}
 	if err != nil {
 		logger.Error("web: failed to list runs", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to list runs")
@@ -155,60 +182,10 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stepID := r.URL.Query().Get("step_id")
-	var rawLogs []string
-	var truncated bool
-
-	if stepID != "" {
-		lines, err := s.cfg.RunStore.GetStepLogs(r.Context(), id, stepID)
-		if err != nil {
-			logger.Error("web: failed to get step logs", "run_id", id, "step_id", stepID, "error", err)
-			writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
-			return
-		}
-		rawLogs = lines
-	} else {
-		maxLines := defaultRunLogMaxLines
-		if mStr := r.URL.Query().Get("max_lines"); mStr != "" {
-			if parsed, err := strconv.Atoi(mStr); err == nil && parsed > 0 {
-				maxLines = parsed
-			}
-		}
-		if maxLines > hardMaxRunLogLines {
-			maxLines = hardMaxRunLogLines
-		}
-
-		offset := 0
-		if oStr := r.URL.Query().Get("offset"); oStr != "" {
-			if parsed, err := strconv.Atoi(oStr); err == nil && parsed > 0 {
-				offset = parsed
-			}
-		}
-
-		tailParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tail")))
-		tail := tailParam == "true" || tailParam == "1"
-
-		// Aggregate logs across all steps with bounded memory
-		steps := run.Steps
-		if len(steps) == 0 {
-			var err error
-			steps, err = s.cfg.RunStore.GetRunSteps(r.Context(), id)
-			if err != nil {
-				logger.Error("web: failed to get run steps", "run_id", id, "error", err)
-				writeJSONError(w, http.StatusInternalServerError, "failed to get run steps")
-				return
-			}
-		}
-
-		if tail {
-			rawLogs, truncated, err = s.collectRunLogsTail(r.Context(), id, steps, maxLines)
-		} else {
-			rawLogs, truncated, err = s.collectRunLogsRange(r.Context(), id, steps, offset, maxLines)
-		}
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
-			return
-		}
+	rawLogs, truncated, err := s.readRequestedRunLogs(r, id, run.Steps)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to get step logs")
+		return
 	}
 
 	if rawLogs == nil {
@@ -228,6 +205,36 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 		Logs:      logs,
 		Truncated: truncated,
 	})
+}
+
+func (s *Server) readRequestedRunLogs(r *http.Request, id string, steps []*history.StepRecord) ([]string, bool, error) {
+	query := r.URL.Query()
+	maxLines := defaultRunLogMaxLines
+	if parsed, err := strconv.Atoi(query.Get("max_lines")); err == nil && parsed > 0 {
+		maxLines = min(parsed, hardMaxRunLogLines)
+	}
+
+	offset := 0
+	if parsed, err := strconv.Atoi(query.Get("offset")); err == nil && parsed > 0 {
+		offset = parsed
+	}
+	tail := strings.ToLower(strings.TrimSpace(query.Get("tail")))
+
+	if stepID := query.Get("step_id"); stepID != "" {
+		steps = []*history.StepRecord{{ID: stepID}}
+	} else if len(steps) == 0 {
+		var err error
+		steps, err = s.cfg.RunStore.GetRunSteps(r.Context(), id)
+		if err != nil {
+			logger.Error("web: failed to get run steps", "run_id", id, "error", err)
+			return nil, false, err
+		}
+	}
+
+	if tail == "true" || tail == "1" {
+		return s.collectRunLogsTail(r.Context(), id, steps, maxLines)
+	}
+	return s.collectRunLogsRange(r.Context(), id, steps, offset, maxLines)
 }
 
 func (s *Server) collectRunLogsTail(ctx context.Context, id string, steps []*history.StepRecord, maxLines int) ([]string, bool, error) {

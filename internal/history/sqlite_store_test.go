@@ -519,18 +519,24 @@ func TestSQLiteStore_CancelledStatusAndSearchQuery(t *testing.T) {
 	require.Len(t, runs, 1)
 	assert.Equal(t, "run-cancel-1", runs[0].ID)
 
-	// Escapes SQL LIKE wildcards (% and _)
-	runs, total, err = store.QueryRuns(10, 0, "", "", "100%_")
-	require.NoError(t, err)
-	assert.Equal(t, 1, total)
-	require.Len(t, runs, 1)
-	assert.Equal(t, "run-fail-1", runs[0].ID)
-
-	runs, total, err = store.QueryRuns(10, 0, "", "", "%")
-	require.NoError(t, err)
-	assert.Equal(t, 1, total)
-	require.Len(t, runs, 1)
-	assert.Equal(t, "run-fail-1", runs[0].ID)
+	// Supply decoys that would match if %, _ or the escape character were interpreted.
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID: "literal-search", Workflow: `CI_101%_path\name`, StartedAt: base,
+	}))
+	for id, workflow := range map[string]string{
+		"percent-decoy":    "CIx101x_road",
+		"underscore-decoy": "CIx102xpathname",
+		"escape-decoy":     "CI_80x-pathname",
+	} {
+		require.NoError(t, store.RecordRun(&monitor.RunMetadata{ID: id, Workflow: workflow, StartedAt: base}))
+	}
+	for _, query := range []string{"101%", "_path", `path\name`} {
+		runs, total, err := store.QueryRuns(10, 0, "", "", query)
+		require.NoError(t, err)
+		require.Equal(t, 1, total)
+		require.Len(t, runs, 1)
+		assert.Equal(t, "literal-search", runs[0].ID)
+	}
 }
 
 func TestSQLiteStore_StreamingReaderAndTail(t *testing.T) {

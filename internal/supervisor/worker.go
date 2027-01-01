@@ -23,6 +23,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
+	"github.com/adrijshikhar/actr/internal/runnerlog"
 	"github.com/adrijshikhar/actr/internal/telemetry"
 	"github.com/adrijshikhar/actr/internal/vault"
 	dockerclient "github.com/docker/docker/client"
@@ -60,6 +61,7 @@ type RepoWorker struct {
 	dockerCloser     io.Closer
 	tracer           *telemetry.Manager
 	powerMgr         *power.Manager
+	runnerEvents     *runnerlog.Recorder
 	repoSem          chan struct{}
 	executingJobs    atomic.Int32
 	workFolder       string
@@ -401,12 +403,7 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 	osName := platform.RunnerOS()
 	archName := platform.RunnerArch()
 
-	_, _, agentName, agentID, poolID := w.getConnectionInfo()
-	if broker := w.getBrokerClient(); broker != nil && agentName != "" {
-		if err := broker.CreateSession(pollingCtx, agentName, agentID, poolID); err != nil {
-			logger.Error("failed to create broker session", "repo", w.repoAlias, "error", err)
-		}
-	}
+	w.connectBroker(pollingCtx, w.getBrokerClient(), false)
 
 	const (
 		minBackoff = 500 * time.Millisecond
@@ -456,12 +453,13 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 			if pollingCtx.Err() != nil || ctx.Err() != nil {
 				return
 			}
-			_, _, agentName, agentID, poolID = w.getConnectionInfo()
-			if agentName != "" && protocol.IsSessionInvalidError(err) {
+			name := w.runnerName()
+			if protocol.IsSessionInvalidError(err) {
 				logger.Warn("broker session invalid; recreating broker session", "repo", w.repoAlias)
-				if sessErr := broker.CreateSession(pollingCtx, agentName, agentID, poolID); sessErr != nil {
-					logger.Warn("failed to recreate broker session", "repo", w.repoAlias, "error", sessErr)
-				}
+				w.runnerEvents.SessionClosed(name)
+				w.connectBroker(pollingCtx, broker, true)
+			} else {
+				w.runnerEvents.ConnectionError(name, err)
 			}
 			select {
 			case <-pollingCtx.Done():
@@ -538,6 +536,7 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 	if broker != nil {
 		if err := broker.AcknowledgeMessage(ctx, ref.RunnerRequestID); err != nil {
 			logger.Error("failed to ack message", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID, "error", err)
+			w.runnerEvents.JobError(w.runnerName(), err)
 			return fmt.Errorf("acknowledge message %s: %w", ref.RunnerRequestID, err)
 		}
 	}
@@ -562,20 +561,21 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 	jobSpec, err := runClient.AcquireJob(ctx, runServiceURL, ref.RunnerRequestID, ref.BillingOwnerID, token)
 	if err != nil {
 		logger.Error("failed to acquire job after message acknowledgement", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID, "error", err)
+		w.runnerEvents.JobError(w.runnerName(), err)
 		return fmt.Errorf("acquire job: %w", err)
 	}
 	if jobSpec == nil {
 		logger.Error("acquire job returned nil specification after message acknowledgement", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID)
+		w.runnerEvents.JobError(w.runnerName(), nil)
 		return fmt.Errorf("acquire job returned nil specification")
 	}
 
 	jobToken := engine.ResolveControlToken(jobSpec, token)
 
+	finishEvent := w.runnerEvents.Job(w.runnerName(), jobSpec, token)
 	var completeReq *protocol.CompleteJobRequest
 	defer func() {
-		if jobSpec == nil {
-			return
-		}
+		finishEvent(completeReq)
 		if completeReq == nil {
 			completeReq = &protocol.CompleteJobRequest{
 				PlanID:     jobSpec.PlanID,

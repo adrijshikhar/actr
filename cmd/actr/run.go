@@ -19,13 +19,13 @@ import (
 	"github.com/adrijshikhar/actr/internal/driver"
 	"github.com/adrijshikhar/actr/internal/driver/host"
 	"github.com/adrijshikhar/actr/internal/engine"
-	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
 	"github.com/adrijshikhar/actr/internal/registration"
+	"github.com/adrijshikhar/actr/internal/runnerlog"
 	"github.com/adrijshikhar/actr/internal/supervisor"
 	"github.com/adrijshikhar/actr/internal/telemetry"
 	"github.com/adrijshikhar/actr/internal/vault"
@@ -264,16 +264,9 @@ func newRunCmd() *cobra.Command {
 					sup.WithTracer(otelMgr)
 				}
 
-				// Wire SQLite history store and retention to supervisor monitor server
-				if histStore, err := wireHistoryStore(cfgDir, runsDirFlag, sup.MonitorServer(), supCfg.Global.Retention, 500*1024*1024); err != nil {
-					logger.Warn("failed to initialize sqlite history store, continuing without persistence", "error", err)
-				} else if histStore != nil {
-					defer func() {
-						if err := histStore.Close(); err != nil {
-							logger.Error("failed to close sqlite history store", "error", err)
-						}
-					}()
-				}
+				runnerEvents, closeHistory := startRunnerHistory(cfgDir, runsDirFlag, sup.MonitorServer(), supCfg.Global.Retention, 500*1024*1024)
+				defer closeHistory()
+				sup.WithRunnerEvents(runnerEvents)
 
 				telemetryCtx, cancelTelemetry := context.WithCancel(ctx)
 				defer cancelTelemetry()
@@ -295,7 +288,6 @@ func newRunCmd() *cobra.Command {
 
 				// SIGHUP listener for daemon configuration reload
 				supCtx, supCancel := context.WithCancel(ctx)
-				defer supCancel()
 
 				sigCh := make(chan os.Signal, 1)
 				signal.Notify(sigCh, syscall.SIGHUP)
@@ -324,7 +316,10 @@ func newRunCmd() *cobra.Command {
 						}
 					}
 				}()
-				defer sighupWg.Wait()
+				defer func() {
+					supCancel()
+					sighupWg.Wait()
+				}()
 
 				return sup.Start(ctx)
 			}
@@ -459,15 +454,8 @@ func newRunCmd() *cobra.Command {
 			if yamlCfg != nil {
 				retentionCfg = yamlCfg.Retention
 			}
-			if histStore, err := wireHistoryStore(cfgDir, runsDirFlag, monServer, retentionCfg, 200*1024*1024); err != nil {
-				logger.Warn("failed to initialize sqlite history store, continuing without persistence", "error", err)
-			} else if histStore != nil {
-				defer func() {
-					if err := histStore.Close(); err != nil {
-						logger.Error("failed to close sqlite history store", "error", err)
-					}
-				}()
-			}
+			runnerEvents, closeHistory := startRunnerHistory(cfgDir, runsDirFlag, monServer, retentionCfg, 200*1024*1024)
+			defer closeHistory()
 
 			telemetryCtx, cancelTelemetry := context.WithCancel(ctx)
 			defer cancelTelemetry()
@@ -489,8 +477,12 @@ func newRunCmd() *cobra.Command {
 			}
 
 			if err := brokerClient.CreateSession(ctx, cfg.AgentName, cfg.AgentID, cfg.PoolID); err != nil {
+				if ctx.Err() == nil {
+					runnerEvents.ConnectionError(cfg.AgentName, err)
+				}
 				return fmt.Errorf("create broker session: %w", err)
 			}
+			runnerEvents.Connected(cfg.AgentName)
 			defer func() {
 				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				defer cancel()
@@ -531,14 +523,17 @@ func newRunCmd() *cobra.Command {
 					}
 					if protocol.IsSessionInvalidError(err) {
 						logger.Warn("broker session invalidated; recreating broker session", "agentName", cfg.AgentName)
+						runnerEvents.SessionClosed(cfg.AgentName)
 						if sessErr := brokerClient.CreateSession(ctx, cfg.AgentName, cfg.AgentID, cfg.PoolID); sessErr != nil {
 							logger.Error("failed to recreate broker session", "error", sessErr)
+							runnerEvents.ConnectionError(cfg.AgentName, sessErr)
 							select {
 							case <-ctx.Done():
 								return nil
 							case <-time.After(2 * time.Second):
 							}
 						} else {
+							runnerEvents.Connected(cfg.AgentName)
 							if bt, ok := brokerClient.(interface{ Token() string }); ok {
 								if t := bt.Token(); t != "" {
 									token = t
@@ -548,6 +543,7 @@ func newRunCmd() *cobra.Command {
 						continue
 					}
 					logger.Error("failed to get message", "error", err)
+					runnerEvents.ConnectionError(cfg.AgentName, err)
 					select {
 					case <-ctx.Done():
 						return nil
@@ -579,6 +575,7 @@ func newRunCmd() *cobra.Command {
 
 				if err := brokerClient.AcknowledgeMessage(ctx, reqRef.RunnerRequestID); err != nil {
 					logger.Error("failed to acknowledge message", "error", err)
+					runnerEvents.JobError(cfg.AgentName, err)
 				}
 
 				runServiceURL := reqRef.RunServiceURL
@@ -601,6 +598,8 @@ func newRunCmd() *cobra.Command {
 					reqRef,
 					token,
 					onceFlag,
+					runnerEvents,
+					cfg.AgentName,
 				)
 				if jobErr != nil {
 					return jobErr
@@ -645,6 +644,8 @@ func executeSingleTenantJob(
 	reqRef protocol.JobRequestReference,
 	token string,
 	onceFlag bool,
+	events *runnerlog.Recorder,
+	runnerName string,
 ) (bool, error) {
 	releaseSleep := powerMgr.Acquire()
 	defer releaseSleep()
@@ -652,12 +653,22 @@ func executeSingleTenantJob(
 	jobSpec, err := runServiceClient.AcquireJob(ctx, runServiceURL, reqRef.RunnerRequestID, reqRef.BillingOwnerID, token)
 	if err != nil {
 		logger.Error("failed to acquire job", "error", err)
+		events.JobError(runnerName, err)
 		if onceFlag {
 			return false, fmt.Errorf("acquire job: %w", err)
 		}
 		return false, nil
 	}
 
+	if jobSpec == nil {
+		err := fmt.Errorf("acquire job returned nil specification")
+		logger.Error(err.Error())
+		events.JobError(runnerName, err)
+		if onceFlag {
+			return false, err
+		}
+		return false, nil
+	}
 	logger.Info("acquired job", "jobId", jobSpec.JobID, "jobName", jobSpec.JobName)
 
 	// Never fall back to the runner's broker auth token for job step execution.
@@ -665,12 +676,14 @@ func executeSingleTenantJob(
 	// and log masking) while reading step env credentials solely from jobSpec.
 	controlToken := engine.ResolveControlToken(jobSpec, token)
 
+	finishEvent := events.Job(runnerName, jobSpec, token)
 	completeReq, execErr := coord.ExecuteJob(ctx, jobSpec, runServiceURL, controlToken)
+	finishEvent(completeReq)
 	if execErr != nil {
 		logger.Error("job execution encountered error", "error", execErr)
 	}
 
-	if completeReq == nil && jobSpec != nil {
+	if completeReq == nil {
 		completeReq = &protocol.CompleteJobRequest{
 			PlanID:      jobSpec.PlanID,
 			JobID:       jobSpec.JobID,
@@ -702,33 +715,6 @@ func resolveHistoryDBPath(cfgDir, runsDirFlag string) string {
 		return runsDirFlag
 	}
 	return filepath.Join(runsDirFlag, "history.db")
-}
-
-func wireHistoryStore(cfgDir, runsDirFlag string, srv *monitor.Server, retention config.RetentionYAMLConfig, defaultMaxDiskBytes int64) (*history.SQLiteStore, error) {
-	if srv == nil {
-		return nil, nil
-	}
-	histStore, err := history.NewSQLiteStore(resolveHistoryDBPath(cfgDir, runsDirFlag))
-	if err != nil {
-		return nil, err
-	}
-	if n, err := histStore.RecoverInterruptedRuns(); err != nil {
-		logger.Warn("failed to recover interrupted runs", "error", err)
-	} else if n > 0 {
-		logger.Info("recovered interrupted runs from prior crash", "count", n)
-	}
-	srv.WithHistoryStore(histStore)
-	maxRuns := 50
-	if retention.MaxRuns > 0 {
-		maxRuns = retention.MaxRuns
-	}
-	maxDiskBytes := defaultMaxDiskBytes
-	if retention.MaxDiskMB > 0 {
-		maxDiskBytes = retention.MaxDiskMB * 1024 * 1024
-	}
-	srv.WithRetention(maxRuns, maxDiskBytes)
-	applyTelemetryRetention(srv, retention)
-	return histStore, nil
 }
 
 func configureCoordinator(

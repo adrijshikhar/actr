@@ -169,9 +169,9 @@ func SeedHistoryStore(store history.Store) error {
 		ID:        "job-queued-1",
 		Name:      "test-matrix-concurrent",
 		Workflow:  "E2E Integration Matrix (#43589210)",
-		Repo:      "actr",
-		RepoAlias: "actr",
-		RepoURL:   "https://github.com/adrijshikhar/actr",
+		Repo:      "cxstatusline",
+		RepoAlias: "cxstatusline",
+		RepoURL:   "https://github.com/adrijshikhar/cxstatusline",
 		Owner:     "adrijshikhar",
 		Driver:    "docker",
 		Status:    monitor.StatusQueued,
@@ -182,7 +182,7 @@ func SeedHistoryStore(store history.Store) error {
 		},
 	}
 	queuedLogs := []seedLogEntry{
-		{"q-1", "\x1b[38;5;244m2026-11-24T22:40:00Z\x1b[0m \x1b[1;33m⏳ Queued:\x1b[0m Job is waiting in queue for runner 'actr-runner-darwin-01' (max concurrency: 4, occupied: 2)"},
+		{"q-1", "\x1b[38;5;244m2026-11-24T22:40:00Z\x1b[0m \x1b[1;33m⏳ Queued:\x1b[0m Job is waiting in queue for runner 'cxstatusline-runner-darwin-01'"},
 		{"q-1", "\x1b[38;5;244m2026-11-24T22:40:01Z\x1b[0m Waiting for workflow slot allocation..."},
 	}
 	return seedRun(store, runQueued, "docker", queuedLogs, monitor.StatusQueued, nil)

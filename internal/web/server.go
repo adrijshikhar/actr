@@ -101,6 +101,18 @@ type UptimeProvider interface {
 	GetUptime(ctx context.Context) (int64, error)
 }
 
+// DaemonSnapshot captures live daemon metrics, uptime, and supervisor capacity from a single monitor query.
+type DaemonSnapshot struct {
+	Metrics       *monitor.RunnerMetrics
+	UptimeSeconds int64
+	GlobalMaxJobs int
+}
+
+// Optional extension for retrieving live daemon metrics, uptime, and supervisor capacity in one RPC.
+type SnapshotProvider interface {
+	GetDaemonSnapshot(ctx context.Context) (*DaemonSnapshot, error)
+}
+
 // ServerConfig configures the Web Dashboard HTTP server.
 type ServerConfig struct {
 	Port              int
@@ -115,6 +127,7 @@ type ServerConfig struct {
 	DaemonSocket      string
 	MaxConcurrentJobs int
 	RunStore          RunStore
+	RunnerEvents      RunnerEventStore
 	SecretManager     SecretManager
 	EventSubscriber   EventSubscriber
 	DaemonController  DaemonController
@@ -248,6 +261,8 @@ func (s *Server) routes() {
 
 	// Runners and Run history API endpoints
 	s.mux.HandleFunc("GET /api/runners", s.handleRunners)
+	s.mux.HandleFunc("GET /api/runner-events", s.handleRunnerEvents)
+	s.mux.HandleFunc("GET /api/runner-events/stream", s.handleRunnerEventStream)
 	s.mux.HandleFunc("GET /api/runs", s.handleRuns)
 	s.mux.HandleFunc("GET /api/runs/{id}", s.handleRunDetail)
 	s.mux.HandleFunc("GET /api/runs/{id}/logs", s.handleRunLogs)

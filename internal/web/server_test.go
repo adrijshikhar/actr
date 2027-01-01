@@ -2398,17 +2398,24 @@ func TestServer_Service(t *testing.T) {
 	// 9. Concurrent requests against per-Server fallback functions
 	t.Run("concurrent fallback requests", func(t *testing.T) {
 		var statusCalls, startCalls, stopCalls atomic.Int32
+		var running atomic.Bool
+		running.Store(true)
 		srv := NewServer(ServerConfig{DaemonController: nil})
 		srv.serviceStatusFn = func() (string, error) {
 			statusCalls.Add(1)
-			return "running", nil
+			if running.Load() {
+				return "running", nil
+			}
+			return "installed/stopped", nil
 		}
 		srv.serviceStartFn = func() error {
 			startCalls.Add(1)
+			running.Store(true)
 			return nil
 		}
 		srv.serviceStopFn = func() error {
 			stopCalls.Add(1)
+			running.Store(false)
 			return nil
 		}
 
@@ -2510,8 +2517,8 @@ func TestServer_CrossOriginProtection(t *testing.T) {
 		req.Header.Set("Origin", "http://localhost:5174")
 		srv.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("expected 202 Accepted, got %d", rec.Code)
 		}
 	})
 }

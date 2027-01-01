@@ -13,6 +13,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -160,15 +161,15 @@ func TestServer_Service_DaemonSocketAndRealTransitionStatus(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 		assert.Equal(t, "installed/stopped", resp.Status)
 
-		// Stop succeeds, but daemon is still running -> status is running (not "stopped")
+		// Stop succeeds, but the daemon is still running.
 		ctrlStillRunning := &mockDaemonController{statusStr: "running"}
 		srvStillRunning := NewServer(ServerConfig{DaemonController: ctrlStillRunning})
 		rec = httptest.NewRecorder()
 		srvStillRunning.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil))
-		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, http.StatusAccepted, rec.Code)
 		resp = serviceActionResponse{}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-		assert.Equal(t, "running", resp.Status)
+		assert.Equal(t, "stopping", resp.Status)
 	})
 }
 
@@ -253,4 +254,16 @@ func TestServer_SecurityInvariants_NewFieldsAndActions(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, rec.Code)
 		})
 	}
+}
+
+func TestServiceStopPendingReturnsAccepted(t *testing.T) {
+	srv := NewServer(ServerConfig{
+		DaemonController: &mockDaemonController{stopErr: service.ErrStopPending, statusStr: "stopping"},
+	})
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil))
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	var result serviceActionResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	assert.Equal(t, "stopping", result.Status)
 }

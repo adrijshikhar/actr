@@ -407,12 +407,16 @@ func (s *Server) sortRecentJobsLocked() {
 	s.enforceRetentionBoundsLocked()
 }
 
+// SetStartedAt overrides the server start timestamp (intended for testing uptime calculations).
+func (s *Server) SetStartedAt(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startedAt = t
+}
+
 // Start opens the Unix domain socket, applies permission 0600,
 // and starts serving HTTP requests.
 func (s *Server) Start() error {
-	s.mu.Lock()
-	s.startedAt = time.Now().UTC()
-	s.mu.Unlock()
 	s.hydrateFromStore()
 
 	dir := filepath.Dir(s.sockPath)
@@ -441,7 +445,10 @@ func (s *Server) Start() error {
 		_ = l.Close()
 		return fmt.Errorf("chmod socket 0600: %w", err)
 	}
+	s.mu.Lock()
+	s.startedAt = time.Now().UTC()
 	s.listener = l
+	s.mu.Unlock()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /snapshot", s.handleSnapshot)

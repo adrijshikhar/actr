@@ -11,6 +11,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/power"
+	"github.com/adrijshikhar/actr/internal/runnerlog"
 	"github.com/adrijshikhar/actr/internal/telemetry"
 )
 
@@ -25,6 +26,7 @@ type Supervisor struct {
 	monServer     *monitor.Server
 	tracer        *telemetry.Manager
 	powerMgr      *power.Manager
+	runnerEvents  *runnerlog.Recorder
 	workers       map[string]*RepoWorker
 	pollingCtx    context.Context
 	pollingCancel context.CancelFunc
@@ -155,6 +157,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	for alias, w := range s.workers {
 		if err := w.Start(jobCtx, pollingCtx); err != nil {
 			logger.Error("failed to start worker", "repo", alias, "error", err)
+			w.runnerEvents.RunnerError(w.runnerName(), err)
 		}
 	}
 	s.mu.Unlock()
@@ -286,6 +289,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			if s.powerMgr != nil {
 				w.WithPowerManager(s.powerMgr)
 			}
+			w.runnerEvents = s.runnerEvents
 			replacementWorkers[alias] = w
 		}
 	}
@@ -374,6 +378,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 		if s.running {
 			if err := w.Start(s.jobCtx, s.pollingCtx); err != nil {
 				logger.Error("failed to start worker", "repo", alias, "error", err)
+				w.runnerEvents.RunnerError(w.runnerName(), err)
 			}
 		}
 	}
@@ -394,6 +399,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 
 	s.updateMonitorStatus()
 	logger.Info("supervisor configuration reloaded", "maxConcurrentJobs", newCfg.Global.MaxConcurrentJobs)
+	s.runnerEvents.Info("daemon", fmt.Sprintf("Settings loaded again: at most %d jobs at once", newCfg.Global.MaxConcurrentJobs))
 	return nil
 }
 
