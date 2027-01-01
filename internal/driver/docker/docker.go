@@ -276,7 +276,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		return nil, fmt.Errorf("prepare temp dir: %w", err)
 	}
 
-	f, err := os.CreateTemp(tempDir, fmt.Sprintf("step_%s_*.sh", sanitizeStepID(step.ID)))
+	f, err := os.CreateTemp(tempDir, fmt.Sprintf("step_%s_*.sh", driver.SanitizeFileComponent(step.ID, "step")))
 	if err != nil {
 		return nil, fmt.Errorf("create step script: %w", err)
 	}
@@ -496,10 +496,6 @@ func sanitizeContainerName(s string) string {
 		return "job"
 	}
 	return res
-}
-
-func sanitizeStepID(s string) string {
-	return driver.SanitizeFileComponent(s, "step")
 }
 
 func hasPathPrefix(p, prefix string) bool {

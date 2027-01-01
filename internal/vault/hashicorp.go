@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-	"time"
 )
 
 const maxHashiCorpResponseBytes = 1 << 20
@@ -38,13 +37,8 @@ func NewHashiCorpVaultProvider(address, token, mountPath, secretPath string) Pro
 		token:      token,
 		mountPath:  strings.Trim(mountPath, "/"),
 		secretPath: strings.Trim(secretPath, "/"),
-		client: &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-		initErr: initErr,
+		client:     newHardenedVaultHTTPClient(),
+		initErr:    initErr,
 	}
 }
 

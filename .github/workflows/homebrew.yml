@@ -1,8 +1,6 @@
 name: Homebrew Tap Update
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -14,6 +12,22 @@ on:
       tag:
         description: 'Release tag to update tap for (e.g. v0.1.0)'
         required: true
+        type: string
+      sha_darwin_arm64:
+        description: 'Pre-verified SHA-256 checksum for darwin_arm64 tarball'
+        required: false
+        type: string
+      sha_darwin_amd64:
+        description: 'Pre-verified SHA-256 checksum for darwin_amd64 tarball'
+        required: false
+        type: string
+      sha_linux_arm64:
+        description: 'Pre-verified SHA-256 checksum for linux_arm64 tarball'
+        required: false
+        type: string
+      sha_linux_amd64:
+        description: 'Pre-verified SHA-256 checksum for linux_amd64 tarball'
+        required: false
         type: string
     secrets:
       HOMEBREW_TAP_TOKEN:
@@ -38,18 +52,15 @@ jobs:
       - name: Determine Release Tag and Version
         id: meta
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
           CALL_TAG: ${{ inputs.tag }}
         run: |
-          if [ -n "$RELEASE_TAG" ]; then
-            TAG="$RELEASE_TAG"
-          elif [ -n "$INPUT_TAG" ]; then
+          if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           elif [ -n "$CALL_TAG" ]; then
             TAG="$CALL_TAG"
           else
-            echo "Error: Neither release.tag_name nor inputs.tag was provided." >&2
+            echo "Error: Neither github.event.inputs.tag nor inputs.tag was provided." >&2
             exit 1
           fi
 
@@ -74,7 +85,31 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
           GITHUB_REPO: ${{ github.repository }}
+          INPUT_SHA_DARWIN_ARM64: ${{ inputs.sha_darwin_arm64 }}
+          INPUT_SHA_DARWIN_AMD64: ${{ inputs.sha_darwin_amd64 }}
+          INPUT_SHA_LINUX_ARM64: ${{ inputs.sha_linux_arm64 }}
+          INPUT_SHA_LINUX_AMD64: ${{ inputs.sha_linux_amd64 }}
         run: |
+          SHA_RE='^[0-9a-f]{64}$'
+          for VAR_NAME in INPUT_SHA_DARWIN_ARM64 INPUT_SHA_DARWIN_AMD64 INPUT_SHA_LINUX_ARM64 INPUT_SHA_LINUX_AMD64; do
+            VAL="${!VAR_NAME}"
+            if [ -n "$VAL" ] && ! [[ "$VAL" =~ $SHA_RE ]]; then
+              echo "Error: Invalid SHA-256 checksum for ${VAR_NAME}: '$VAL'" >&2
+              exit 1
+            fi
+          done
+
+          if [ -n "$INPUT_SHA_DARWIN_ARM64" ] && [ -n "$INPUT_SHA_DARWIN_AMD64" ] && [ -n "$INPUT_SHA_LINUX_ARM64" ] && [ -n "$INPUT_SHA_LINUX_AMD64" ]; then
+            echo "Using pre-verified SHA-256 checksums from caller."
+            {
+              echo "sha_darwin_arm64=${INPUT_SHA_DARWIN_ARM64}"
+              echo "sha_darwin_amd64=${INPUT_SHA_DARWIN_AMD64}"
+              echo "sha_linux_arm64=${INPUT_SHA_LINUX_ARM64}"
+              echo "sha_linux_amd64=${INPUT_SHA_LINUX_AMD64}"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           BASE_URL="https://github.com/${GITHUB_REPO}/releases/download/${TAG}"
           CHECKSUMS_URL="${BASE_URL}/checksums.txt"
 
@@ -182,16 +217,15 @@ jobs:
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          brew tap adrijshikhar/tap "$PWD/tap" --force 2>/dev/null || true
-          brew trust adrijshikhar/tap 2>/dev/null || brew trust --cask adrijshikhar/tap/actr 2>/dev/null || true
+          brew tap adrijshikhar/tap "$PWD/tap" --force
+          brew trust adrijshikhar/tap 2>/dev/null || brew trust --cask adrijshikhar/tap/actr
           brew audit --cask --strict --online adrijshikhar/tap/actr
-          brew developer off 2>/dev/null || true
 
       - name: Test Brew Install
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          brew trust adrijshikhar/tap 2>/dev/null || brew trust --cask adrijshikhar/tap/actr 2>/dev/null || true
+          brew trust adrijshikhar/tap 2>/dev/null || brew trust --cask adrijshikhar/tap/actr
           brew install --cask --force adrijshikhar/tap/actr
           actr -v
 

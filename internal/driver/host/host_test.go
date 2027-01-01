@@ -412,7 +412,7 @@ func TestSanitizeHostEnviron(t *testing.T) {
 		"MALFORMED_NO_EQUALS",
 	}
 
-	sanitized := sanitizeHostEnviron(raw)
+	sanitized := driver.SanitizeHostEnvironment(raw)
 
 	joined := strings.Join(sanitized, "\n")
 	assert.Contains(t, joined, "PATH=/usr/bin:/bin")
@@ -479,6 +479,6 @@ func TestSanitizeHostEnviron_ExpandedKeysAndPrefixes(t *testing.T) {
 		"BASH_ENV=/evil",
 		"KEEP_ME=yes",
 	}
-	got := sanitizeHostEnviron(raw)
+	got := driver.SanitizeHostEnvironment(raw)
 	assert.Equal(t, []string{"KEEP_ME=yes"}, got)
 }

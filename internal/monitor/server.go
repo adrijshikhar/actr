@@ -173,13 +173,6 @@ func (s *Server) PeakMetricsForJob(jobID string) *RunMetricsSummary {
 
 // SetJobTelemetry publishes a telemetry sample for a specific job and repo alias.
 func (s *Server) SetJobTelemetry(jobID, repoAlias string, t *TelemetrySample) {
-	s.mu.Lock()
-	if jobID != "" && repoAlias != "" {
-		if j, ok := s.jobs[jobID]; ok && j.RepoAlias == "" {
-			j.RepoAlias = repoAlias
-		}
-	}
-	s.mu.Unlock()
 	s.Publish(Event{
 		Type:      EventTelemetry,
 		JobID:     jobID,

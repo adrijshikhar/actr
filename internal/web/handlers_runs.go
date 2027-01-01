@@ -110,9 +110,11 @@ func (s *Server) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	steps, err := s.cfg.RunStore.GetRunSteps(r.Context(), id)
-	if err != nil || steps == nil {
-		steps = run.Steps
+	steps := run.Steps
+	if len(steps) == 0 {
+		if fetched, err := s.cfg.RunStore.GetRunSteps(r.Context(), id); err == nil && fetched != nil {
+			steps = fetched
+		}
 	}
 	if steps == nil {
 		steps = []*history.StepRecord{}
@@ -186,14 +188,15 @@ func (s *Server) handleRunLogs(w http.ResponseWriter, r *http.Request) {
 		tail := tailParam == "true" || tailParam == "1"
 
 		// Aggregate logs across all steps with bounded memory
-		steps, err := s.cfg.RunStore.GetRunSteps(r.Context(), id)
-		if err != nil {
-			logger.Error("web: failed to get run steps", "run_id", id, "error", err)
-			writeJSONError(w, http.StatusInternalServerError, "failed to get run steps")
-			return
-		}
+		steps := run.Steps
 		if len(steps) == 0 {
-			steps = run.Steps
+			var err error
+			steps, err = s.cfg.RunStore.GetRunSteps(r.Context(), id)
+			if err != nil {
+				logger.Error("web: failed to get run steps", "run_id", id, "error", err)
+				writeJSONError(w, http.StatusInternalServerError, "failed to get run steps")
+				return
+			}
 		}
 
 		if tail {

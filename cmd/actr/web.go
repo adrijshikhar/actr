@@ -724,15 +724,6 @@ var _ web.RunStatusCounter = (*historyRunStoreAdapter)(nil)
 var _ web.StepLogsTailer = (*historyRunStoreAdapter)(nil)
 var _ web.StepLogsRanger = (*historyRunStoreAdapter)(nil)
 
-// Optional *history.SQLiteStore fast-path query interfaces (cross-area contract with Area C).
-type runQueryStore interface {
-	QueryRuns(limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error)
-}
-
-type runStatusCounter interface {
-	CountRunsByStatus() (queued, running int, err error)
-}
-
 func runSummaryToRecord(sm *monitor.RunSummary) *history.RunRecord {
 	return &history.RunRecord{
 		ID:          sm.ID,
@@ -758,22 +749,7 @@ func (a *historyRunStoreAdapter) CountRunsByStatus(ctx context.Context) (queued,
 	if a.store == nil {
 		return 0, 0, nil
 	}
-	if sc, ok := any(a.store).(runStatusCounter); ok {
-		return sc.CountRunsByStatus()
-	}
-	summaries, err := a.store.ListRuns(0)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, s := range summaries {
-		switch s.Status {
-		case monitor.StatusQueued:
-			queued++
-		case monitor.StatusRunning:
-			running++
-		}
-	}
-	return queued, running, nil
+	return a.store.CountRunsByStatus()
 }
 
 func (a *historyRunStoreAdapter) GetTelemetryHistory(ctx context.Context, runID string, limit int) ([]*monitor.TelemetrySample, error) {
@@ -796,17 +772,15 @@ func newHistoryRunStoreAdapter(store *history.SQLiteStore, client *monitor.Clien
 
 func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int, repo, status, q string) ([]*history.RunRecord, int, error) {
 	if q == "" {
-		if qs, ok := any(a.store).(runQueryStore); ok {
-			slice, total, err := qs.QueryRuns(limit, offset, repo, status)
-			if err != nil {
-				return nil, 0, err
-			}
-			records := make([]*history.RunRecord, len(slice))
-			for i, sm := range slice {
-				records[i] = runSummaryToRecord(sm)
-			}
-			return records, total, nil
+		slice, total, err := a.store.QueryRuns(limit, offset, repo, status)
+		if err != nil {
+			return nil, 0, err
 		}
+		records := make([]*history.RunRecord, len(slice))
+		for i, sm := range slice {
+			records[i] = runSummaryToRecord(sm)
+		}
+		return records, total, nil
 	}
 
 	summaries, err := a.store.ListRuns(0)

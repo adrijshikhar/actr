@@ -727,3 +727,85 @@ func TestWebCmd_HistoryAdapterGetStepLogsTail(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"l3", "l4", "l5"}, tail)
 }
+
+func TestWebCmd_HistoryAdapterGetTelemetryHistoryAndStepLogsRange(t *testing.T) {
+	ctx := context.Background()
+
+	// Nil store returns empty telemetry slice without error
+	nilAdapter := newHistoryRunStoreAdapter(nil, nil)
+	emptyNil, err := nilAdapter.GetTelemetryHistory(ctx, "run-1", 10)
+	require.NoError(t, err)
+	assert.Empty(t, emptyNil)
+
+	tmpDir := t.TempDir()
+	store, err := history.NewSQLiteStore(filepath.Join(tmpDir, "history.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	adapter := newHistoryRunStoreAdapter(store, nil)
+
+	// Empty SQLite store returns empty slice
+	emptyRun, err := adapter.GetTelemetryHistory(ctx, "run-tel-1", 10)
+	require.NoError(t, err)
+	assert.Empty(t, emptyRun)
+	emptyRecent, err := adapter.GetTelemetryHistory(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Empty(t, emptyRecent)
+
+	baseTime := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-tel-1",
+		Name:      "Telemetry Test",
+		Repo:      "test/repo",
+		Status:    monitor.StatusSuccess,
+		StartedAt: baseTime,
+		Steps: []*monitor.StepMetadata{
+			{ID: "step-1", Name: "Step 1", Status: monitor.StatusSuccess},
+		},
+	}))
+	require.NoError(t, store.RecordTelemetrySample("run-tel-1", "repo-a", &monitor.TelemetrySample{
+		Timestamp: baseTime.Add(1 * time.Second),
+		StepCPU:   10.0,
+	}))
+	require.NoError(t, store.RecordTelemetrySample("run-tel-1", "repo-a", &monitor.TelemetrySample{
+		Timestamp: baseTime.Add(2 * time.Second),
+		StepCPU:   20.0,
+	}))
+	require.NoError(t, store.RecordTelemetrySample("run-tel-1", "repo-a", &monitor.TelemetrySample{
+		Timestamp: baseTime.Add(3 * time.Second),
+		StepCPU:   30.0,
+	}))
+	require.NoError(t, store.RecordTelemetrySample("run-tel-2", "repo-b", &monitor.TelemetrySample{
+		Timestamp: baseTime.Add(4 * time.Second),
+		StepCPU:   40.0,
+	}))
+
+	// Populated run-specific telemetry (limit=2 returns latest 2 in chronological order)
+	runSamples, err := adapter.GetTelemetryHistory(ctx, "run-tel-1", 2)
+	require.NoError(t, err)
+	require.Len(t, runSamples, 2)
+	assert.Equal(t, 20.0, runSamples[0].StepCPU)
+	assert.Equal(t, 30.0, runSamples[1].StepCPU)
+
+	// Populated recent telemetry across all runs when runID is empty
+	recentSamples, err := adapter.GetTelemetryHistory(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Len(t, recentSamples, 4)
+
+	// Step logs range pagination
+	require.NoError(t, store.AppendStepLogs("run-tel-1", "step-1", []string{"l0", "l1", "l2", "l3", "l4"}))
+	lines, total, err := adapter.GetStepLogsRange(ctx, "run-tel-1", "step-1", 1, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 5, total)
+	assert.Equal(t, []string{"l1", "l2"}, lines)
+
+	linesOutOfRange, total, err := adapter.GetStepLogsRange(ctx, "run-tel-1", "step-1", 5, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 5, total)
+	assert.Empty(t, linesOutOfRange)
+
+	missingLines, missingTotal, err := adapter.GetStepLogsRange(ctx, "run-tel-1", "missing-step", 0, 5)
+	require.NoError(t, err)
+	assert.Equal(t, 0, missingTotal)
+	assert.Empty(t, missingLines)
+}

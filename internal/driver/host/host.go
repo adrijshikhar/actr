@@ -267,10 +267,6 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 	}, stepErr
 }
 
-func sanitizeHostEnviron(env []string) []string {
-	return driver.SanitizeHostEnvironment(env)
-}
-
 // CleanupJob terminates any job-level state and clears current limits.
 func (d *Driver) CleanupJob(ctx context.Context) error {
 	d.mu.Lock()

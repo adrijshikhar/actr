@@ -11,7 +11,7 @@ on:
         required: false
 
 concurrency:
-  group: publish-${{ github.ref }}
+  group: publish-${{ github.event.inputs.tag || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -41,6 +41,9 @@ jobs:
           if ! [[ "$TAG" =~ $SEMVER_RE ]]; then
             echo "Error: Invalid tag format: '$TAG'" >&2
             exit 1
+          fi
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${TAG}"
           fi
           VERSION="${TAG#v}"
           echo "ref=$TAG" >> "$GITHUB_OUTPUT"
@@ -80,36 +83,13 @@ jobs:
     permissions:
       contents: write
     outputs:
-      tag: ${{ steps.target.outputs.ref }}
-      version: ${{ steps.target.outputs.version }}
+      tag: ${{ needs.test-and-verify.outputs.tag }}
+      version: ${{ needs.test-and-verify.outputs.version }}
     steps:
-      - name: Determine Target Git Ref
-        id: target
-        env:
-          VERIFY_TAG: ${{ needs.test-and-verify.outputs.tag }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ -n "$VERIFY_TAG" ]; then
-            TAG="$VERIFY_TAG"
-          elif [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-          else
-            TAG="$REF_NAME"
-          fi
-          SEMVER_RE='^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
-          if ! [[ "$TAG" =~ $SEMVER_RE ]]; then
-            echo "Error: Invalid tag format: '$TAG'" >&2
-            exit 1
-          fi
-          VERSION="${TAG#v}"
-          echo "ref=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.target.outputs.ref }}
+          ref: ${{ needs.test-and-verify.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -127,13 +107,17 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
 
   verify-asset:
     name: Verify Release Assets & Smoke Test
     needs: goreleaser
     runs-on: macos-latest
     if: github.repository == 'adrijshikhar/actr'
+    outputs:
+      sha_darwin_arm64: ${{ steps.checksum.outputs.sha_darwin_arm64 }}
+      sha_darwin_amd64: ${{ steps.checksum.outputs.sha_darwin_amd64 }}
+      sha_linux_arm64: ${{ steps.checksum.outputs.sha_linux_arm64 }}
+      sha_linux_amd64: ${{ steps.checksum.outputs.sha_linux_amd64 }}
     steps:
       - name: Download & Verify Release Checksums
         id: checksum
@@ -171,6 +155,7 @@ jobs:
             fi
 
             echo "✓ Verified $ARCHIVE ($COMPUTED_SHA)"
+            echo "sha_${PLATFORM}=$COMPUTED_SHA" >> "$GITHUB_OUTPUT"
           done
 
       - name: Run Binary Smoke Test Probe
@@ -201,6 +186,10 @@ jobs:
     uses: ./.github/workflows/homebrew.yml
     with:
       tag: ${{ needs.goreleaser.outputs.tag }}
+      sha_darwin_arm64: ${{ needs.verify-asset.outputs.sha_darwin_arm64 }}
+      sha_darwin_amd64: ${{ needs.verify-asset.outputs.sha_darwin_amd64 }}
+      sha_linux_arm64: ${{ needs.verify-asset.outputs.sha_linux_arm64 }}
+      sha_linux_amd64: ${{ needs.verify-asset.outputs.sha_linux_amd64 }}
     secrets:
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

@@ -173,10 +173,8 @@ func migrateLegacyDefaultVault(legacyFp *FileVaultProvider, defaultDir, vaultPat
 		saveErr := saveFn(legacyFp)
 		legacyFp.mu.Unlock()
 		if saveErr != nil {
-			if created {
-				if rmErr := os.Remove(keyPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-					logger.Warn("failed to remove vault key after legacy migration failure", "path", keyPath, "error", rmErr)
-				}
+			if rmErr := os.Remove(keyPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				logger.Warn("failed to remove vault key after legacy migration failure", "path", keyPath, "error", rmErr)
 			}
 			logger.Warn("failed to migrate legacy encrypted vault", "path", vaultPath, "error", saveErr)
 			return fmt.Errorf("migrate legacy encrypted vault: %w", saveErr)

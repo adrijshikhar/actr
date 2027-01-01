@@ -37,8 +37,8 @@ func trimSingleTrailingNewline(s string) string {
 }
 
 func isKeychainNotFound(err error) bool {
-	var exitErr *exec.ExitError
-	return errors.As(err, &exitErr) && exitErr.ExitCode() == darwinSecItemNotFoundExitCode
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	return ok && exitErr.ExitCode() == darwinSecItemNotFoundExitCode
 }
 
 func (k *DarwinKeychainProvider) Get(ctx context.Context, key string) (string, error) {
@@ -142,8 +142,7 @@ func (k *DarwinKeychainProvider) List(ctx context.Context) ([]SecretMetadata, er
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == darwinSecItemNotFoundExitCode {
+		if isKeychainNotFound(err) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("keychain list: %w", err)
@@ -155,7 +154,6 @@ func (k *DarwinKeychainProvider) List(ctx context.Context) ([]SecretMetadata, er
 func parseDumpKeychain(out string, targetService, providerName string) []SecretMetadata {
 	var results []SecretMetadata
 	seen := make(map[string]bool)
-	lines := strings.Split(out, "\n")
 	var currentService, currentAccount string
 
 	flush := func() {
@@ -172,18 +170,16 @@ func parseDumpKeychain(out string, targetService, providerName string) []SecretM
 		currentAccount = ""
 	}
 
-	for _, line := range lines {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "keychain: ") || strings.HasPrefix(line, "class: ") {
 			flush()
 			continue
 		}
-		if strings.HasPrefix(line, "\"svce\"<blob>=") {
-			val := strings.TrimPrefix(line, "\"svce\"<blob>=")
-			currentService = strings.Trim(val, "\"")
-		} else if strings.HasPrefix(line, "\"acct\"<blob>=") {
-			val := strings.TrimPrefix(line, "\"acct\"<blob>=")
-			currentAccount = strings.Trim(val, "\"")
+		if val, ok := strings.CutPrefix(line, `"svce"<blob>=`); ok {
+			currentService = strings.Trim(val, `"`)
+		} else if val, ok := strings.CutPrefix(line, `"acct"<blob>=`); ok {
+			currentAccount = strings.Trim(val, `"`)
 		}
 	}
 	flush()
