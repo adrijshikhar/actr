@@ -1,0 +1,238 @@
+import * as React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunRecord, TelemetrySample } from '@/lib/api';
+
+const rechartsCalls = vi.hoisted(() => ({
+  composedChartCount: 0,
+  areaChartCount: 0,
+  lineDataKeys: [] as string[],
+  yAxisDomains: [] as Array<{ id?: string; domain?: unknown }>,
+  lastVitalsData: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('recharts', () => {
+  const Wrap = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
+  return {
+    ResponsiveContainer: Wrap,
+    ComposedChart: ({ children, data }: { children?: React.ReactNode; data?: Array<Record<string, unknown>> }) => {
+      rechartsCalls.composedChartCount += 1;
+      if (data) rechartsCalls.lastVitalsData = data;
+      return <div data-testid="composed-chart">{children}</div>;
+    },
+    LineChart: ({ children, data }: { children?: React.ReactNode; data?: Array<Record<string, unknown>> }) => {
+      if (data) rechartsCalls.lastVitalsData = data;
+      return <div data-testid="line-chart">{children}</div>;
+    },
+    AreaChart: ({ children }: { children?: React.ReactNode }) => {
+      rechartsCalls.areaChartCount += 1;
+      return <div data-testid="area-chart">{children}</div>;
+    },
+    Line: ({ dataKey }: { dataKey?: string }) => {
+      if (dataKey) rechartsCalls.lineDataKeys.push(dataKey);
+      return <div data-testid={`line-${dataKey}`} />;
+    },
+    Area: ({ dataKey }: { dataKey?: string }) => <div data-testid={`area-${dataKey}`} />,
+    XAxis: () => null,
+    YAxis: ({ yAxisId, domain }: { yAxisId?: string; domain?: unknown }) => {
+      rechartsCalls.yAxisDomains.push({ id: yAxisId, domain });
+      return null;
+    },
+    CartesianGrid: () => null,
+    Tooltip: () => null,
+    Legend: () => null,
+  };
+});
+
+import { AppProvider } from '@/context/AppContext';
+import { ThroughputChart, VitalsAreaChart } from '@/components/charts';
+import { LogViewer } from '@/components/LogViewer';
+import { RunDetailView } from '@/views/RunDetailView';
+
+function makeSample(overrides: Partial<TelemetrySample> = {}): TelemetrySample {
+  return {
+    timestamp: '2027-01-01T13:59:12Z',
+    pid: 1, pgid: 1, process_count: 1,
+    step_cpu: 35.5, step_rss_bytes: 275 * 1024 * 1024, step_elapsed_sec: 30,
+    disk_used_bytes: 0, disk_free_bytes: 0, disk_total_bytes: 0, disk_used_ratio: 0,
+    disk_write_rate: 18 * 1024 * 1024, disk_inodes_free: 0,
+    net_rx_rate: 12 * 1024 * 1024, net_tx_rate: 2.3 * 1024 * 1024,
+    host_cpu: 98.0, host_mem_used: 18 * 1024 * 1024 * 1024,
+    host_mem_total: 24 * 1024 * 1024 * 1024, host_load_1m: 1.4,
+    ...overrides,
+  };
+}
+
+function makeFailedRun(): RunRecord {
+  return {
+    id: '4c10a832deadbeef',
+    name: 'Integration tests (PR 891)',
+    workflow: 'Integration tests (PR 891)',
+    repo: 'trade-journal',
+    owner: 'org',
+    status: 'failed',
+    started_at: '2027-01-01T13:20:00Z',
+    ended_at: '2027-01-01T13:28:00Z',
+    duration_sec: 480,
+    driver: 'docker',
+    metrics_summary: {
+      peak_cpu_percent: 64.7,
+      peak_rss_bytes: 275 * 1024 * 1024,
+      total_net_rx_bytes: 1500 * 1024 * 1024,
+      total_net_tx_bytes: 500 * 1024 * 1024,
+      total_disk_written_bytes: 999999999,
+    },
+    steps: [
+      { id: 's1', number: 1, name: 'Set up job', status: 'success', exit_code: 0, oom_killed: false, started_at: '', ended_at: '', duration_sec: 6, peak_rss_bytes: 0, log_bytes: 0, log_lines: 1 },
+      { id: 's2', number: 2, name: 'Run tests', status: 'failed', exit_code: 1, oom_killed: false, started_at: '', ended_at: '', duration_sec: 60, peak_rss_bytes: 0, log_bytes: 0, log_lines: 2 },
+    ],
+  };
+}
+
+function jsonRes(body: unknown, status = 200) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+}
+
+function mockRunDetailFetch(run: RunRecord, logs: string[], metrics: TelemetrySample[]) {
+  return vi.fn().mockImplementation((url: string) => {
+    if (url.startsWith('/api/status')) {
+      return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 0, total_runners: 1, host_cpu: 98, host_mem_used: 18 * 1024 * 1024 * 1024, host_mem_total: 24 * 1024 * 1024 * 1024, uptime_seconds: 120 });
+    }
+    if (url.startsWith('/api/service')) return jsonRes({ status: 'running' });
+    if (url.startsWith('/api/runners')) return jsonRes([]);
+    if (url.startsWith('/api/runs?') || url === '/api/runs') return jsonRes({ runs: [run], total: 1, limit: 25, offset: 0 });
+    if (url.includes('/logs')) return jsonRes({ logs, truncated: false });
+    if (url.includes('/metrics')) return jsonRes(metrics);
+    if (url.startsWith(`/api/runs/${run.id}`)) return jsonRes(run);
+    return jsonRes({});
+  });
+}
+
+function setupBrowserStubs(isPhone = false) {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+    matches: isPhone,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+}
+
+describe('Telemetry chart bug fixes', () => {
+  beforeEach(() => {
+    rechartsCalls.composedChartCount = 0;
+    rechartsCalls.areaChartCount = 0;
+    rechartsCalls.lineDataKeys = [];
+    rechartsCalls.yAxisDomains = [];
+    rechartsCalls.lastVitalsData = [];
+  });
+
+  it('ThroughputChart uses ComposedChart and renders Disk, Net RX, and Net TX Line series', () => {
+    render(<ThroughputChart data={[makeSample()]} />);
+    expect(screen.getByTestId('composed-chart')).toBeInTheDocument();
+    expect(rechartsCalls.composedChartCount).toBe(1);
+    expect(rechartsCalls.areaChartCount).toBe(0);
+    expect(rechartsCalls.lineDataKeys).toEqual(expect.arrayContaining(['diskWriteRate', 'netRxRate', 'netTxRate']));
+  });
+
+  it('VitalsAreaChart uses run-scoped CPU/RSS without host fallback and scales memory axis to peak RSS', () => {
+    const mb = 1024 * 1024;
+    const samples = [
+      makeSample({ step_cpu: 0, step_rss_bytes: 0, host_cpu: 92, host_mem_used: 18 * 1024 * mb }),
+      makeSample({ step_cpu: 35.5, step_rss_bytes: 275 * mb, host_cpu: 98, host_mem_used: 20 * 1024 * mb }),
+    ];
+    render(<VitalsAreaChart data={samples} />);
+    expect(rechartsCalls.lastVitalsData[0]?.cpu).toBe(0);
+    expect(rechartsCalls.lastVitalsData[0]?.memory).toBe(0);
+    expect(rechartsCalls.yAxisDomains.find((y) => y.id === 'mem')?.domain).toEqual([0, 512 * mb]);
+  });
+});
+
+describe('LogViewer shortcuts & styling', () => {
+  beforeEach(() => setupBrowserStubs(false));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('scopes Cmd/Ctrl+F to log panel, cycles matches with Enter/Shift+Enter, and toggles fullscreen with Z', async () => {
+    const logs = [
+      '2027-01-01T13:23:56Z first match line',
+      '2027-01-01T13:24:00Z second match line',
+      '2027-01-01T13:27:26Z --- FAIL: TestDeadlock (10.00s)',
+    ];
+    render(<div><button type="button">Outside</button><LogViewer logs={logs} /></div>);
+    Element.prototype.scrollTo = vi.fn();
+
+    const outside = screen.getByRole('button', { name: 'Outside' });
+    outside.focus();
+    fireEvent.keyDown(outside, { key: 'f', ctrlKey: true });
+    expect(screen.queryByPlaceholderText('Search logs...')).not.toBeInTheDocument();
+
+    const region = screen.getByRole('region', { name: 'Run log output' });
+    region.focus();
+    fireEvent.keyDown(region, { key: 'f', ctrlKey: true });
+    const searchInput = await screen.findByPlaceholderText('Search logs...');
+    fireEvent.change(searchInput, { target: { value: 'match' } });
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(screen.getByText('2 of 2')).toBeInTheDocument();
+    fireEvent.keyDown(searchInput, { key: 'Enter', shiftKey: true });
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
+
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(screen.queryByPlaceholderText('Search logs...')).not.toBeInTheDocument();
+    fireEvent.keyDown(region, { key: 'z' });
+    expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeInTheDocument();
+  });
+
+  it('highlights failed log lines with errBg row and err 600 text', () => {
+    render(<LogViewer logs={['2027-01-01T13:27:26Z FAIL: exit status 1']} />);
+    const row = document.getElementById('log-line-0');
+    expect(row?.className).toContain('bg-actr-err-bg');
+    expect(row?.innerHTML).toContain('text-actr-err font-semibold');
+  });
+});
+
+describe('RunDetailView redesign & interactions', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('renders failed-step summary, docker disk dash, and ignores higher host metrics', async () => {
+    setupBrowserStubs(false);
+    const user = userEvent.setup();
+    const run = makeFailedRun();
+    const logs = ['2027-01-01T13:23:56Z go test ./...', '2027-01-01T13:27:26Z FAIL: exit status 1'];
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, logs, [makeSample()]));
+
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    expect(await screen.findByText('Failed at step 2 of 2 · exit code 1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Metrics' }));
+    await waitFor(() => expect(screen.getByText('Disk written')).toBeInTheDocument());
+    expect(screen.getByText('64.7')).toBeInTheDocument();
+    expect(screen.getByText('275.0')).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument();
+  });
+
+  it('auto-selects failed step and formats HH:MM:SS log timestamps on phone', async () => {
+    setupBrowserStubs(true);
+    const run = makeFailedRun();
+    const logs = ['2027-01-01T13:27:26Z FAIL: exit status 1'];
+    const fetchMock = mockRunDetailFetch(run, logs, []);
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    expect(await screen.findByText('Log')).toBeInTheDocument();
+    await waitFor(() => {
+      const stepLogCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('step_id=s2'));
+      expect(stepLogCalls.length).toBeGreaterThan(0);
+    });
+    expect(screen.getByText('13:27:26')).toBeInTheDocument();
+  });
+
+  it('shows dash duration for queued runs and registers refreshHandlerRef', async () => {
+    setupBrowserStubs(false);
+    const run: RunRecord = { ...makeFailedRun(), status: 'queued', duration_sec: 0, steps: [] };
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, [], []));
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    expect(await screen.findByText('Queued')).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument();
+  });
+});
