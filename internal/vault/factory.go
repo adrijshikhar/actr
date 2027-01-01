@@ -10,6 +10,7 @@ import (
 	"runtime"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/logger"
 )
 
 const (
@@ -36,22 +37,19 @@ func NewProviderFromConfig(cfg *config.VaultYAMLConfig, defaultDir string) (Prov
 			if _, vErr := os.Stat(vaultPath); vErr == nil {
 				if _, kErr := os.Stat(keyPath); os.IsNotExist(kErr) {
 					if legacyFp, err := NewFileProvider(vaultPath, []byte(legacyDefaultVaultKey)); err == nil {
-						newKey, err := loadOrCreateDefaultVaultKey(defaultDir)
-						if err == nil {
-							legacyFp.mu.Lock()
-							legacyFp.passphrase = append([]byte(nil), newKey...)
-							saveErr := legacyFp.save()
-							legacyFp.mu.Unlock()
-							if saveErr == nil {
-								return legacyFp, nil
-							}
+						migrated, err := migrateLegacyDefaultVault(legacyFp, defaultDir, vaultPath, keyPath, func(fp *FileVaultProvider) error {
+							return fp.save()
+						})
+						if err != nil {
+							return nil, err
 						}
+						return migrated, nil
 					}
 				}
 			}
 
 			var err error
-			passphrase, err = loadOrCreateDefaultVaultKey(defaultDir)
+			passphrase, _, err = loadOrCreateDefaultVaultKey(defaultDir)
 			if err != nil {
 				return nil, err
 			}
@@ -80,8 +78,7 @@ func NewProviderFromConfig(cfg *config.VaultYAMLConfig, defaultDir string) (Prov
 			passphrase, err := resolveFileVaultPassphrase(pcfg.Auth)
 			if err != nil {
 				if len(cfg.Providers) > 1 {
-					// In a chained configuration, skip missing passphrase provider with a warning
-					// so remaining providers still operate.
+					logger.Warn("skipping encrypted-file vault provider without passphrase in multi-provider config", "path", p, "error", err)
 					continue
 				}
 				return nil, err
@@ -113,6 +110,84 @@ func NewProviderFromConfig(cfg *config.VaultYAMLConfig, defaultDir string) (Prov
 	return NewChainedProvider(providers...), nil
 }
 
+func withMigrateLock(defaultDir string, fn func() error) error {
+	if defaultDir == "" {
+		return errors.New("default vault directory is required when ACTR_VAULT_PASSPHRASE is not set")
+	}
+	if err := os.MkdirAll(defaultDir, 0o700); err != nil {
+		return fmt.Errorf("create default vault directory: %w", err)
+	}
+	lockPath := filepath.Join(defaultDir, "vault.migrate.lock")
+	lockFileHandle, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open vault migration lock: %w", err)
+	}
+	defer func() {
+		_ = lockFileHandle.Close()
+	}()
+	if err := lockFile(lockFileHandle); err != nil {
+		return fmt.Errorf("acquire vault migration lock: %w", err)
+	}
+	defer func() {
+		_ = unlockFile(lockFileHandle)
+	}()
+	return fn()
+}
+
+func migrateLegacyDefaultVault(legacyFp *FileVaultProvider, defaultDir, vaultPath, keyPath string, saveFn func(*FileVaultProvider) error) (*FileVaultProvider, error) {
+	var result *FileVaultProvider
+	err := withMigrateLock(defaultDir, func() error {
+		// Recheck after acquiring the lock: another process may have already migrated the vault.
+		if _, statErr := os.Stat(keyPath); statErr == nil {
+			existingKey, _, err := loadOrCreateDefaultVaultKeyLocked(defaultDir)
+			if err != nil {
+				return fmt.Errorf("migrate legacy encrypted vault: %w", err)
+			}
+			fp, err := NewFileProvider(vaultPath, existingKey)
+			if err != nil {
+				return fmt.Errorf("open migrated encrypted vault: %w", err)
+			}
+			result = fp
+			return nil
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("stat vault key: %w", statErr)
+		}
+
+		newKey, created, err := loadOrCreateDefaultVaultKeyLocked(defaultDir)
+		if err != nil {
+			logger.Warn("failed to create vault key for legacy vault migration", "path", vaultPath, "error", err)
+			return fmt.Errorf("migrate legacy encrypted vault: %w", err)
+		}
+		if !created {
+			// Another process created vault.key before we could link ours; do not overwrite the vault or remove its key.
+			fp, err := NewFileProvider(vaultPath, newKey)
+			if err != nil {
+				return fmt.Errorf("open migrated encrypted vault: %w", err)
+			}
+			result = fp
+			return nil
+		}
+
+		legacyFp.mu.Lock()
+		legacyFp.passphrase = append([]byte(nil), newKey...)
+		saveErr := saveFn(legacyFp)
+		legacyFp.mu.Unlock()
+		if saveErr != nil {
+			if rmErr := os.Remove(keyPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				logger.Warn("failed to remove vault key after legacy migration failure", "path", keyPath, "error", rmErr)
+			}
+			logger.Warn("failed to migrate legacy encrypted vault", "path", vaultPath, "error", saveErr)
+			return fmt.Errorf("migrate legacy encrypted vault: %w", saveErr)
+		}
+		result = legacyFp
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 func resolveFileVaultPassphrase(auth map[string]string) ([]byte, error) {
 	if auth != nil {
 		if pass, ok := auth["passphrase"]; ok && pass != "" {
@@ -128,34 +203,53 @@ func resolveFileVaultPassphrase(auth map[string]string) ([]byte, error) {
 	return nil, errors.New("encrypted-file vault requires auth.passphrase, auth.key, or ACTR_VAULT_PASSPHRASE")
 }
 
-func loadOrCreateDefaultVaultKey(defaultDir string) ([]byte, error) {
+func loadOrCreateDefaultVaultKey(defaultDir string) ([]byte, bool, error) {
 	if defaultDir == "" {
-		return nil, errors.New("default vault directory is required when ACTR_VAULT_PASSPHRASE is not set")
+		return nil, false, errors.New("default vault directory is required when ACTR_VAULT_PASSPHRASE is not set")
+	}
+	var (
+		key     []byte
+		created bool
+	)
+	err := withMigrateLock(defaultDir, func() error {
+		var innerErr error
+		key, created, innerErr = loadOrCreateDefaultVaultKeyLocked(defaultDir)
+		return innerErr
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return key, created, nil
+}
+
+func loadOrCreateDefaultVaultKeyLocked(defaultDir string) ([]byte, bool, error) {
+	if defaultDir == "" {
+		return nil, false, errors.New("default vault directory is required when ACTR_VAULT_PASSPHRASE is not set")
 	}
 	if err := os.MkdirAll(defaultDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create default vault directory: %w", err)
+		return nil, false, fmt.Errorf("create default vault directory: %w", err)
 	}
 
 	keyPath := filepath.Join(defaultDir, "vault.key")
 	existing, err := os.ReadFile(keyPath)
 	if err == nil {
 		if len(existing) == 0 {
-			return nil, fmt.Errorf("default vault key file %q is empty", keyPath)
+			return nil, false, fmt.Errorf("default vault key file %q is empty", keyPath)
 		}
-		return existing, nil
+		return existing, false, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read default vault key: %w", err)
+		return nil, false, fmt.Errorf("read default vault key: %w", err)
 	}
 
 	key := make([]byte, defaultVaultKeyBytes)
 	if _, err := io.ReadFull(rand.Reader, key); err != nil {
-		return nil, fmt.Errorf("generate default vault key: %w", err)
+		return nil, false, fmt.Errorf("generate default vault key: %w", err)
 	}
 
 	tmpFile, err := os.CreateTemp(defaultDir, ".vault.key-*")
 	if err != nil {
-		return nil, fmt.Errorf("create temp vault key file: %w", err)
+		return nil, false, fmt.Errorf("create temp vault key file: %w", err)
 	}
 	tmpName := tmpFile.Name()
 	defer func() {
@@ -164,41 +258,74 @@ func loadOrCreateDefaultVaultKey(defaultDir string) ([]byte, error) {
 
 	if _, err := tmpFile.Write(key); err != nil {
 		_ = tmpFile.Close()
-		return nil, fmt.Errorf("write default vault key: %w", err)
+		return nil, false, fmt.Errorf("write default vault key: %w", err)
 	}
 	if err := tmpFile.Sync(); err != nil {
 		_ = tmpFile.Close()
-		return nil, fmt.Errorf("sync default vault key: %w", err)
+		return nil, false, fmt.Errorf("sync default vault key: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		return nil, fmt.Errorf("close default vault key: %w", err)
+		return nil, false, fmt.Errorf("close default vault key: %w", err)
 	}
-	_ = os.Chmod(tmpName, 0o600)
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return nil, false, fmt.Errorf("chmod default vault key: %w", err)
+	}
 
 	if err := os.Link(tmpName, keyPath); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			existing, readErr := os.ReadFile(keyPath)
 			if readErr != nil {
-				return nil, fmt.Errorf("read existing default vault key: %w", readErr)
+				return nil, false, fmt.Errorf("read existing default vault key: %w", readErr)
 			}
 			if len(existing) == 0 {
-				return nil, fmt.Errorf("default vault key file %q is empty", keyPath)
+				return nil, false, fmt.Errorf("default vault key file %q is empty", keyPath)
 			}
-			return existing, nil
+			return existing, false, nil
 		}
-		// If link failed (e.g. cross-device or not supported), try rename if keyPath doesn't exist
-		if _, statErr := os.Stat(keyPath); os.IsNotExist(statErr) {
-			if renameErr := os.Rename(tmpName, keyPath); renameErr != nil {
-				return nil, fmt.Errorf("rename default vault key file: %w", renameErr)
-			}
-			return key, nil
-		}
+		// If hard link failed for a reason other than already-exists (e.g., filesystem lacks
+		// hard-link support), fall back to atomic no-replace creation via O_CREATE|O_EXCL so a
+		// competing vault.key can never be overwritten.
 		existing, readErr := os.ReadFile(keyPath)
 		if readErr == nil && len(existing) > 0 {
-			return existing, nil
+			return existing, false, nil
 		}
-		return nil, fmt.Errorf("create default vault key file: %w", err)
+		if readErr == nil {
+			return nil, false, fmt.Errorf("default vault key file %q is empty", keyPath)
+		}
+		if !errors.Is(readErr, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("read existing default vault key: %w", readErr)
+		}
+
+		exclFile, exclErr := os.OpenFile(keyPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if exclErr != nil {
+			if errors.Is(exclErr, os.ErrExist) {
+				existing, rErr := os.ReadFile(keyPath)
+				if rErr != nil {
+					return nil, false, fmt.Errorf("read existing default vault key: %w", rErr)
+				}
+				if len(existing) == 0 {
+					return nil, false, fmt.Errorf("default vault key file %q is empty", keyPath)
+				}
+				return existing, false, nil
+			}
+			return nil, false, fmt.Errorf("create default vault key file: %w (after link error: %w)", exclErr, err)
+		}
+		if _, wErr := exclFile.Write(key); wErr != nil {
+			_ = exclFile.Close()
+			_ = os.Remove(keyPath)
+			return nil, false, fmt.Errorf("write default vault key: %w", wErr)
+		}
+		if sErr := exclFile.Sync(); sErr != nil {
+			_ = exclFile.Close()
+			_ = os.Remove(keyPath)
+			return nil, false, fmt.Errorf("sync default vault key: %w", sErr)
+		}
+		if cErr := exclFile.Close(); cErr != nil {
+			_ = os.Remove(keyPath)
+			return nil, false, fmt.Errorf("close default vault key: %w", cErr)
+		}
+		return key, true, nil
 	}
 
-	return key, nil
+	return key, true, nil
 }

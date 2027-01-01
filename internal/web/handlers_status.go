@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/mem"
 )
@@ -54,11 +55,20 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	// Query RunStore for active and queued job counts
 	if s.cfg.RunStore != nil {
-		if _, queuedTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, "", "queued", ""); err == nil {
-			resp.QueuedJobs = queuedTotal
-		}
-		if _, activeTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, "", "running", ""); err == nil {
-			resp.ActiveJobs = activeTotal
+		if counter, ok := s.cfg.RunStore.(RunStatusCounter); ok && counter != nil {
+			if queued, running, err := counter.CountRunsByStatus(r.Context()); err == nil {
+				resp.QueuedJobs = queued
+				resp.ActiveJobs = running
+			} else {
+				logger.Warn("web: failed to count runs by status", "error", err)
+			}
+		} else {
+			if _, queuedTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, "", "queued", ""); err == nil {
+				resp.QueuedJobs = queuedTotal
+			}
+			if _, activeTotal, err := s.cfg.RunStore.GetRuns(r.Context(), 1, 0, "", "running", ""); err == nil {
+				resp.ActiveJobs = activeTotal
+			}
 		}
 	}
 
@@ -66,11 +76,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.RunnerProvider != nil {
 		if rList, err := s.cfg.RunnerProvider.GetRunners(r.Context()); err == nil {
 			resp.TotalRunners = len(rList)
+			needQueued := resp.QueuedJobs == 0
+			needActive := resp.ActiveJobs == 0
 			for _, runInfo := range rList {
-				if resp.QueuedJobs == 0 && runInfo.QueuedJobs > 0 {
+				if needQueued && runInfo.QueuedJobs > 0 {
 					resp.QueuedJobs += runInfo.QueuedJobs
 				}
-				if resp.ActiveJobs == 0 && runInfo.ActiveSlots > 0 {
+				if needActive && runInfo.ActiveSlots > 0 {
 					resp.ActiveJobs += runInfo.ActiveSlots
 				}
 			}

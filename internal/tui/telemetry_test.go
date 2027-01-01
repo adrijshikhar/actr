@@ -743,10 +743,20 @@ func TestTelemetryWidget_HistoricalExpandedCharts(t *testing.T) {
 	assert.Contains(t, collapsed, "expand (e)")
 	assert.NotContains(t, collapsed, "CPU Profile")
 
-	// Toggle expanded
+	// Toggle expanded without samples: honest empty state (no fabricated sine wave)
 	tw.ToggleExpanded()
 	assert.True(t, tw.IsExpanded())
 
+	emptyExpanded := tw.View(100)
+	assert.Contains(t, emptyExpanded, "collapse (e)")
+	assert.Contains(t, emptyExpanded, "No historical telemetry samples recorded")
+	assert.NotContains(t, emptyExpanded, "CPU Profile")
+
+	// With real recorded samples: renders real profile graphs
+	tw.SetHistoricalSamples([]*monitor.TelemetrySample{
+		{StepCPU: 25.0, StepRSSBytes: 64 * 1024 * 1024, NetRxRate: 512 * 1024, DiskWriteRate: 1024 * 1024},
+		{StepCPU: 68.4, StepRSSBytes: 192 * 1024 * 1024, NetRxRate: 2 * 1024 * 1024, DiskWriteRate: 4 * 1024 * 1024},
+	})
 	expanded := tw.View(100)
 	assert.Contains(t, expanded, "collapse (e)")
 	assert.Contains(t, expanded, "CPU Profile")

@@ -9,6 +9,7 @@ import (
 	"net/http/pprof"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
@@ -120,18 +121,19 @@ func startPprofServer(ctx context.Context, addr string) (string, func(), error) 
 	}()
 
 	var stopOnce sync.Once
-	var stopAfter func() bool
+	var stopAfter atomic.Pointer[func() bool]
 	stop := func() {
 		stopOnce.Do(func() {
-			if stopAfter != nil {
-				stopAfter()
+			if fn := stopAfter.Load(); fn != nil && *fn != nil {
+				(*fn)()
 			}
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			_ = srv.Shutdown(shutdownCtx)
 		})
 	}
-	stopAfter = context.AfterFunc(ctx, stop)
+	afterFn := context.AfterFunc(ctx, stop)
+	stopAfter.Store(&afterFn)
 
 	return l.Addr().String(), stop, nil
 }

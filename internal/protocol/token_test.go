@@ -312,3 +312,39 @@ func TestAcquireOAuthToken_RejectsInsecureRemoteURL(t *testing.T) {
 	_, err = AcquireOAuthToken(context.Background(), nil, "http://auth.example.com/token", "cid", key)
 	require.Error(t, err)
 }
+
+func TestAcquireOAuthTokenWithExpiry_ClockSkewBuffer(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+
+	cases := []struct {
+		name      string
+		expiresIn int64
+		minRemain time.Duration
+		maxRemain time.Duration
+	}{
+		{name: "standard 3600s subtracts 60s", expiresIn: 3600, minRemain: 3535 * time.Second, maxRemain: 3541 * time.Second},
+		{name: "short 30s clamps buffer to half", expiresIn: 30, minRemain: 12 * time.Second, maxRemain: 16 * time.Second},
+		{name: "very short 2s clamps buffer to 1s", expiresIn: 2, minRemain: 500 * time.Millisecond, maxRemain: 1200 * time.Millisecond},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token": "tok",
+					"expires_in":   tc.expiresIn,
+				})
+			}))
+			defer srv.Close()
+
+			before := time.Now()
+			_, expiresAt, err := acquireOAuthTokenWithExpiry(context.Background(), srv.Client(), srv.URL, "cid", key)
+			require.NoError(t, err)
+			remain := expiresAt.Sub(before)
+			require.GreaterOrEqual(t, remain, tc.minRemain)
+			require.LessOrEqual(t, remain, tc.maxRemain)
+		})
+	}
+}

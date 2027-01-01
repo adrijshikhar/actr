@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,34 +124,6 @@ func purgeLegacyJSONRuns(runsDir string) error {
 	}
 
 	return nil
-}
-
-func runnerOS() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macOS"
-	case "linux":
-		return "Linux"
-	case "windows":
-		return "Windows"
-	default:
-		return runtime.GOOS
-	}
-}
-
-func runnerArch() string {
-	switch runtime.GOARCH {
-	case "arm64":
-		return "ARM64"
-	case "amd64":
-		return "X64"
-	case "386":
-		return "X86"
-	case "arm":
-		return "ARM"
-	default:
-		return strings.ToUpper(runtime.GOARCH)
-	}
 }
 
 func newRunCmd() *cobra.Command {
@@ -293,44 +264,20 @@ func newRunCmd() *cobra.Command {
 				}
 
 				// Wire SQLite history store and retention to supervisor monitor server
-				dbPath := filepath.Join(cfgDir, "history.db")
-				if runsDirFlag != "" {
-					if strings.HasSuffix(runsDirFlag, ".db") {
-						dbPath = runsDirFlag
-					} else {
-						dbPath = filepath.Join(runsDirFlag, "history.db")
-					}
-				}
-				if srv := sup.MonitorServer(); srv != nil {
-					if histStore, err := history.NewSQLiteStore(dbPath); err != nil {
-						logger.Warn("failed to initialize sqlite history store, continuing without persistence", "error", err)
-					} else {
-						defer func() {
-							if err := histStore.Close(); err != nil {
-								logger.Error("failed to close sqlite history store", "error", err)
-							}
-						}()
-						if n, err := histStore.RecoverInterruptedRuns(); err != nil {
-							logger.Warn("failed to recover interrupted runs", "error", err)
-						} else if n > 0 {
-							logger.Info("recovered interrupted runs from prior crash", "count", n)
+				if histStore, err := wireHistoryStore(cfgDir, runsDirFlag, sup.MonitorServer(), supCfg.Global.Retention, 500*1024*1024); err != nil {
+					logger.Warn("failed to initialize sqlite history store, continuing without persistence", "error", err)
+				} else if histStore != nil {
+					defer func() {
+						if err := histStore.Close(); err != nil {
+							logger.Error("failed to close sqlite history store", "error", err)
 						}
-						srv.WithHistoryStore(histStore)
-						maxRuns := 50
-						var maxDiskBytes int64 = 500 * 1024 * 1024
-						if supCfg.Global.Retention.MaxRuns > 0 {
-							maxRuns = supCfg.Global.Retention.MaxRuns
-						}
-						if supCfg.Global.Retention.MaxDiskMB > 0 {
-							maxDiskBytes = supCfg.Global.Retention.MaxDiskMB * 1024 * 1024
-						}
-						srv.WithRetention(maxRuns, maxDiskBytes)
-						applyTelemetryRetention(srv, supCfg.Global.Retention)
-					}
+					}()
 				}
 
+				telemetryCtx, cancelTelemetry := context.WithCancel(ctx)
+				defer cancelTelemetry()
 				if hostTelemetryIntervalFlag > 0 {
-					startIdleHostTelemetry(ctx, sup.MonitorServer(), otelMgr, hostTelemetryIntervalFlag, cfgDir)
+					startIdleHostTelemetry(telemetryCtx, sup.MonitorServer(), otelMgr, hostTelemetryIntervalFlag, cfgDir)
 				}
 
 				// Wire supervisor reload on monitor POST /reload
@@ -498,111 +445,33 @@ func newRunCmd() *cobra.Command {
 						alias = alias[idx+1:]
 					}
 				}
-				coordEngine := engine.NewCoordinator(d, protoRunClient, cfg.WorkFolder).
+				coord = engine.NewCoordinator(d, protoRunClient, cfg.WorkFolder).
 					WithRunnerName(cfg.AgentName).
 					WithRepoAlias(alias).
 					WithRepositoryURL(cfg.GitHubURL).
-					WithPowerManager(powerMgr).
 					WithOutput(cmd.OutOrStdout(), cmd.ErrOrStderr())
-				if dockerDrv != nil {
-					coordEngine = coordEngine.WithDockerDriver(dockerDrv)
-				}
-				if limitsConfig != nil {
-					coordEngine = coordEngine.WithLimits(limitsConfig)
-				}
-				if otelMgr != nil {
-					coordEngine = coordEngine.WithTracer(otelMgr)
-				}
-				var vCfg *config.VaultYAMLConfig
-				if yamlCfg != nil {
-					vCfg = &yamlCfg.Vault
-				}
-				if vaultProv, err := vault.NewProviderFromConfig(vCfg, cfgDir); err != nil {
-					logger.Error("Failed to initialize vault provider from config", "error", err)
-				} else if vaultProv != nil {
-					coordEngine = coordEngine.WithVault(vaultProv)
-				}
-				coord = coordEngine
-			} else {
-				if c, ok := coord.(*engine.Coordinator); ok {
-					if dockerDrv != nil {
-						c.WithDockerDriver(dockerDrv)
-					}
-					if limitsConfig != nil {
-						c.WithLimits(limitsConfig)
-					}
-					if otelMgr != nil {
-						c.WithTracer(otelMgr)
-					}
-					c.WithPowerManager(powerMgr)
-					var vCfg *config.VaultYAMLConfig
-					if yamlCfg != nil {
-						vCfg = &yamlCfg.Vault
-					}
-					if vaultProv, err := vault.NewProviderFromConfig(vCfg, cfgDir); err != nil {
-						logger.Error("Failed to initialize vault provider from config", "error", err)
-					} else if vaultProv != nil {
-						c.WithVault(vaultProv)
-					}
-				} else {
-					type limitsSetter interface {
-						SetLimits(*config.LimitsConfig)
-					}
-					type dockerDriverSetter interface {
-						SetDockerDriver(driver.Driver)
-					}
-					if s, ok := coord.(limitsSetter); ok && limitsConfig != nil {
-						s.SetLimits(limitsConfig)
-					}
-					if s, ok := coord.(dockerDriverSetter); ok && dockerDrv != nil {
-						s.SetDockerDriver(dockerDrv)
-					}
-				}
 			}
+			configureCoordinator(coord, dockerDrv, limitsConfig, otelMgr, powerMgr, yamlCfg, cfgDir)
 
 			monServer := monitor.NewServer(filepath.Join(cfgDir, "daemon.sock"), cfg.AgentName)
-			dbPath := filepath.Join(cfgDir, "history.db")
-			if runsDirFlag != "" {
-				if strings.HasSuffix(runsDirFlag, ".db") {
-					dbPath = runsDirFlag
-				} else {
-					dbPath = filepath.Join(runsDirFlag, "history.db")
-				}
+			var retentionCfg config.RetentionYAMLConfig
+			if yamlCfg != nil {
+				retentionCfg = yamlCfg.Retention
 			}
-			if histStore, err := history.NewSQLiteStore(dbPath); err != nil {
+			if histStore, err := wireHistoryStore(cfgDir, runsDirFlag, monServer, retentionCfg, 200*1024*1024); err != nil {
 				logger.Warn("failed to initialize sqlite history store, continuing without persistence", "error", err)
-			} else {
+			} else if histStore != nil {
 				defer func() {
 					if err := histStore.Close(); err != nil {
 						logger.Error("failed to close sqlite history store", "error", err)
 					}
 				}()
-				if n, err := histStore.RecoverInterruptedRuns(); err != nil {
-					logger.Warn("failed to recover interrupted runs", "error", err)
-				} else if n > 0 {
-					logger.Info("recovered interrupted runs from prior crash", "count", n)
-				}
-				monServer.WithHistoryStore(histStore)
-				maxRuns := 50
-				var maxDiskBytes int64 = 200 * 1024 * 1024
-				if yamlCfg != nil {
-					if yamlCfg.Retention.MaxRuns > 0 {
-						maxRuns = yamlCfg.Retention.MaxRuns
-					}
-					if yamlCfg.Retention.MaxDiskMB > 0 {
-						maxDiskBytes = yamlCfg.Retention.MaxDiskMB * 1024 * 1024
-					}
-				}
-				monServer.WithRetention(maxRuns, maxDiskBytes)
-				if yamlCfg != nil {
-					applyTelemetryRetention(monServer, yamlCfg.Retention)
-				} else {
-					applyTelemetryRetention(monServer, config.RetentionYAMLConfig{})
-				}
 			}
 
+			telemetryCtx, cancelTelemetry := context.WithCancel(ctx)
+			defer cancelTelemetry()
 			if hostTelemetryIntervalFlag > 0 {
-				startIdleHostTelemetry(ctx, monServer, otelMgr, hostTelemetryIntervalFlag, cfgDir)
+				startIdleHostTelemetry(telemetryCtx, monServer, otelMgr, hostTelemetryIntervalFlag, cfgDir)
 			}
 
 			if err := monServer.Start(); err != nil {
@@ -635,8 +504,8 @@ func newRunCmd() *cobra.Command {
 			// GitHub Actions broker requires runner protocol compatibility version (3.0.0),
 			// not the internal application semver.
 			runnerVersion := "3.0.0"
-			osName := runnerOS()
-			archName := runnerArch()
+			osName := driver.RunnerOS()
+			archName := driver.RunnerArch()
 
 			token := creds.IDToken
 			if bt, ok := brokerClient.(interface{ Token() string }); ok {
@@ -790,16 +659,12 @@ func executeSingleTenantJob(
 
 	logger.Info("acquired job", "jobId", jobSpec.JobID, "jobName", jobSpec.JobName)
 
-	jobToken := token
-	if jobSpec.JobToken != "" {
-		jobToken = jobSpec.JobToken
-	} else if jt, ok := jobSpec.Variables["system.accessToken"]; ok && jt != "" {
-		jobToken = jt
-	} else if jt, ok := jobSpec.Variables["ACTIONS_RUNTIME_TOKEN"]; ok && jt != "" {
-		jobToken = jt
-	}
+	// Never fall back to the runner's broker auth token for job step execution.
+	// Coordinator keeps the passed token strictly on the control plane (lease renewal
+	// and log masking) while reading step env credentials solely from jobSpec.
+	controlToken := engine.ResolveControlToken(jobSpec, token)
 
-	completeReq, execErr := coord.ExecuteJob(ctx, jobSpec, runServiceURL, jobToken)
+	completeReq, execErr := coord.ExecuteJob(ctx, jobSpec, runServiceURL, controlToken)
 	if execErr != nil {
 		logger.Error("job execution encountered error", "error", execErr)
 	}
@@ -816,7 +681,7 @@ func executeSingleTenantJob(
 
 	if completeReq != nil {
 		completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		if completeErr := runServiceClient.CompleteJob(completeCtx, runServiceURL, jobToken, completeReq); completeErr != nil {
+		if completeErr := runServiceClient.CompleteJob(completeCtx, runServiceURL, controlToken, completeReq); completeErr != nil {
 			logger.Error("failed to report job completion", "error", completeErr)
 			if execErr == nil {
 				execErr = fmt.Errorf("complete job: %w", completeErr)
@@ -826,6 +691,88 @@ func executeSingleTenantJob(
 	}
 
 	return true, execErr
+}
+
+func resolveHistoryDBPath(cfgDir, runsDirFlag string) string {
+	if runsDirFlag == "" {
+		return filepath.Join(cfgDir, "history.db")
+	}
+	if strings.HasSuffix(runsDirFlag, ".db") {
+		return runsDirFlag
+	}
+	return filepath.Join(runsDirFlag, "history.db")
+}
+
+func wireHistoryStore(cfgDir, runsDirFlag string, srv *monitor.Server, retention config.RetentionYAMLConfig, defaultMaxDiskBytes int64) (*history.SQLiteStore, error) {
+	if srv == nil {
+		return nil, nil
+	}
+	histStore, err := history.NewSQLiteStore(resolveHistoryDBPath(cfgDir, runsDirFlag))
+	if err != nil {
+		return nil, err
+	}
+	if n, err := histStore.RecoverInterruptedRuns(); err != nil {
+		logger.Warn("failed to recover interrupted runs", "error", err)
+	} else if n > 0 {
+		logger.Info("recovered interrupted runs from prior crash", "count", n)
+	}
+	srv.WithHistoryStore(histStore)
+	maxRuns := 50
+	if retention.MaxRuns > 0 {
+		maxRuns = retention.MaxRuns
+	}
+	maxDiskBytes := defaultMaxDiskBytes
+	if retention.MaxDiskMB > 0 {
+		maxDiskBytes = retention.MaxDiskMB * 1024 * 1024
+	}
+	srv.WithRetention(maxRuns, maxDiskBytes)
+	applyTelemetryRetention(srv, retention)
+	return histStore, nil
+}
+
+func configureCoordinator(
+	coord JobCoordinator,
+	dockerDrv driver.Driver,
+	limitsConfig *config.LimitsConfig,
+	otelMgr *telemetry.Manager,
+	powerMgr *power.Manager,
+	yamlCfg *config.RunnerYAMLConfig,
+	cfgDir string,
+) {
+	if c, ok := coord.(*engine.Coordinator); ok {
+		if dockerDrv != nil {
+			c.WithDockerDriver(dockerDrv)
+		}
+		if limitsConfig != nil {
+			c.WithLimits(limitsConfig)
+		}
+		if otelMgr != nil {
+			c.WithTracer(otelMgr)
+		}
+		c.WithPowerManager(powerMgr)
+		var vCfg *config.VaultYAMLConfig
+		if yamlCfg != nil {
+			vCfg = &yamlCfg.Vault
+		}
+		if vaultProv, err := vault.NewProviderFromConfig(vCfg, cfgDir); err != nil {
+			logger.Error("Failed to initialize vault provider from config", "error", err)
+		} else if vaultProv != nil {
+			c.WithVault(vaultProv)
+		}
+		return
+	}
+	type limitsSetter interface {
+		SetLimits(*config.LimitsConfig)
+	}
+	type dockerDriverSetter interface {
+		SetDockerDriver(driver.Driver)
+	}
+	if s, ok := coord.(limitsSetter); ok && limitsConfig != nil {
+		s.SetLimits(limitsConfig)
+	}
+	if s, ok := coord.(dockerDriverSetter); ok && dockerDrv != nil {
+		s.SetDockerDriver(dockerDrv)
+	}
 }
 
 func resolveLimits(cmd *cobra.Command, yamlCfg *config.RunnerYAMLConfig, ctxLimits *config.LimitsConfig, cpuFlag, memoryFlag string, pidsFlag int) (*config.LimitsConfig, error) {

@@ -14,3 +14,8 @@ func LockFileForTest(ctx context.Context, f *os.File) error {
 func UnlockFileForTest(f *os.File) error {
 	return unlockFile(f)
 }
+
+// ActionMetaPathsForTest exposes isolated marker and lock file paths for testing.
+func ActionMetaPathsForTest(baseDir, owner, repo, cleanVersion string) (markerFile, lockFilePath string) {
+	return actionMetaPaths(baseDir, owner, repo, cleanVersion)
+}

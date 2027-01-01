@@ -287,12 +287,14 @@ func TestDashboardModel_HandleEvents(t *testing.T) {
 		t.Fatalf("expected telemetry PID 1234, got %+v", m.telemetry.Sample())
 	}
 
-	// Send EventStepLog
+	// Send EventStepLog (coalesced via logFlushTickMsg)
 	newModel, _ = m.Update(EventMsg(monitor.Event{
 		Type:    monitor.EventStepLog,
 		StepID:  "step-1",
 		LogLine: "compiling package main",
 	}))
+	m = newModel.(*DashboardModel)
+	newModel, _ = m.Update(logFlushTickMsg{})
 	m = newModel.(*DashboardModel)
 
 	if !strings.Contains(m.viewport.View(), "compiling package main") {
@@ -1871,13 +1873,15 @@ func TestDashboard_LogSearch_ActivationAndNavigation(t *testing.T) {
 	assert.Equal(t, 1, m.CurrentMatchIdx())
 	assert.Contains(t, m.View(), "(Match 2 of 3)")
 
-	// 6. Test streaming new log event while search active: adds match without breaking current index
+	// 6. Test streaming new log event while search active: adds match on flush without breaking current index
 	newModel, _ = m.Update(EventMsg(monitor.Event{
 		Type:    monitor.EventStepLog,
 		JobID:   "job-1",
 		StepID:  "step-1",
 		LogLine: "line 50: test_error: appended stream log",
 	}))
+	m = newModel.(*DashboardModel)
+	newModel, _ = m.Update(logFlushTickMsg{})
 	m = newModel.(*DashboardModel)
 	assert.Equal(t, 1, m.CurrentMatchIdx())
 	assert.Equal(t, []int{2, 25, 45, 50}, m.SearchMatches())
@@ -2949,9 +2953,22 @@ func TestDashboard_HistoricalJobMetricsAndExpansion(t *testing.T) {
 	assert.Contains(t, view, "192 MB")
 	assert.Contains(t, view, "expand (e)")
 
-	// Press 'e' to toggle expanded
+	// Press 'e' to toggle expanded without recorded samples: honest empty state
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 	assert.True(t, m.telemetry.IsExpanded())
+	emptyExpanded := m.telemetry.View(100)
+	assert.Contains(t, emptyExpanded, "collapse (e)")
+	assert.Contains(t, emptyExpanded, "No historical telemetry samples recorded")
+	assert.NotContains(t, emptyExpanded, "CPU Profile")
+
+	// Deliver real recorded samples: charts render from real data
+	_, _ = m.Update(historicalTelemetryLoadedMsg{
+		runID: "job-linux-1",
+		samples: []*monitor.TelemetrySample{
+			{Timestamp: time.Now().Add(-2 * time.Second), StepCPU: 32.0, StepRSSBytes: 96 * 1024 * 1024, NetRxRate: 1024, DiskWriteRate: 2048},
+			{Timestamp: time.Now().Add(-1 * time.Second), StepCPU: 68.4, StepRSSBytes: 192 * 1024 * 1024, NetRxRate: 2048, DiskWriteRate: 4096},
+		},
+	})
 	expandedView := m.telemetry.View(100)
 	assert.Contains(t, expandedView, "collapse (e)")
 	assert.Contains(t, expandedView, "CPU Profile")
@@ -3049,4 +3066,141 @@ func TestDashboardModel_StoreStepLogs_LRUEvictionAndProtection(t *testing.T) {
 	assert.NotContains(t, m.stepLogs, "step-1")
 	assert.Contains(t, m.stepLogs, "step-0")
 	assert.Contains(t, m.stepLogs, "active-step")
+}
+
+func TestSanitizeLogLine_AllowsSGRAndStripsUnsafeSequences(t *testing.T) {
+	input := "\x1b[1;32mPASS\x1b[0m \x1b]52;c;ZXZpbA==\x07\x1b[2J\x1bP1+q\x1b\\ok\x07\x1b]0;unterminated"
+	got := sanitizeLogLine(input)
+	assert.Equal(t, "\x1b[1;32mPASS\x1b[0m ok", got)
+}
+
+type fakeHistoryStore struct {
+	monitor.HistoryStore
+	logCalls     int
+	summaryCalls int
+	sampleCalls  int
+	logs         []string
+	logsErr      error
+	summary      *monitor.RunMetadata
+	summaryErr   error
+	samples      []*monitor.TelemetrySample
+	samplesErr   error
+}
+
+func (f *fakeHistoryStore) GetStepLogs(jobID, stepID string) ([]string, error) {
+	f.logCalls++
+	return f.logs, f.logsErr
+}
+
+func (f *fakeHistoryStore) GetRun(jobID string) (*monitor.RunMetadata, error) {
+	f.summaryCalls++
+	return f.summary, f.summaryErr
+}
+
+func (f *fakeHistoryStore) RecordTelemetrySample(string, string, *monitor.TelemetrySample) error {
+	return nil
+}
+
+func (f *fakeHistoryStore) GetRunTelemetry(string, int) ([]*monitor.TelemetrySample, error) {
+	f.sampleCalls++
+	return f.samples, f.samplesErr
+}
+
+func (f *fakeHistoryStore) GetRecentTelemetry(int) ([]*monitor.TelemetrySample, error) {
+	return nil, nil
+}
+
+func (f *fakeHistoryStore) PruneTelemetry(int, time.Duration) (int, error) {
+	return 0, nil
+}
+
+var _ monitor.TelemetryStore = (*fakeHistoryStore)(nil)
+
+func TestDashboardModel_HistoricalFailureCacheTTLAndReselection(t *testing.T) {
+	m := NewDashboardModel("/tmp/test.sock")
+	m.SetOffline(true)
+	store := &fakeHistoryStore{
+		logsErr:    fmt.Errorf("transient sqlite busy"),
+		summaryErr: fmt.Errorf("transient summary error"),
+		samplesErr: fmt.Errorf("transient telemetry error"),
+	}
+	m.SetHistoryStore(store)
+	m.telemetry.SetExpanded(true)
+
+	histRoot := m.tree.Root.Children[1]
+	histRoot.Expanded = true
+	runNode := &TreeNode{
+		ID:       "run-1",
+		Label:    "Run 1",
+		Expanded: true,
+		NodeType: NodeJob,
+		Data:     &monitor.JobInfo{ID: "run-1", Name: "Run 1", Status: monitor.StatusSuccess},
+	}
+	step1 := &TreeNode{ID: "step-1", Label: "Step 1", NodeType: NodeStep}
+	step2 := &TreeNode{ID: "step-2", Label: "Step 2", NodeType: NodeStep}
+	runNode.AddChild(step1)
+	runNode.AddChild(step2)
+	histRoot.AddChild(runNode)
+	m.tree.Rebuild()
+
+	selectNode := func(id string) {
+		require.True(t, m.tree.SelectByID(id), "node %s not found in tree", id)
+	}
+
+	// 1. Initial load fails transiently -> recorded with timestamp, immediate re-check is throttled.
+	selectNode("step-1")
+	cmd := m.UpdateActiveStepLogs()
+	require.NotNil(t, cmd)
+	// Deliver transient failures directly to simulate async command completion.
+	m.Update(historicalLogsLoadedMsg{runID: "run-1", stepID: "step-1", err: store.logsErr})
+	m.Update(historicalSummaryLoadedMsg{runID: "run-1", err: store.summaryErr})
+	m.Update(historicalTelemetryLoadedMsg{runID: "run-1", err: store.samplesErr})
+	assert.Contains(t, m.historicalLogsFailed, "run-1/step-1")
+	assert.Contains(t, m.historicalSummaryFailed, "run-1")
+	assert.Contains(t, m.historicalSamplesFailed, "run-1")
+
+	assert.Nil(t, m.UpdateActiveStepLogs(), "recent transient failure must be throttled while staying on same node")
+
+	// 2. TTL expiry allows clean retry.
+	expired := time.Now().Add(-historicalFailureRetryTTL - time.Second)
+	m.historicalLogsFailed["run-1/step-1"] = expired
+	m.historicalSummaryFailed["run-1"] = expired
+	m.historicalSamplesFailed["run-1"] = expired
+	cmd = m.UpdateActiveStepLogs()
+	require.NotNil(t, cmd, "expired negative-cache entries must retry cleanly")
+	assert.NotContains(t, m.historicalLogsFailed, "run-1/step-1")
+	assert.NotContains(t, m.historicalSummaryFailed, "run-1")
+	assert.NotContains(t, m.historicalSamplesFailed, "run-1")
+
+	// 3. Empty successful log response must NOT be recorded as a failure.
+	m.Update(historicalLogsLoadedMsg{runID: "run-1", stepID: "step-1", logs: nil, err: nil})
+	assert.NotContains(t, m.historicalLogsFailed, "run-1/step-1")
+	assert.True(t, m.historicalLogsEmpty["run-1/step-1"])
+
+	// 4. Reselecting step-1 clears failure/empty state and retries immediately.
+	m.Update(historicalLogsLoadedMsg{runID: "run-1", stepID: "step-1", err: store.logsErr})
+	assert.Contains(t, m.historicalLogsFailed, "run-1/step-1")
+	selectNode("step-2")
+	_ = m.UpdateActiveStepLogs()
+	selectNode("step-1")
+	cmd = m.UpdateActiveStepLogs()
+	require.NotNil(t, cmd, "reselecting node must clear failure cache and retry")
+	assert.NotContains(t, m.historicalLogsFailed, "run-1/step-1")
+
+	// 5. Explicit 'r' refresh clears failure immediately and retries.
+	m.Update(historicalLogsLoadedMsg{runID: "run-1", stepID: "step-1", err: store.logsErr})
+	assert.Contains(t, m.historicalLogsFailed, "run-1/step-1")
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	require.NotNil(t, cmd, "explicit refresh must clear failure cache and retry")
+	assert.NotContains(t, m.historicalLogsFailed, "run-1/step-1")
+
+	// 6. Reconnect from offline clears all failure caches.
+	m.historicalLogsFailed["run-1/step-1"] = time.Now()
+	m.historicalSummaryFailed["run-1"] = time.Now()
+	m.historicalSamplesFailed["run-1"] = time.Now()
+	m.SetOffline(true)
+	m.Update(SnapshotMsg(&monitor.Snapshot{}))
+	assert.Empty(t, m.historicalLogsFailed)
+	assert.Empty(t, m.historicalSummaryFailed)
+	assert.Empty(t, m.historicalSamplesFailed)
 }

@@ -15,40 +15,47 @@ import (
 )
 
 func TestAim_TinkerVaultIntegration(t *testing.T) {
-	// 1. Load the OS Keychain provider default used by actr
-	keychainV := vault.NewKeychainProvider("com.github.actr.secrets")
-
 	ctx := context.Background()
-	tinkerKey, err := keychainV.Get(ctx, "TINKER_API_KEY")
-	if err != nil {
-		if envKey := os.Getenv("TINKER_API_KEY"); envKey != "" {
-			_ = keychainV.Set(ctx, "TINKER_API_KEY", envKey)
-			tinkerKey = envKey
-		} else {
-			t.Skip("TINKER_API_KEY not configured in vault or environment; skipping live Tinker API test")
+
+	// Never mutate the production OS keychain namespace during tests.
+	// Load credentials from environment variables, or read-only from the OS
+	// keychain when explicitly opted in via ACTR_RUN_LIVE_KEYCHAIN_TEST=1.
+	tinkerKey := os.Getenv("TINKER_API_KEY")
+	baseURL := os.Getenv("TINKER_API_BASE_URL")
+	if (tinkerKey == "" || baseURL == "") && os.Getenv("ACTR_RUN_LIVE_KEYCHAIN_TEST") == "1" {
+		keychainV := vault.NewKeychainProvider("com.github.actr.secrets")
+		if tinkerKey == "" {
+			if v, err := keychainV.Get(ctx, "TINKER_API_KEY"); err == nil {
+				tinkerKey = v
+			}
+		}
+		if baseURL == "" {
+			if v, err := keychainV.Get(ctx, "TINKER_API_BASE_URL"); err == nil {
+				baseURL = v
+			}
 		}
 	}
 	if tinkerKey == "" {
-		t.Skip("TINKER_API_KEY is empty; skipping live Tinker API test")
+		t.Skip("TINKER_API_KEY not configured (set env var or ACTR_RUN_LIVE_KEYCHAIN_TEST=1); skipping live Tinker API test")
 	}
-
-	baseURL, err := keychainV.Get(ctx, "TINKER_API_BASE_URL")
-	if err != nil || baseURL == "" {
-		targetURL := os.Getenv("TINKER_API_BASE_URL")
-		if targetURL == "" {
-			targetURL = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
-		}
-		_ = keychainV.Set(ctx, "TINKER_API_BASE_URL", targetURL)
+	if baseURL == "" {
+		baseURL = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
 	}
 
 	tmpDir := t.TempDir()
+	vaultPath := filepath.Join(tmpDir, "tinker-vault.enc")
+	testVault, err := vault.NewFileProvider(vaultPath, []byte("test-passphrase-tinker"))
+	require.NoError(t, err)
+	require.NoError(t, testVault.Set(ctx, "TINKER_API_KEY", tinkerKey))
+	require.NoError(t, testVault.Set(ctx, "TINKER_API_BASE_URL", baseURL))
+
 	workDir := filepath.Join(tmpDir, "aim-work")
 	require.NoError(t, os.MkdirAll(workDir, 0o755))
 
 	var logCapture safeBuffer
 	coord := engine.NewCoordinator(host.NewDriver(), nil, workDir).
 		WithColor(false).
-		WithVault(keychainV).
+		WithVault(testVault).
 		WithOutput(&logCapture, &logCapture).
 		WithRepoAlias("aim").
 		WithRepositoryURL("https://github.com/adrijshikhar/aim")

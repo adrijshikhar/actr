@@ -278,3 +278,113 @@ func TestSaveSupervisorConfig_Permissions0600(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
+
+func TestVerifyDirContained_SymlinkWithMissingLeaf(t *testing.T) {
+	baseDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	// Symlink to existing outside dir, with non-existent leaf appended
+	escapeLink := filepath.Join(baseDir, "escape")
+	require.NoError(t, os.Symlink(outsideDir, escapeLink))
+	err := verifyDirContained(baseDir, filepath.Join(escapeLink, "missing", "leaf"))
+	require.Error(t, err)
+
+	// Dangling symlink pointing outside base dir
+	danglingLink := filepath.Join(baseDir, "dangling")
+	require.NoError(t, os.Symlink(filepath.Join(outsideDir, "nonexistent"), danglingLink))
+	err = verifyDirContained(baseDir, filepath.Join(danglingLink, "leaf"))
+	require.Error(t, err)
+
+	// Valid non-existent nested dir under base dir
+	err = verifyDirContained(baseDir, filepath.Join(baseDir, "repos", "new-repo", "sub"))
+	require.NoError(t, err)
+}
+
+func TestVerifyDirContained_DanglingSymlinkDotDotBypass(t *testing.T) {
+	baseDir := t.TempDir()
+	outsideDir := t.TempDir()
+	evalBase, err := filepath.EvalSymlinks(baseDir)
+	require.NoError(t, err)
+
+	// Exact Codex repro:
+	//   base/pivot -> /outside/sub
+	//   base/cfg   -> pivot/../future
+	// with /outside/future initially missing.
+	outsideSub := filepath.Join(outsideDir, "sub")
+	require.NoError(t, os.MkdirAll(outsideSub, 0o700))
+	require.NoError(t, os.Symlink(outsideSub, filepath.Join(baseDir, "pivot")))
+	sep := string(filepath.Separator)
+	require.NoError(t, os.Symlink("pivot"+sep+".."+sep+"future", filepath.Join(baseDir, "cfg")))
+
+	err = verifyDirContained(baseDir, filepath.Join(baseDir, "cfg"))
+	require.Error(t, err, "cfg -> pivot/../future must be rejected when pivot escapes base")
+
+	// Also reject direct uncleaned traversal through pivot in verifyDirContained and YAML config_dir.
+	rawTarget := baseDir + sep + "pivot" + sep + ".." + sep + "future"
+	err = verifyDirContained(baseDir, rawTarget)
+	require.Error(t, err)
+
+	cfgPath := filepath.Join(baseDir, "config.yaml")
+	cfgYAML := "version: '1'\nrepos:\n  evil:\n    url: https://github.com/a/b\n    config_dir: pivot/../future\n"
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgYAML), 0o600))
+	_, err = LoadSupervisorConfig(cfgPath)
+	require.Error(t, err)
+
+	// Same bypass when pivot target itself (/outside/missing-sub) does not exist yet.
+	require.NoError(t, os.Symlink(filepath.Join(outsideDir, "missing-sub"), filepath.Join(baseDir, "pivot-dangling")))
+	require.NoError(t, os.Symlink("pivot-dangling"+sep+".."+sep+"future", filepath.Join(baseDir, "cfg-dangling")))
+	err = verifyDirContained(baseDir, filepath.Join(baseDir, "cfg-dangling"))
+	require.Error(t, err)
+
+	// Missing directory followed by .. back to an escaping symlink.
+	err = verifyDirContained(baseDir, baseDir+sep+"missing"+sep+".."+sep+"pivot")
+	require.Error(t, err)
+
+	// Nested relative .. chain through an escaping symlink.
+	d1 := filepath.Join(baseDir, "d1")
+	require.NoError(t, os.MkdirAll(d1, 0o700))
+	require.NoError(t, os.Symlink(filepath.Join(outsideDir, "x", "y"), filepath.Join(d1, "d2")))
+	require.NoError(t, os.Symlink("d1"+sep+"d2"+sep+".."+sep+".."+sep+"future", filepath.Join(baseDir, "nested-escape")))
+	err = verifyDirContained(baseDir, filepath.Join(baseDir, "nested-escape"))
+	require.Error(t, err)
+
+	// Valid internal dangling relative symlink.
+	require.NoError(t, os.MkdirAll(filepath.Join(baseDir, "repos"), 0o700))
+	require.NoError(t, os.Symlink(filepath.Join("repos", "future-repo"), filepath.Join(baseDir, "internal-rel")))
+	require.NoError(t, verifyDirContained(baseDir, filepath.Join(baseDir, "internal-rel")))
+
+	// Valid internal dangling absolute symlink.
+	require.NoError(t, os.Symlink(filepath.Join(evalBase, "repos", "future-abs"), filepath.Join(baseDir, "internal-abs")))
+	require.NoError(t, verifyDirContained(baseDir, filepath.Join(baseDir, "internal-abs")))
+
+	// Valid internal relative .. chain.
+	ab := filepath.Join(baseDir, "a", "b")
+	require.NoError(t, os.MkdirAll(ab, 0o700))
+	require.NoError(t, os.Symlink(filepath.Join("..", "c", "future"), filepath.Join(ab, "link")))
+	require.NoError(t, verifyDirContained(baseDir, filepath.Join(ab, "link")))
+
+	// Mutual symlink loop (>40 hops).
+	require.NoError(t, os.Symlink("loop-b", filepath.Join(baseDir, "loop-a")))
+	require.NoError(t, os.Symlink("loop-a", filepath.Join(baseDir, "loop-b")))
+	err = verifyDirContained(baseDir, filepath.Join(baseDir, "loop-a"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too many symlink hops")
+
+	// Self-referencing symlink loop (>40 hops).
+	require.NoError(t, os.Symlink("self-loop", filepath.Join(baseDir, "self-loop")))
+	err = verifyDirContained(baseDir, filepath.Join(baseDir, "self-loop"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too many symlink hops")
+}
+
+func TestWriteFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.json")
+	require.NoError(t, WriteFileAtomic(path, []byte(`{"ok":true}`), 0o600))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, `{"ok":true}`, string(data))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}

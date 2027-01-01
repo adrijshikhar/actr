@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -130,7 +131,7 @@ func (c *Client) GetHistoricalStepLogs(ctx context.Context, jobID, stepID string
 		return nil, errors.New("jobID and stepID cannot be empty")
 	}
 
-	endpoint := fmt.Sprintf("http://unix/runs/%s/steps/%s/logs", jobID, stepID)
+	endpoint := fmt.Sprintf("http://unix/runs/%s/steps/%s/logs", url.PathEscape(jobID), url.PathEscape(stepID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

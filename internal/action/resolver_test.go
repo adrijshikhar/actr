@@ -370,7 +370,7 @@ func TestActionResolver_DownloadAndExtract_Success(t *testing.T) {
 	// Executable permission preserved
 	assert.Equal(t, os.FileMode(0755), indexFi.Mode().Perm())
 
-	markerPath := filepath.Join(tmpDir, "_actions", "actions", "setup-go", "v5.completed")
+	markerPath, _ := action.ActionMetaPathsForTest(tmpDir, "actions", "setup-go", "v5")
 	assert.FileExists(t, markerPath)
 
 	// Second call hits cache (no new HTTP request)
@@ -560,9 +560,8 @@ func TestActionResolver_LockContentionContextCanceled(t *testing.T) {
 	}
 
 	// Create and lock the file externally
-	lockDir := filepath.Join(tmpDir, "_actions", "actions", "locked-action")
-	require.NoError(t, os.MkdirAll(lockDir, 0755))
-	lockFile := filepath.Join(lockDir, "v1.lock")
+	_, lockFile := action.ActionMetaPathsForTest(tmpDir, "actions", "locked-action", "v1")
+	require.NoError(t, os.MkdirAll(filepath.Dir(lockFile), 0755))
 	f, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0644)
 	require.NoError(t, err)
 	defer func() {
@@ -609,7 +608,8 @@ func TestResolve_PostExtractionSymlinkVerification(t *testing.T) {
 		})
 		require.Error(t, err)
 		assert.ErrorIs(t, err, action.ErrPathTraversal)
-		assert.NoFileExists(t, filepath.Join(baseDir, "_actions", "org", "dangling-repo", "v1.completed"))
+		markerPath, _ := action.ActionMetaPathsForTest(baseDir, "org", "dangling-repo", "v1")
+		assert.NoFileExists(t, markerPath)
 	})
 
 	t.Run("allows valid internal symlink resolving within destination", func(t *testing.T) {
@@ -634,4 +634,135 @@ func TestResolve_PostExtractionSymlinkVerification(t *testing.T) {
 		require.NoError(t, err)
 		assert.FileExists(t, filepath.Join(dest, "alias.js"))
 	})
+}
+
+func TestActionResolver_DefaultHTTPClientHasTimeout(t *testing.T) {
+	r := action.NewActionResolver(t.TempDir(), nil)
+	require.NotNil(t, r.HTTPClient)
+	assert.NotEqual(t, http.DefaultClient, r.HTTPClient)
+	assert.Greater(t, r.HTTPClient.Timeout, time.Duration(0))
+}
+
+func TestActionResolver_RejectsSpecialRefCharsAndIsolatesMarkers(t *testing.T) {
+	baseDir := t.TempDir()
+	r := action.NewActionResolver(baseDir, nil)
+	for _, badRef := range []string{"v1?foo=bar", "v1#frag", "v1%2f..", "v1\nbar"} {
+		_, err := r.Resolve(context.Background(), &protocol.StepReference{
+			Name:    "org/repo",
+			Version: badRef,
+		})
+		require.Error(t, err, "expected error for ref %q", badRef)
+	}
+
+	// Ref ending in .completed or .lock must not collide with marker/lock files.
+	markerPath, lockPath := action.ActionMetaPathsForTest(baseDir, "org", "repo", "v1.completed")
+	assert.NotEqual(t, filepath.Join(baseDir, "_actions", "org", "repo", "v1.completed"), markerPath)
+	assert.NotEqual(t, filepath.Join(baseDir, "_actions", "org", "repo", "v1.lock"), lockPath)
+}
+
+func TestActionResolver_RedownloadsWhenCacheDirMissing(t *testing.T) {
+	archiveData := createTarGz(t, []tarEntry{
+		{Name: "repo-v1/action.yml", Content: "name: test\nruns:\n  using: node20\n  main: index.js\n"},
+		{Name: "repo-v1/index.js", Content: "console.log('ok');"},
+	})
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write(archiveData)
+	}))
+	defer srv.Close()
+
+	baseDir := t.TempDir()
+	r := action.NewActionResolver(baseDir, srv.Client())
+	r.BaseURL = srv.URL
+
+	ref := &protocol.StepReference{Name: "org/regen-repo", Version: "v1"}
+	dir, err := r.Resolve(context.Background(), ref)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&hits))
+
+	// Delete extracted dir while leaving marker intact.
+	require.NoError(t, os.RemoveAll(dir))
+
+	dir2, err := r.Resolve(context.Background(), ref)
+	require.NoError(t, err)
+	assert.Equal(t, dir, dir2)
+	assert.Equal(t, int32(2), atomic.LoadInt32(&hits))
+	assert.FileExists(t, filepath.Join(dir2, "action.yml"))
+}
+
+func TestActionResolver_MissingSubpathDoesNotInvalidateCache(t *testing.T) {
+	archiveData := createTarGz(t, []tarEntry{
+		{Name: "repo-v1/action.yml", Content: "name: test\nruns:\n  using: node20\n  main: index.js\n"},
+		{Name: "repo-v1/sub/action.yml", Content: "name: sub\n"},
+	})
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write(archiveData)
+	}))
+	defer srv.Close()
+
+	baseDir := t.TempDir()
+	r := action.NewActionResolver(baseDir, srv.Client())
+	r.BaseURL = srv.URL
+
+	rootDir, err := r.Resolve(context.Background(), &protocol.StepReference{Name: "org/subpath-repo", Version: "v1"})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&hits))
+
+	// Requesting a non-existent subpath must return an error without re-downloading or removing the cache root.
+	_, err = r.Resolve(context.Background(), &protocol.StepReference{Name: "org/subpath-repo/does-not-exist", Version: "v1"})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, os.ErrNotExist))
+	assert.Equal(t, int32(1), atomic.LoadInt32(&hits))
+	assert.FileExists(t, filepath.Join(rootDir, "action.yml"))
+	markerPath, _ := action.ActionMetaPathsForTest(baseDir, "org", "subpath-repo", "v1")
+	assert.FileExists(t, markerPath)
+}
+
+func TestActionResolver_StaleMarkerRemovedBeforeExtraction(t *testing.T) {
+	archiveData := createTarGz(t, []tarEntry{
+		{Name: "repo-v1/action.yml", Content: "name: test\nruns:\n  using: node20\n  main: index.js\n"},
+	})
+	baseDir := t.TempDir()
+	markerPath, _ := action.ActionMetaPathsForTest(baseDir, "org", "atomic-repo", "v1")
+
+	var markerExistsDuringDownload bool
+	var destExistsDuringDownload bool
+	var requestCount int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&requestCount, 1)
+		if n == 2 {
+			_, err := os.Stat(markerPath)
+			markerExistsDuringDownload = err == nil
+			_, err = os.Stat(filepath.Join(baseDir, "_actions", "org", "atomic-repo", "v1"))
+			destExistsDuringDownload = err == nil
+		}
+		_, _ = w.Write(archiveData)
+	}))
+	defer srv.Close()
+
+	r := action.NewActionResolver(baseDir, srv.Client())
+	r.BaseURL = srv.URL
+
+	ref := &protocol.StepReference{Name: "org/atomic-repo", Version: "v1"}
+	dir, err := r.Resolve(context.Background(), ref)
+	require.NoError(t, err)
+	assert.FileExists(t, markerPath)
+
+	// Simulate missing cache directory with stale marker left behind.
+	require.NoError(t, os.RemoveAll(dir))
+
+	dir2, err := r.Resolve(context.Background(), ref)
+	require.NoError(t, err)
+	assert.Equal(t, dir, dir2)
+	assert.Equal(t, int32(2), atomic.LoadInt32(&requestCount))
+	assert.False(t, markerExistsDuringDownload, "stale .completed marker must be removed before downloading/extracting")
+	assert.False(t, destExistsDuringDownload, "staging extraction must happen in temp sibling dir, not destDir")
+	assert.FileExists(t, markerPath)
+	assert.FileExists(t, filepath.Join(dir2, "action.yml"))
+	fi, err := os.Stat(dir2)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), fi.Mode().Perm())
 }

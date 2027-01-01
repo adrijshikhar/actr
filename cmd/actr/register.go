@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,7 +193,8 @@ func newRegisterCmd() *cobra.Command {
 					return fmt.Errorf("invalid repository url: %w", err)
 				}
 				target = parsedTarget
-				if strings.HasPrefix(url, "git@") || strings.HasPrefix(url, "ssh://") {
+				lowerURL := strings.ToLower(url)
+				if target.WebURL != "" && !strings.HasPrefix(lowerURL, "http://") && !strings.HasPrefix(lowerURL, "https://") {
 					url = target.WebURL
 				}
 			}
@@ -314,9 +314,6 @@ func newRegisterCmd() *cobra.Command {
 			}
 
 			httpClient := HTTPClientFromContext(ctx)
-			if httpClient == nil {
-				httpClient = http.DefaultClient
-			}
 
 			runnerRegName := name
 			if alias != "" && !cmd.Flags().Changed("name") {
@@ -349,11 +346,8 @@ func newRegisterCmd() *cobra.Command {
 			}
 
 			rsaPath := filepath.Join(targetDir, ".credentials_rsaparams")
-			if err := os.WriteFile(rsaPath, rsaData, 0600); err != nil {
+			if err := config.WriteFileAtomic(rsaPath, rsaData, 0o600); err != nil {
 				return fmt.Errorf("write rsa parameters: %w", err)
-			}
-			if err := os.Chmod(rsaPath, 0600); err != nil {
-				return fmt.Errorf("chmod rsa parameters: %w", err)
 			}
 
 			if alias != "" {

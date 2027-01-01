@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/adrijshikhar/actr/internal/driver"
 )
 
 const maxExprDepth = 128
@@ -973,12 +975,12 @@ func evalHashFiles(patterns []string, ctx map[string]any) string {
 		if walkErr != nil || d.IsDir() {
 			return nil
 		}
-		if !hasPathPrefix(path, absWorkspace) {
+		if !driver.HasPathPrefix(path, absWorkspace) {
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			target, err := filepath.EvalSymlinks(path)
-			if err != nil || !hasPathPrefix(target, evalWorkspace) {
+			if err != nil || !driver.HasPathPrefix(target, evalWorkspace) {
 				return nil
 			}
 			if info, statErr := os.Stat(target); statErr != nil || info.IsDir() {
@@ -1043,32 +1045,32 @@ func matchGlob(pattern, target string) bool {
 }
 
 func matchSegments(pat, tgt []string) bool {
-	for len(pat) > 0 {
-		if pat[0] == "**" {
-			for len(pat) > 1 && pat[1] == "**" {
-				pat = pat[1:]
+	m := len(pat)
+	n := len(tgt)
+	prev := make([]bool, n+1)
+	curr := make([]bool, n+1)
+	prev[0] = true
+
+	for i := 0; i < m; i++ {
+		if pat[i] == "**" {
+			curr[0] = prev[0]
+			for j := 1; j <= n; j++ {
+				curr[j] = prev[j] || curr[j-1]
 			}
-			if len(pat) == 1 {
-				return true
-			}
-			for i := 0; i <= len(tgt); i++ {
-				if matchSegments(pat[1:], tgt[i:]) {
-					return true
+		} else {
+			curr[0] = false
+			for j := 1; j <= n; j++ {
+				if prev[j-1] {
+					matched, err := filepath.Match(pat[i], tgt[j-1])
+					curr[j] = err == nil && matched
+				} else {
+					curr[j] = false
 				}
 			}
-			return false
 		}
-		if len(tgt) == 0 {
-			return false
-		}
-		matched, err := filepath.Match(pat[0], tgt[0])
-		if err != nil || !matched {
-			return false
-		}
-		pat = pat[1:]
-		tgt = tgt[1:]
+		prev, curr = curr, prev
 	}
-	return len(tgt) == 0
+	return prev[n]
 }
 
 func lookupRoot(ctx map[string]any, key string) any {

@@ -56,22 +56,27 @@ func (s *DiskStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
 
 	// 1. Count pruning: remove oldest completed runs beyond maxRuns limit
 	if maxRuns > 0 && len(completedRuns) > maxRuns {
-		toPrune := append([]*RunSummary(nil), completedRuns[maxRuns:]...)
-		completedRuns = append([]*RunSummary(nil), completedRuns[:maxRuns]...)
+		toPrune := completedRuns[maxRuns:]
+		retained := make([]*RunSummary, 0, len(completedRuns))
+		retained = append(retained, completedRuns[:maxRuns]...)
 		for _, run := range toPrune {
 			if run == nil || strings.TrimSpace(run.ID) == "" {
 				continue
 			}
 			runDir, err := s.runDir(run.ID)
 			if err != nil {
+				retained = append(retained, run)
+				pruneErrs = append(pruneErrs, fmt.Errorf("resolve pruned run %s: %w", run.ID, err))
 				continue
 			}
 			if err := os.RemoveAll(runDir); err != nil {
+				retained = append(retained, run)
 				pruneErrs = append(pruneErrs, fmt.Errorf("remove pruned run %s: %w", run.ID, err))
 				continue
 			}
 			prunedCount++
 		}
+		completedRuns = retained
 	}
 
 	// 2. Disk size pruning: prune oldest completed runs until total usage is <= 90% of maxDiskBytes
@@ -107,21 +112,24 @@ func (s *DiskStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
 
 		if totalSize > diskLimit {
 			threshold := int64(float64(diskLimit) * 0.90)
-			for len(completedRuns) > 0 && totalSize > threshold {
-				lastIdx := len(completedRuns) - 1
-				oldest := completedRuns[lastIdx]
-				completedRuns = completedRuns[:lastIdx]
-
-				if oldest != nil && strings.TrimSpace(oldest.ID) != "" {
-					if runDir, err := s.runDir(oldest.ID); err == nil {
-						if err := os.RemoveAll(runDir); err != nil {
-							pruneErrs = append(pruneErrs, fmt.Errorf("remove pruned run %s: %w", oldest.ID, err))
-							continue
-						}
-						totalSize -= runSizes[oldest.ID]
-						prunedCount++
-					}
+			for i := len(completedRuns) - 1; i >= 0 && totalSize > threshold; i-- {
+				oldest := completedRuns[i]
+				if oldest == nil || strings.TrimSpace(oldest.ID) == "" {
+					completedRuns = append(completedRuns[:i], completedRuns[i+1:]...)
+					continue
 				}
+				runDir, err := s.runDir(oldest.ID)
+				if err != nil {
+					pruneErrs = append(pruneErrs, fmt.Errorf("resolve pruned run %s: %w", oldest.ID, err))
+					continue
+				}
+				if err := os.RemoveAll(runDir); err != nil {
+					pruneErrs = append(pruneErrs, fmt.Errorf("remove pruned run %s: %w", oldest.ID, err))
+					continue
+				}
+				completedRuns = append(completedRuns[:i], completedRuns[i+1:]...)
+				totalSize -= runSizes[oldest.ID]
+				prunedCount++
 			}
 		}
 	}
@@ -178,6 +186,7 @@ func (s *DiskStore) RecoverInterruptedRuns() (int, error) {
 
 	now := time.Now().UTC()
 	recoveredCount := 0
+	var recoverErrs []error
 
 	cleanedRuns := make([]*RunSummary, 0, len(catalog.Runs))
 	for _, run := range catalog.Runs {
@@ -223,7 +232,9 @@ func (s *DiskStore) RecoverInterruptedRuns() (int, error) {
 							}
 						}
 					}
-					_ = writeJSONAtomic(metaPath, &meta)
+					if wErr := writeJSONAtomic(metaPath, &meta); wErr != nil {
+						recoverErrs = append(recoverErrs, fmt.Errorf("update recovered meta.json for run %s: %w", run.ID, wErr))
+					}
 				}
 			}
 		}
@@ -238,8 +249,12 @@ func (s *DiskStore) RecoverInterruptedRuns() (int, error) {
 		catalog.UpdatedAt = now
 		indexPath := filepath.Join(s.baseDir, "index.json")
 		if err := writeJSONAtomic(indexPath, catalog); err != nil {
-			return recoveredCount, fmt.Errorf("failed to save index catalog after recovery: %w", err)
+			recoverErrs = append(recoverErrs, fmt.Errorf("failed to save index catalog after recovery: %w", err))
 		}
+	}
+
+	if len(recoverErrs) > 0 {
+		return recoveredCount, errors.Join(recoverErrs...)
 	}
 
 	return recoveredCount, nil

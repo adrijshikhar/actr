@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/service"
 )
 
@@ -32,7 +33,8 @@ func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		logger.Error("web: failed to get service status", "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to get service status")
 		return
 	}
 
@@ -58,6 +60,7 @@ func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
+		logger.Error("web: failed to start service", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -84,6 +87,7 @@ func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
+		logger.Error("web: failed to stop service", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}

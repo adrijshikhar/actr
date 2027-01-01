@@ -49,16 +49,17 @@ var (
 // TelemetryWidget renders real-time process and host resource telemetry gauges,
 // including CPU percentage, RSS memory consumption, and disk metrics.
 type TelemetryWidget struct {
-	cpuProg          progress.Model
-	memProg          progress.Model
-	diskProg         progress.Model
-	sample           *monitor.TelemetrySample
-	limits           *config.LimitsConfig
-	historical       *HistoricalRunSummary
-	offline          bool
-	supervisorStatus *monitor.SupervisorStatus
-	history          []MetricPoint
-	expanded         bool
+	cpuProg           progress.Model
+	memProg           progress.Model
+	diskProg          progress.Model
+	sample            *monitor.TelemetrySample
+	limits            *config.LimitsConfig
+	historical        *HistoricalRunSummary
+	historicalSamples []*monitor.TelemetrySample
+	offline           bool
+	supervisorStatus  *monitor.SupervisorStatus
+	history           []MetricPoint
+	expanded          bool
 }
 
 // MetricPoint records a single time snapshot of step resource usage.
@@ -203,12 +204,21 @@ func (tw *TelemetryWidget) IsOffline() bool {
 	return tw.offline
 }
 
+// SetHistoricalSamples attaches real persisted telemetry samples for the active historical run.
+func (tw *TelemetryWidget) SetHistoricalSamples(samples []*monitor.TelemetrySample) {
+	if tw == nil {
+		return
+	}
+	tw.historicalSamples = samples
+}
+
 // ClearHistoricalRun clears the active historical run, restoring live vitals mode.
 func (tw *TelemetryWidget) ClearHistoricalRun() {
 	if tw == nil {
 		return
 	}
 	tw.historical = nil
+	tw.historicalSamples = nil
 }
 
 // IsHistorical returns true if the widget is currently displaying a historical run.
@@ -1184,6 +1194,12 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 		return nil
 	}
 
+	if len(tw.historicalSamples) < 2 {
+		return []string{
+			dimStyle.Render("No historical telemetry samples recorded for this run."),
+		}
+	}
+
 	halfWidth := (width - 4) / 2
 	if halfWidth < 20 {
 		halfWidth = 20
@@ -1194,26 +1210,62 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 		graphWidth = 8
 	}
 
-	maxCPU := 100.0
-	if summary.PeakCPUPercent > 100.0 {
-		maxCPU = math.Ceil(summary.PeakCPUPercent/50.0) * 50.0
+	samples := tw.historicalSamples
+	cpuPoints := make([]float64, len(samples))
+	ramPoints := make([]float64, len(samples))
+	netPoints := make([]float64, len(samples))
+	diskPoints := make([]float64, len(samples))
+
+	var maxCPUSample, maxRAMSample, maxNetSample, maxDiskSample float64
+	for i, s := range samples {
+		if s == nil {
+			continue
+		}
+		cpuPoints[i] = s.StepCPU
+		if s.StepCPU > maxCPUSample {
+			maxCPUSample = s.StepCPU
+		}
+		ram := float64(s.StepRSSBytes)
+		ramPoints[i] = ram
+		if ram > maxRAMSample {
+			maxRAMSample = ram
+		}
+		netRate := float64(s.NetRxRate + s.NetTxRate)
+		netPoints[i] = netRate
+		if netRate > maxNetSample {
+			maxNetSample = netRate
+		}
+		diskRate := float64(s.DiskWriteRate)
+		diskPoints[i] = diskRate
+		if diskRate > maxDiskSample {
+			maxDiskSample = diskRate
+		}
 	}
-	cpuPoints := generateHistoricalProfile(summary.PeakCPUPercent, graphWidth*2, "cpu")
+
+	maxCPU := 100.0
+	peakCPU := summary.PeakCPUPercent
+	if maxCPUSample > peakCPU {
+		peakCPU = maxCPUSample
+	}
+	if peakCPU > 100.0 {
+		maxCPU = math.Ceil(peakCPU/50.0) * 50.0
+	}
 	cpuGraphStr := RenderBrailleAreaGraph(cpuPoints, graphWidth, 4, maxCPU, lipgloss.Color("#38BDF8"))
 	cpuGraphRows := strings.Split(cpuGraphStr, "\n")
 
-	maxRAM := float64(summary.PeakRSSBytes) * 1.25
+	peakRAM := float64(summary.PeakRSSBytes)
+	if maxRAMSample > peakRAM {
+		peakRAM = maxRAMSample
+	}
+	maxRAM := peakRAM * 1.25
 	if summary.Limits != nil && summary.Limits.Memory > 0 && float64(summary.Limits.Memory) > maxRAM {
 		maxRAM = float64(summary.Limits.Memory)
-	} else if tw.sample != nil && tw.sample.HostMemTotal > 0 && float64(tw.sample.HostMemTotal) > maxRAM {
-		if maxRAM < 128*1024*1024 {
-			maxRAM = 128 * 1024 * 1024
-		}
+	} else if tw.sample != nil && tw.sample.HostMemTotal > 0 && maxRAM < 128*1024*1024 {
+		maxRAM = 128 * 1024 * 1024
 	}
 	if maxRAM <= 0 {
 		maxRAM = 128 * 1024 * 1024
 	}
-	ramPoints := generateHistoricalProfile(float64(summary.PeakRSSBytes), graphWidth*2, "mem")
 	ramGraphStr := RenderBrailleAreaGraph(ramPoints, graphWidth, 4, maxRAM, lipgloss.Color("#10B981"))
 	ramGraphRows := strings.Split(ramGraphStr, "\n")
 
@@ -1234,13 +1286,13 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 	if summary.Limits != nil && summary.Limits.CPU > 0 {
 		cpuSub = fmt.Sprintf("Limit: %.1f CPUs", summary.Limits.CPU)
 	} else {
-		headroom := 100.0 - summary.PeakCPUPercent
+		headroom := 100.0 - peakCPU
 		if headroom < 0 {
 			headroom = 0
 		}
 		cpuSub = fmt.Sprintf("Headroom: %.0f%%", headroom)
 	}
-	cpuTitleText := fmt.Sprintf("CPU Profile  •  Peak: %.1f%%  •  %s", summary.PeakCPUPercent, cpuSub)
+	cpuTitleText := fmt.Sprintf("CPU Profile  •  Peak: %.1f%%  •  %s", peakCPU, cpuSub)
 
 	var ramSub string
 	if summary.Limits != nil && summary.Limits.Memory > 0 {
@@ -1248,7 +1300,7 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 	} else {
 		ramSub = "Working Set"
 	}
-	ramTitleText := fmt.Sprintf("Memory Profile  •  Peak: %s  •  %s", formatBytes(summary.PeakRSSBytes), ramSub)
+	ramTitleText := fmt.Sprintf("Memory Profile  •  Peak: %s  •  %s", formatBytes(uint64(peakRAM)), ramSub)
 
 	cpuTitle := radarTitleStyle.Render(cpuTitleText)
 	ramTitle := radarTitleStyle.Render(ramTitleText)
@@ -1288,25 +1340,19 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 	}
 	out = append(out, cpuTime+strings.Repeat(" ", pad)+ramTime)
 
-	// Row 2: Network Profile and Disk Write Profile
-	dur := summary.DurationSec
-	if dur <= 0 {
-		dur = 60
-	}
+	// Row 2: Network Profile and Disk Write Profile from recorded samples
 	totNet := summary.TotalNetRx + summary.TotalNetTx
-	peakNetRate := float64(totNet) / float64(dur) * 3.0
+	peakNetRate := maxNetSample
 	if peakNetRate < 1024*1024 {
 		peakNetRate = 1024 * 1024
 	}
-	netPoints := generateHistoricalProfile(peakNetRate, graphWidth*2, "net")
 	netGraphStr := RenderBrailleAreaGraph(netPoints, graphWidth, 4, peakNetRate*1.2, lipgloss.Color("#A855F7"))
 	netGraphRows := strings.Split(netGraphStr, "\n")
 
-	peakDiskRate := float64(summary.TotalDiskWrite) / float64(dur) * 3.5
+	peakDiskRate := maxDiskSample
 	if peakDiskRate < 1024*1024 {
 		peakDiskRate = 1024 * 1024
 	}
-	diskPoints := generateHistoricalProfile(peakDiskRate, graphWidth*2, "disk")
 	diskGraphStr := RenderBrailleAreaGraph(diskPoints, graphWidth, 4, peakDiskRate*1.2, lipgloss.Color("#F59E0B"))
 	diskGraphRows := strings.Split(diskGraphStr, "\n")
 
@@ -1323,8 +1369,8 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 		"   0B ┤",
 	}
 
-	netTitleText := fmt.Sprintf("Network Profile  •  Peak: %s/s  •  Total: %s", formatBytes(uint64(peakNetRate)), formatBytes(totNet))
-	diskTitleText := fmt.Sprintf("Disk Profile  •  Peak: %s/s  •  Total: %s", formatBytes(uint64(peakDiskRate)), formatBytes(summary.TotalDiskWrite))
+	netTitleText := fmt.Sprintf("Network Profile  •  Peak: %s/s  •  Total: %s", formatBytes(uint64(maxNetSample)), formatBytes(totNet))
+	diskTitleText := fmt.Sprintf("Disk Profile  •  Peak: %s/s  •  Total: %s", formatBytes(uint64(maxDiskSample)), formatBytes(summary.TotalDiskWrite))
 
 	netTitle := radarTitleStyle.Render(netTitleText)
 	diskTitle := radarTitleStyle.Render(diskTitleText)
@@ -1355,136 +1401,6 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 	out = append(out, netTime+strings.Repeat(" ", pad)+diskTime)
 
 	return out
-}
-
-// generateHistoricalProfile synthesizes a smooth representative continuous metric profile
-// from aggregate peak metrics over a normalized sample count.
-func generateHistoricalProfile(peak float64, count int, profileType string) []float64 {
-	if count <= 0 {
-		count = 30
-	}
-	if count <= 1 {
-		return []float64{peak}
-	}
-	if peak <= 0 {
-		return make([]float64, count)
-	}
-	pts := make([]float64, count)
-	for i := 0; i < count; i++ {
-		progress := float64(i) / float64(count-1)
-		var factor float64
-		switch profileType {
-		case "cpu":
-			switch {
-			case progress < 0.10:
-				// Phase 1: Runner setup / checkout (gentle warmup from 15% to 35%)
-				p := progress / 0.10
-				factor = 0.15 + 0.20*p + 0.05*math.Sin(p*math.Pi*2)
-			case progress < 0.45:
-				// Phase 2: Compilation & build spike (rises to 90-100% peak with compiler burst harmonics)
-				p := (progress - 0.10) / 0.35
-				burst := 0.18*math.Sin(p*math.Pi*5) + 0.08*math.Cos(p*math.Pi*3)
-				factor = 0.45 + 0.45*math.Sin(p*math.Pi*0.5) + burst
-			case progress < 0.55:
-				// Phase 3: Transition / test harness spawn (trough down to ~50-60%)
-				p := (progress - 0.45) / 0.10
-				factor = 0.70 - 0.20*math.Sin(p*math.Pi)
-			case progress < 0.85:
-				// Phase 4: Parallel test execution (sustained high activity with harmonic wave, reaches peak)
-				p := (progress - 0.55) / 0.30
-				osc := 0.14*math.Sin(p*math.Pi*6) + 0.06*math.Sin(p*math.Pi*11)
-				factor = 0.80 + 0.15*math.Sin(p*math.Pi) + osc
-			default:
-				// Phase 5: Artifact packaging & teardown (cooldown down to 15%)
-				p := (progress - 0.85) / 0.15
-				factor = 0.65*(1.0-p) + 0.15
-			}
-			if factor > 1.0 {
-				factor = 1.0
-			}
-			if factor < 0.10 {
-				factor = 0.10
-			}
-		case "mem":
-			switch {
-			case progress < 0.15:
-				// Phase 1: Runtime bootstrapping
-				p := progress / 0.15
-				factor = 0.20 + 0.15*p
-			case progress < 0.50:
-				// Phase 2: Build caching & memory growth step
-				p := (progress - 0.15) / 0.35
-				factor = 0.35 + 0.40*(1.0-math.Exp(-2.5*p)) + 0.03*math.Sin(p*math.Pi*3)
-			case progress < 0.85:
-				// Phase 3: Test fixtures & working set plateau
-				p := (progress - 0.50) / 0.35
-				factor = 0.75 + 0.23*(1.0-math.Exp(-3.0*p)) + 0.02*math.Sin(p*math.Pi*4)
-			default:
-				// Phase 4: Teardown & cleanup
-				p := (progress - 0.85) / 0.15
-				factor = 0.98 - 0.18*p
-			}
-			if factor > 1.0 {
-				factor = 1.0
-			}
-			if factor < 0.15 {
-				factor = 0.15
-			}
-		case "net":
-			switch {
-			case progress < 0.15:
-				// Phase 1: Repo clone & container pull spike
-				p := progress / 0.15
-				factor = 0.25 + 0.70*math.Sin(p*math.Pi)
-			case progress < 0.45:
-				// Phase 2: Dependency downloads (bursts)
-				p := (progress - 0.15) / 0.30
-				burst := 0.22*math.Sin(p*math.Pi*6) + 0.08*math.Cos(p*math.Pi*2)
-				factor = 0.55 + burst
-			case progress < 0.85:
-				// Phase 3: Build & test (low network traffic)
-				factor = 0.08 + 0.05*math.Sin(progress*math.Pi*4)
-			default:
-				// Phase 4: Artifact upload & release publish burst
-				p := (progress - 0.85) / 0.15
-				factor = 0.20 + 0.75*math.Sin(p*math.Pi)
-			}
-			if factor > 1.0 {
-				factor = 1.0
-			}
-			if factor < 0.05 {
-				factor = 0.05
-			}
-		case "disk":
-			switch {
-			case progress < 0.15:
-				// Phase 1: Archive extraction & checkout writes
-				p := progress / 0.15
-				factor = 0.25 + 0.35*math.Sin(p*math.Pi)
-			case progress < 0.50:
-				// Phase 2: Compiler cache writes & binary generation (heavy bursts)
-				p := (progress - 0.15) / 0.35
-				burst := 0.22*math.Sin(p*math.Pi*7) + 0.10*math.Cos(p*math.Pi*3)
-				factor = 0.60 + 0.30*math.Sin(p*math.Pi*0.5) + burst
-			case progress < 0.85:
-				// Phase 3: Test runner logs & test sqlite db writes
-				p := (progress - 0.50) / 0.35
-				factor = 0.35 + 0.15*math.Sin(p*math.Pi*4)
-			default:
-				// Phase 4: Compression / packaging tarballs
-				p := (progress - 0.85) / 0.15
-				factor = 0.40 + 0.55*math.Sin(p*math.Pi)
-			}
-			if factor > 1.0 {
-				factor = 1.0
-			}
-			if factor < 0.05 {
-				factor = 0.05
-			}
-		}
-		pts[i] = peak * factor
-	}
-	return pts
 }
 
 func (tw *TelemetryWidget) viewHistoricalCompact(width int) string {

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   LayoutDashboard,
   Server,
@@ -59,6 +59,47 @@ export default function App() {
   const [serviceActionLoading, setServiceActionLoading] = useState(false);
   const [showStopModal, setShowStopModal] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stopDaemonBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stopCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasMobileNavOpenRef = useRef(false);
+  const wasStopModalOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (mobileNavOpen) {
+      wasMobileNavOpenRef.current = true;
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setMobileNavOpen(false);
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }
+    if (wasMobileNavOpenRef.current) {
+      wasMobileNavOpenRef.current = false;
+      mobileMenuBtnRef.current?.focus();
+    }
+  }, [mobileNavOpen]);
+
+  useEffect(() => {
+    if (showStopModal) {
+      wasStopModalOpenRef.current = true;
+      stopCancelBtnRef.current?.focus();
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setShowStopModal(false);
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }
+    if (wasStopModalOpenRef.current) {
+      wasStopModalOpenRef.current = false;
+      stopDaemonBtnRef.current?.focus();
+    }
+  }, [showStopModal]);
 
   const totalRunners = runners.length || status?.total_runners || 0;
   const activeJobsCount = Math.max(
@@ -333,6 +374,7 @@ export default function App() {
             </div>
 
             <Button
+              ref={stopDaemonBtnRef}
               variant="outline"
               size="sm"
               onClick={() => {
@@ -359,6 +401,7 @@ export default function App() {
         <header className="h-14 flex items-center justify-between px-6 border-b border-geist-hairline bg-geist-surface/50 backdrop-blur select-none">
           <div className="flex items-center gap-3">
             <button
+              ref={mobileMenuBtnRef}
               type="button"
               onClick={() => setMobileNavOpen(true)}
               className="md:hidden text-geist-secondary hover:text-white p-1 rounded hover:bg-geist-hover cursor-pointer"
@@ -496,7 +539,10 @@ export default function App() {
 
       {/* Stop Daemon Confirmation Modal */}
       {showStopModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setShowStopModal(false)}
+        >
           <div
             role="dialog"
             aria-modal="true"
@@ -515,6 +561,7 @@ export default function App() {
             </p>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-geist-hairline">
               <Button
+                ref={stopCancelBtnRef}
                 variant="outline"
                 size="sm"
                 onClick={() => setShowStopModal(false)}

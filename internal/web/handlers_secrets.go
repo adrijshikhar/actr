@@ -6,8 +6,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/vault"
 )
+
+// ErrUnsupportedSecretScope is returned when a SecretManager rejects a non-global scope.
+var ErrUnsupportedSecretScope = errors.New("only global secret scope is supported")
 
 type setSecretRequest struct {
 	Key   string `json:"key"`
@@ -43,7 +47,8 @@ func (s *Server) handleSecretsList(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, vault.ErrReadOnlyVault) {
 			secrets = []vault.SecretMetadata{}
 		} else {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			logger.Error("web: failed to list secrets", "error", err)
+			writeJSONError(w, http.StatusInternalServerError, "failed to list secrets")
 			return
 		}
 	}
@@ -86,7 +91,12 @@ func (s *Server) handleSecretSet(w http.ResponseWriter, r *http.Request) {
 	req.Scope = strings.TrimSpace(req.Scope)
 
 	if err := s.cfg.SecretManager.SetSecret(r.Context(), req.Key, req.Value, req.Scope); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		if errors.Is(err, ErrUnsupportedSecretScope) {
+			writeJSONError(w, http.StatusBadRequest, ErrUnsupportedSecretScope.Error())
+			return
+		}
+		logger.Error("web: failed to save secret", "key", req.Key, "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to save secret")
 		return
 	}
 
@@ -122,7 +132,8 @@ func (s *Server) handleSecretDelete(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "secret not found")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		logger.Error("web: failed to delete secret", "key", key, "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to delete secret")
 		return
 	}
 

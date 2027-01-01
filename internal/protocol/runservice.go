@@ -561,13 +561,7 @@ func findInContextOrMap(obj any, key string) any {
 	return nil
 }
 
-// UnmarshalJSON unmarshals a JobSpecification from either direct format or GitHub Actions AgentJobRequestMessage format.
-func (j *JobSpecification) UnmarshalJSON(data []byte) error {
-	var raw rawJobSpec
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-
+func applyJobIdentity(j *JobSpecification, raw *rawJobSpec) {
 	j.JobID = raw.JobID
 	if j.JobID == "" {
 		j.JobID = raw.JobIDAlt
@@ -603,7 +597,9 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 			j.PlanID = raw.Plan.ID
 		}
 	}
+}
 
+func applyVariablesAndSecrets(j *JobSpecification, raw *rawJobSpec) {
 	j.ContextData = raw.ContextData
 
 	envVars := extractEnvironmentVariables(raw.EnvironmentVariables)
@@ -669,118 +665,6 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 		}
 	}
 
-	if len(raw.Steps) > 0 {
-		steps := make([]JobStep, 0, len(raw.Steps))
-		for _, s := range raw.Steps {
-			stepID := s.ID
-
-			displayName := extractASTString(s.DisplayName)
-			if displayName == "" {
-				displayName = extractASTString(s.DisplayNameToken)
-			}
-			stepName := displayName
-			if stepName == "" {
-				stepName = extractASTString(s.Name)
-			}
-			if stepName == "" {
-				stepName = s.ContextName
-			}
-			if stepName == "" {
-				stepName = stepID
-			}
-
-			stepInputs := extractASTMap(s.Inputs)
-			stepEnv := extractASTMap(s.Environment)
-
-			stepType := s.Type
-			if stepType == "" && s.Reference != nil && s.Reference.Type != "" {
-				if s.Reference.Type == "repository" {
-					stepType = "uses"
-				} else {
-					stepType = s.Reference.Type
-				}
-			}
-
-			// The inputs of an action belong to the action, also when one is named script or run.
-			hasRefAction := s.Reference != nil && (s.Reference.Type == "repository" || (s.Reference.Type != "script" && s.Reference.Name != ""))
-			usesAction := hasRefAction || (stepInputs != nil && stepInputs["uses"] != "")
-
-			script := extractASTString(s.Script)
-			if script == "" && stepInputs != nil && !usesAction {
-				if v, ok := stepInputs["script"]; ok && v != "" {
-					script = v
-				} else if v, ok := stepInputs["run"]; ok && v != "" {
-					script = v
-				}
-			}
-
-			workDir := extractASTString(s.WorkingDirectory)
-			if workDir == "" && stepInputs != nil && !usesAction {
-				if v, ok := stepInputs["workingDirectory"]; ok && v != "" {
-					workDir = v
-				} else if v, ok := stepInputs["working-directory"]; ok && v != "" {
-					workDir = v
-				}
-			}
-
-			if stepType == "" || stepType == "repository" {
-				if script != "" {
-					stepType = "script"
-				} else if s.Reference != nil && (strings.HasPrefix(s.Reference.Name, "actions/") || strings.Contains(s.Reference.Name, "@") || s.Reference.Type == "repository") {
-					stepType = "uses"
-				} else if stepInputs != nil && stepInputs["uses"] != "" {
-					stepType = "uses"
-				}
-			}
-
-			var ref *StepReference
-			if hasRefAction {
-				refVersion := s.Reference.Version
-				refValue := s.Reference.Ref
-				if refValue == "" && refVersion != "" {
-					refValue = refVersion
-				} else if refVersion == "" && refValue != "" {
-					refVersion = refValue
-				}
-				ref = &StepReference{
-					ID:      s.Reference.ID,
-					Name:    s.Reference.Name,
-					Version: refVersion,
-					Ref:     refValue,
-					Type:    s.Reference.Type,
-					Path:    s.Reference.Path,
-				}
-			}
-
-			condStr := extractConditionString(s.Condition)
-			if condStr == "" {
-				condStr = extractConditionString(s.ConditionAlt)
-			}
-			if condStr == "" {
-				condStr = extractConditionString(s.If)
-			}
-			if condStr == "" {
-				condStr = extractConditionString(s.IfAlt)
-			}
-			if condStr == "" {
-				condStr = "success()"
-			}
-
-			steps = append(steps, JobStep{
-				ID:               stepID,
-				Name:             stepName,
-				Type:             stepType,
-				Script:           script,
-				WorkingDirectory: workDir,
-				Environment:      stepEnv,
-				Inputs:           stepInputs,
-				Reference:        ref,
-				Condition:        condStr,
-			})
-		}
-		j.Steps = steps
-	}
-
 	// Fallback plan ID from variables
 	if j.PlanID == "" && len(j.Variables) > 0 {
 		for _, varKey := range []string{"system.planId", "system.orchestrationId"} {
@@ -790,8 +674,124 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+}
 
-	// Extract Endpoints and JobToken from top-level Endpoints and Resources.Endpoints
+func parseJobSteps(rawSteps []rawStep) []JobStep {
+	if len(rawSteps) == 0 {
+		return nil
+	}
+	steps := make([]JobStep, 0, len(rawSteps))
+	for _, s := range rawSteps {
+		stepID := s.ID
+
+		displayName := extractASTString(s.DisplayName)
+		if displayName == "" {
+			displayName = extractASTString(s.DisplayNameToken)
+		}
+		stepName := displayName
+		if stepName == "" {
+			stepName = extractASTString(s.Name)
+		}
+		if stepName == "" {
+			stepName = s.ContextName
+		}
+		if stepName == "" {
+			stepName = stepID
+		}
+
+		stepInputs := extractASTMap(s.Inputs)
+		stepEnv := extractASTMap(s.Environment)
+
+		stepType := s.Type
+		if stepType == "" && s.Reference != nil && s.Reference.Type != "" {
+			if s.Reference.Type == "repository" {
+				stepType = "uses"
+			} else {
+				stepType = s.Reference.Type
+			}
+		}
+
+		// The inputs of an action belong to the action, also when one is named script or run.
+		hasRefAction := s.Reference != nil && (s.Reference.Type == "repository" || (s.Reference.Type != "script" && s.Reference.Name != ""))
+		usesAction := hasRefAction || (stepInputs != nil && stepInputs["uses"] != "")
+
+		script := extractASTString(s.Script)
+		if script == "" && stepInputs != nil && !usesAction {
+			if v, ok := stepInputs["script"]; ok && v != "" {
+				script = v
+			} else if v, ok := stepInputs["run"]; ok && v != "" {
+				script = v
+			}
+		}
+
+		workDir := extractASTString(s.WorkingDirectory)
+		if workDir == "" && stepInputs != nil && !usesAction {
+			if v, ok := stepInputs["workingDirectory"]; ok && v != "" {
+				workDir = v
+			} else if v, ok := stepInputs["working-directory"]; ok && v != "" {
+				workDir = v
+			}
+		}
+
+		if stepType == "" || stepType == "repository" {
+			if script != "" {
+				stepType = "script"
+			} else if s.Reference != nil && (strings.HasPrefix(s.Reference.Name, "actions/") || strings.Contains(s.Reference.Name, "@") || s.Reference.Type == "repository") {
+				stepType = "uses"
+			} else if stepInputs != nil && stepInputs["uses"] != "" {
+				stepType = "uses"
+			}
+		}
+
+		var ref *StepReference
+		if hasRefAction {
+			refVersion := s.Reference.Version
+			refValue := s.Reference.Ref
+			if refValue == "" && refVersion != "" {
+				refValue = refVersion
+			} else if refVersion == "" && refValue != "" {
+				refVersion = refValue
+			}
+			ref = &StepReference{
+				ID:      s.Reference.ID,
+				Name:    s.Reference.Name,
+				Version: refVersion,
+				Ref:     refValue,
+				Type:    s.Reference.Type,
+				Path:    s.Reference.Path,
+			}
+		}
+
+		condStr := extractConditionString(s.Condition)
+		if condStr == "" {
+			condStr = extractConditionString(s.ConditionAlt)
+		}
+		if condStr == "" {
+			condStr = extractConditionString(s.If)
+		}
+		if condStr == "" {
+			condStr = extractConditionString(s.IfAlt)
+		}
+		if condStr == "" {
+			condStr = "success()"
+		}
+
+		steps = append(steps, JobStep{
+			ID:               stepID,
+			Name:             stepName,
+			Type:             stepType,
+			Script:           script,
+			WorkingDirectory: workDir,
+			Environment:      stepEnv,
+			Inputs:           stepInputs,
+			Reference:        ref,
+			Condition:        condStr,
+		})
+	}
+	return steps
+}
+
+func applyEndpointsAndToken(j *JobSpecification, raw *rawJobSpec) {
 	seenEndpoints := make(map[string]bool)
 	appendRawEndpoints := func(endpoints []rawEndpoint) {
 		for _, ep := range endpoints {
@@ -840,8 +840,9 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+}
 
-	// Extract container configuration
+func extractJobContainer(raw *rawJobSpec) *JobContainer {
 	if raw.Resources != nil && len(raw.Resources.Containers) > 0 {
 		var target *rawContainer
 		for i := range raw.Resources.Containers {
@@ -853,22 +854,42 @@ func (j *JobSpecification) UnmarshalJSON(data []byte) error {
 		if target == nil {
 			target = &raw.Resources.Containers[0]
 		}
-		j.Container = parseRawContainer(target)
+		if c := parseRawContainer(target); c != nil {
+			return c
+		}
 	}
 
-	if j.Container == nil && raw.Container != nil {
-		j.Container = parseContainerFromAny(raw.Container)
+	if raw.Container != nil {
+		if c := parseContainerFromAny(raw.Container); c != nil {
+			return c
+		}
 	}
 
-	if j.Container == nil && raw.ContextData != nil {
+	if raw.ContextData != nil {
 		jobVal := findInContextOrMap(raw.ContextData, "job")
 		if jobVal != nil {
 			containerVal := findInContextOrMap(jobVal, "container")
 			if containerVal != nil {
-				j.Container = parseContainerFromAny(containerVal)
+				return parseContainerFromAny(containerVal)
 			}
 		}
 	}
+
+	return nil
+}
+
+// UnmarshalJSON unmarshals a JobSpecification from either direct format or GitHub Actions AgentJobRequestMessage format.
+func (j *JobSpecification) UnmarshalJSON(data []byte) error {
+	var raw rawJobSpec
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	applyJobIdentity(j, &raw)
+	applyVariablesAndSecrets(j, &raw)
+	j.Steps = parseJobSteps(raw.Steps)
+	applyEndpointsAndToken(j, &raw)
+	j.Container = extractJobContainer(&raw)
 
 	return nil
 }
@@ -1019,8 +1040,7 @@ func NewRunServiceClient(client *http.Client) *RunServiceClient {
 	return &RunServiceClient{client: client}
 }
 
-// AcquireJob requests and claims a job from the Run Service using the runnerRequestID.
-func (c *RunServiceClient) AcquireJob(ctx context.Context, runServiceURL, runnerRequestID, billingOwnerID, token string) (*JobSpecification, error) {
+func (c *RunServiceClient) postJSON(ctx context.Context, action, runServiceURL, endpointPath, token string, payload any, maxRespBytes int64) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1031,31 +1051,20 @@ func (c *RunServiceClient) AcquireJob(ctx context.Context, runServiceURL, runner
 	if _, err := validateRemoteURL(cleanURL); err != nil {
 		return nil, fmt.Errorf("invalid run service URL: %w", err)
 	}
-	if strings.TrimSpace(runnerRequestID) == "" {
-		return nil, errors.New("empty runner request ID")
-	}
 
-	reqURL, err := url.Parse(cleanURL + "/acquirejob")
+	reqURL, err := url.Parse(cleanURL + endpointPath)
 	if err != nil {
 		return nil, fmt.Errorf("parse run service URL: %w", err)
 	}
 
-	reqPayload := struct {
-		JobMessageID   string `json:"jobMessageId"`
-		BillingOwnerID string `json:"billingOwnerId"`
-	}{
-		JobMessageID:   runnerRequestID,
-		BillingOwnerID: billingOwnerID,
-	}
-
-	jsonBytes, err := json.Marshal(reqPayload)
+	jsonBytes, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("marshal acquire payload: %w", err)
+		return nil, fmt.Errorf("marshal %s payload: %w", action, err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), bytes.NewReader(jsonBytes))
 	if err != nil {
-		return nil, fmt.Errorf("create acquire request: %w", err)
+		return nil, fmt.Errorf("create %s request: %w", action, err)
 	}
 
 	if token != "" {
@@ -1069,21 +1078,43 @@ func (c *RunServiceClient) AcquireJob(ctx context.Context, runServiceURL, runner
 		if c.client != nil && ctx.Err() == nil {
 			c.client.CloseIdleConnections()
 		}
-		return nil, fmt.Errorf("execute acquire request: %w", err)
+		return nil, fmt.Errorf("execute %s request: %w", action, err)
 	}
 	defer drainAndClose(resp.Body)
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
 	if err != nil {
-		return nil, fmt.Errorf("read acquire response: %w", err)
+		return nil, fmt.Errorf("read %s response: %w", action, err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &HTTPStatusError{
-			Action:     "acquire job",
+			Action:     action + " job",
 			StatusCode: resp.StatusCode,
 			Body:       string(bodyBytes),
 		}
+	}
+
+	return bodyBytes, nil
+}
+
+// AcquireJob requests and claims a job from the Run Service using the runnerRequestID.
+func (c *RunServiceClient) AcquireJob(ctx context.Context, runServiceURL, runnerRequestID, billingOwnerID, token string) (*JobSpecification, error) {
+	if strings.TrimSpace(runnerRequestID) == "" {
+		return nil, errors.New("empty runner request ID")
+	}
+
+	reqPayload := struct {
+		JobMessageID   string `json:"jobMessageId"`
+		BillingOwnerID string `json:"billingOwnerId"`
+	}{
+		JobMessageID:   runnerRequestID,
+		BillingOwnerID: billingOwnerID,
+	}
+
+	bodyBytes, err := c.postJSON(ctx, "acquire", runServiceURL, "/acquirejob", token, reqPayload, 10<<20)
+	if err != nil {
+		return nil, err
 	}
 
 	return ParseAcquiredJob(bodyBytes)
@@ -1101,26 +1132,11 @@ func ParseAcquiredJob(data []byte) (*JobSpecification, error) {
 // RenewJob renews the lock on an active job with the Run Service.
 // Returns the time until which the job is locked.
 func (c *RunServiceClient) RenewJob(ctx context.Context, runServiceURL, planID, jobID, token string) (time.Time, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cleanURL := strings.TrimRight(strings.TrimSpace(runServiceURL), "/")
-	if cleanURL == "" {
-		return time.Time{}, errors.New("empty run service URL")
-	}
-	if _, err := validateRemoteURL(cleanURL); err != nil {
-		return time.Time{}, fmt.Errorf("invalid run service URL: %w", err)
-	}
 	if strings.TrimSpace(planID) == "" {
 		return time.Time{}, errors.New("empty plan ID")
 	}
 	if strings.TrimSpace(jobID) == "" {
 		return time.Time{}, errors.New("empty job ID")
-	}
-
-	reqURL, err := url.Parse(cleanURL + "/renewjob")
-	if err != nil {
-		return time.Time{}, fmt.Errorf("parse run service URL: %w", err)
 	}
 
 	reqPayload := struct {
@@ -1131,42 +1147,9 @@ func (c *RunServiceClient) RenewJob(ctx context.Context, runServiceURL, planID, 
 		JobID:  jobID,
 	}
 
-	jsonBytes, err := json.Marshal(reqPayload)
+	bodyBytes, err := c.postJSON(ctx, "renew", runServiceURL, "/renewjob", token, reqPayload, 1<<20)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("marshal renew payload: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), bytes.NewReader(jsonBytes))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("create renew request: %w", err)
-	}
-
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.client.Do(req) //nolint:bodyclose // drainAndClose drains and closes resp.Body
-	if err != nil {
-		if c.client != nil && ctx.Err() == nil {
-			c.client.CloseIdleConnections()
-		}
-		return time.Time{}, fmt.Errorf("execute renew request: %w", err)
-	}
-	defer drainAndClose(resp.Body)
-
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("read renew response: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return time.Time{}, &HTTPStatusError{
-			Action:     "renew job",
-			StatusCode: resp.StatusCode,
-			Body:       string(bodyBytes),
-		}
+		return time.Time{}, err
 	}
 
 	var renewResp struct {
@@ -1237,16 +1220,6 @@ func parseTimeValue(val any) (time.Time, error) {
 
 // CompleteJob reports job execution results and completion status to the Run Service.
 func (c *RunServiceClient) CompleteJob(ctx context.Context, runServiceURL, token string, req *CompleteJobRequest) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cleanURL := strings.TrimRight(strings.TrimSpace(runServiceURL), "/")
-	if cleanURL == "" {
-		return errors.New("empty run service URL")
-	}
-	if _, err := validateRemoteURL(cleanURL); err != nil {
-		return fmt.Errorf("invalid run service URL: %w", err)
-	}
 	if req == nil {
 		return errors.New("nil complete job request")
 	}
@@ -1260,44 +1233,6 @@ func (c *RunServiceClient) CompleteJob(ctx context.Context, runServiceURL, token
 		return errors.New("empty conclusion")
 	}
 
-	reqURL, err := url.Parse(cleanURL + "/completejob")
-	if err != nil {
-		return fmt.Errorf("parse run service URL: %w", err)
-	}
-
-	jsonBytes, err := json.Marshal(req)
-	if err != nil {
-		return fmt.Errorf("marshal complete payload: %w", err)
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), bytes.NewReader(jsonBytes))
-	if err != nil {
-		return fmt.Errorf("create complete request: %w", err)
-	}
-
-	if token != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+token)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-
-	resp, err := c.client.Do(httpReq) //nolint:bodyclose // drainAndClose drains and closes resp.Body
-	if err != nil {
-		if c.client != nil && ctx.Err() == nil {
-			c.client.CloseIdleConnections()
-		}
-		return fmt.Errorf("execute complete request: %w", err)
-	}
-	defer drainAndClose(resp.Body)
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return &HTTPStatusError{
-			Action:     "complete job",
-			StatusCode: resp.StatusCode,
-			Body:       string(bodyBytes),
-		}
-	}
-
-	return nil
+	_, err := c.postJSON(ctx, "complete", runServiceURL, "/completejob", token, req, 1<<20)
+	return err
 }

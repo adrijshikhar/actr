@@ -28,7 +28,7 @@ func TestServer_StatusEndpoint(t *testing.T) {
 		Port:    0, // random port
 	})
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/status", nil)
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -74,7 +74,7 @@ func TestServer_StatusEndpoint_QueuedAndActiveJobs(t *testing.T) {
 		RunnerProvider: mockProv,
 	})
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/status", nil)
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -153,7 +153,7 @@ func TestServer_SPAFallback(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+tc.path, nil)
 			srv.ServeHTTP(rec, req)
 
 			if rec.Code != tc.wantStatus {
@@ -169,7 +169,7 @@ func TestServer_SPAFallback(t *testing.T) {
 	// Test gzip compression negotiation
 	t.Run("gzip accept-encoding serves gzipped response", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
 		req.Header.Set("Accept-Encoding", "gzip, deflate")
 		srv.ServeHTTP(rec, req)
 
@@ -198,7 +198,7 @@ func TestServer_DevProxy(t *testing.T) {
 
 	// Non-API request should be proxied to devBackend
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/dashboard", nil)
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -213,7 +213,7 @@ func TestServer_DevProxy(t *testing.T) {
 
 	// API request should NOT be proxied
 	apiRec := httptest.NewRecorder()
-	apiReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	apiReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/status", nil)
 	srv.ServeHTTP(apiRec, apiReq)
 
 	if apiRec.Code != http.StatusOK {
@@ -413,7 +413,7 @@ func TestServer_Runners(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/runners", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runners", nil)
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -436,7 +436,7 @@ func TestServer_Runners(t *testing.T) {
 		Version: "v0.2.0",
 	})
 	recFallback := httptest.NewRecorder()
-	reqFallback := httptest.NewRequest(http.MethodGet, "/api/runners", nil)
+	reqFallback := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runners", nil)
 	srvFallback.ServeHTTP(recFallback, reqFallback)
 	if recFallback.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for fallback, got %d", recFallback.Code)
@@ -455,7 +455,7 @@ func TestServer_Runners(t *testing.T) {
 		RunnerProvider: errProv,
 	})
 	recErr := httptest.NewRecorder()
-	reqErr := httptest.NewRequest(http.MethodGet, "/api/runners", nil)
+	reqErr := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runners", nil)
 	srvErr.ServeHTTP(recErr, reqErr)
 	if recErr.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 error, got %d", recErr.Code)
@@ -487,7 +487,7 @@ func TestServer_Runners_AugmentFromRunStore(t *testing.T) {
 		RunStore:       mockStore,
 	})
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/runners", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runners", nil)
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -542,7 +542,7 @@ repos:
 		ConfigDir: multiDir,
 	})
 	recMulti := httptest.NewRecorder()
-	reqMulti := httptest.NewRequest(http.MethodGet, "/api/runners", nil)
+	reqMulti := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runners", nil)
 	srvMulti.ServeHTTP(recMulti, reqMulti)
 
 	if recMulti.Code != http.StatusOK {
@@ -573,7 +573,7 @@ repos:
 		ConfigDir: singleDir,
 	})
 	recSingle := httptest.NewRecorder()
-	reqSingle := httptest.NewRequest(http.MethodGet, "/api/runners", nil)
+	reqSingle := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runners", nil)
 	srvSingle.ServeHTTP(recSingle, reqSingle)
 
 	if recSingle.Code != http.StatusOK {
@@ -618,7 +618,7 @@ func TestServer_Runs_PaginationAndFilter(t *testing.T) {
 	// 1. Default pagination (limit=25, offset=0)
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -651,7 +651,7 @@ func TestServer_Runs_PaginationAndFilter(t *testing.T) {
 	// 2. Custom pagination (limit=10, offset=5)
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs?limit=10&offset=5", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs?limit=10&offset=5", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -678,7 +678,7 @@ func TestServer_Runs_PaginationAndFilter(t *testing.T) {
 	// 3. Clamping limits (limit=500 clamped to 100, limit=-5 clamped to 1, offset=-10 clamped to 0)
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs?limit=500&offset=-10", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs?limit=500&offset=-10", nil)
 		srv.ServeHTTP(rec, req)
 
 		var res struct {
@@ -697,7 +697,7 @@ func TestServer_Runs_PaginationAndFilter(t *testing.T) {
 	// 4. Filtering with repo, status, q
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs?repo=adrijshikhar/actr&status=success&q=Job%201", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs?repo=adrijshikhar/actr&status=success&q=Job%201", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -721,7 +721,7 @@ func TestServer_Runs_PaginationAndFilter(t *testing.T) {
 	{
 		srvNilStore := NewServer(ServerConfig{})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs", nil)
 		srvNilStore.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusServiceUnavailable {
@@ -735,7 +735,7 @@ func TestServer_Runs_PaginationAndFilter(t *testing.T) {
 			RunStore: &mockRunStore{getRunsErr: errors.New("db error")},
 		})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs", nil)
 		srvErrStore.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -786,7 +786,7 @@ func TestServer_RunDetail(t *testing.T) {
 	// 1. Success detail query
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-detail-123", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-detail-123", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -811,7 +811,7 @@ func TestServer_RunDetail(t *testing.T) {
 	// 2. Not found run returns 404
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/non-existent-id", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/non-existent-id", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusNotFound {
@@ -828,7 +828,7 @@ func TestServer_RunDetail(t *testing.T) {
 	{
 		srvNilStore := NewServer(ServerConfig{})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-123", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-123", nil)
 		srvNilStore.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusServiceUnavailable {
@@ -877,7 +877,7 @@ func TestServer_RunLogs_Masking(t *testing.T) {
 	// 1. Single step logs query (?step_id=step-1) with masking
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-mask-456/logs?step_id=step-1", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-mask-456/logs?step_id=step-1", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -904,7 +904,7 @@ func TestServer_RunLogs_Masking(t *testing.T) {
 	// 2. Aggregated logs across all steps (no step_id) with masking
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-mask-456/logs", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-mask-456/logs", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -933,7 +933,7 @@ func TestServer_RunLogs_Masking(t *testing.T) {
 		Masker:   nil,
 	})
 	recNoMask := httptest.NewRecorder()
-	reqNoMask := httptest.NewRequest(http.MethodGet, "/api/runs/run-mask-456/logs?step_id=step-1", nil)
+	reqNoMask := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-mask-456/logs?step_id=step-1", nil)
 	srvNoMask.ServeHTTP(recNoMask, reqNoMask)
 
 	var resNoMask struct {
@@ -948,7 +948,7 @@ func TestServer_RunLogs_Masking(t *testing.T) {
 	{
 		srvNilStore := NewServer(ServerConfig{})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-mask-456/logs", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-mask-456/logs", nil)
 		srvNilStore.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusServiceUnavailable {
@@ -959,13 +959,339 @@ func TestServer_RunLogs_Masking(t *testing.T) {
 	// 5. Non-existent run returns 404
 	{
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/non-existent-run-999/logs", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/non-existent-run-999/logs", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("expected 404 Not Found, got %d", rec.Code)
 		}
 	}
+}
+
+type mockTailRunStore struct {
+	*mockRunStore
+	fullCalls int
+	tailCalls []string
+}
+
+func (m *mockTailRunStore) GetStepLogs(ctx context.Context, runID, stepID string) ([]string, error) {
+	m.fullCalls++
+	return m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+}
+
+func (m *mockTailRunStore) GetStepLogsTail(ctx context.Context, runID, stepID string, maxLines int) ([]string, error) {
+	m.tailCalls = append(m.tailCalls, fmt.Sprintf("%s:%d", stepID, maxLines))
+	lines, err := m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+	if err != nil {
+		return nil, err
+	}
+	if maxLines > 0 && len(lines) > maxLines {
+		return lines[len(lines)-maxLines:], nil
+	}
+	return lines, nil
+}
+
+func TestServer_RunLogs_TailAndPagination(t *testing.T) {
+	steps := []*history.StepRecord{
+		{ID: "step-1", Number: 1, Name: "Step 1"},
+		{ID: "step-2", Number: 2, Name: "Step 2"},
+		{ID: "step-3", Number: 3, Name: "Step 3"},
+	}
+	run := &history.RunRecord{
+		ID:    "run-tail-1",
+		Steps: steps,
+	}
+	stepLogs := map[string][]string{
+		"step-1": {"s1-1", "s1-2"},
+		"step-2": {"s2-1", "s2-2", "s2-3"},
+		"step-3": {"s3-1", "s3-2", "s3-3", "s3-4"},
+	}
+
+	assertSliceEq := func(t *testing.T, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %v (len %d), want %v (len %d)", got, len(got), want, len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("index %d: got %q, want %q (full got=%v want=%v)", i, got[i], want[i], got, want)
+			}
+		}
+	}
+
+	t.Run("tailer stops early in last step without reading earlier steps", func(t *testing.T) {
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=3", nil)
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s3-2", "s3-3", "s3-4"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+		assertSliceEq(t, store.tailCalls, []string{"step-3:4"})
+	})
+
+	t.Run("tailer exact boundary probes earlier step for truncation", func(t *testing.T) {
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=4", nil)
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s3-1", "s3-2", "s3-3", "s3-4"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true when earlier step has lines")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+		assertSliceEq(t, store.tailCalls, []string{"step-3:5", "step-2:1"})
+	})
+
+	t.Run("tailer across steps without truncation", func(t *testing.T) {
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=10", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s1-1", "s1-2", "s2-1", "s2-2", "s2-3", "s3-1", "s3-2", "s3-3", "s3-4"})
+		if res.Truncated {
+			t.Fatalf("expected truncated=false")
+		}
+	})
+
+	t.Run("tailer empty earlier step does not falsely mark truncated", func(t *testing.T) {
+		emptyFirstSteps := []*history.StepRecord{
+			{ID: "step-0", Number: 0, Name: "Empty"},
+			{ID: "step-1", Number: 1, Name: "One"},
+		}
+		emptyRun := &history.RunRecord{ID: "run-empty-first", Steps: emptyFirstSteps}
+		store := &mockTailRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{emptyRun},
+				steps: map[string][]*history.StepRecord{"run-empty-first": emptyFirstSteps},
+				logs: map[string][]string{
+					"step-0": {},
+					"step-1": {"a", "b"},
+				},
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-empty-first/logs?tail=true&max_lines=2", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"a", "b"})
+		if res.Truncated {
+			t.Fatalf("expected truncated=false when earlier step is empty")
+		}
+	})
+
+	t.Run("fallback without StepLogsTailer returns tail in chronological order", func(t *testing.T) {
+		store := &mockRunStore{
+			runs:  []*history.RunRecord{run},
+			steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+			logs:  stepLogs,
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?tail=true&max_lines=5", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s2-3", "s3-1", "s3-2", "s3-3", "s3-4"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true")
+		}
+	})
+
+	t.Run("forward offset pagination remains unchanged when tail is omitted", func(t *testing.T) {
+		store := &mockRunStore{
+			runs:  []*history.RunRecord{run},
+			steps: map[string][]*history.StepRecord{"run-tail-1": steps},
+			logs:  stepLogs,
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-tail-1/logs?offset=1&max_lines=3", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s1-2", "s2-1", "s2-2"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true")
+		}
+	})
+}
+
+type mockRangeRunStore struct {
+	*mockRunStore
+	fullCalls  int
+	rangeCalls []string
+}
+
+func (m *mockRangeRunStore) GetStepLogs(ctx context.Context, runID, stepID string) ([]string, error) {
+	m.fullCalls++
+	return m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+}
+
+func (m *mockRangeRunStore) GetStepLogsRange(ctx context.Context, runID, stepID string, offset, limit int) ([]string, int, error) {
+	m.rangeCalls = append(m.rangeCalls, fmt.Sprintf("%s:%d:%d", stepID, offset, limit))
+	lines, err := m.mockRunStore.GetStepLogs(ctx, runID, stepID)
+	if err != nil {
+		return nil, 0, err
+	}
+	total := len(lines)
+	if offset >= total {
+		return []string{}, total, nil
+	}
+	end := total
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	return lines[offset:end], total, nil
+}
+
+func TestServer_RunLogs_RangePagination(t *testing.T) {
+	steps := []*history.StepRecord{
+		{ID: "step-1", Number: 1, Name: "Step 1"},
+		{ID: "step-2", Number: 2, Name: "Step 2"},
+		{ID: "step-3", Number: 3, Name: "Step 3"},
+	}
+	run := &history.RunRecord{ID: "run-range-1", Steps: steps}
+	stepLogs := map[string][]string{
+		"step-1": {"s1-1", "s1-2"},
+		"step-2": {"s2-1", "s2-2", "s2-3"},
+		"step-3": {"s3-1", "s3-2"},
+	}
+
+	assertSliceEq := func(t *testing.T, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %v (len %d), want %v (len %d)", got, len(got), want, len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("index %d: got %q, want %q", i, got[i], want[i])
+			}
+		}
+	}
+
+	t.Run("non-tail default uses StepLogsRanger with zero full reads", func(t *testing.T) {
+		store := &mockRangeRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{run},
+				steps: map[string][]*history.StepRecord{"run-range-1": steps},
+				logs:  stepLogs,
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-range-1/logs?offset=2&max_lines=3", nil)
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"s2-1", "s2-2", "s2-3"})
+		if !res.Truncated {
+			t.Fatalf("expected truncated=true when step-3 has lines")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+		assertSliceEq(t, store.rangeCalls, []string{"step-1:2:4", "step-2:0:4", "step-3:0:1"})
+	})
+
+	t.Run("ranger empty trailing step does not falsely mark truncated", func(t *testing.T) {
+		twoSteps := []*history.StepRecord{
+			{ID: "step-1", Number: 1, Name: "Step 1"},
+			{ID: "step-2", Number: 2, Name: "Empty"},
+		}
+		r := &history.RunRecord{ID: "run-range-empty", Steps: twoSteps}
+		store := &mockRangeRunStore{
+			mockRunStore: &mockRunStore{
+				runs:  []*history.RunRecord{r},
+				steps: map[string][]*history.StepRecord{"run-range-empty": twoSteps},
+				logs: map[string][]string{
+					"step-1": {"a", "b"},
+					"step-2": {},
+				},
+			},
+		}
+		srv := NewServer(ServerConfig{RunStore: store})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-range-empty/logs?max_lines=2", nil)
+		srv.ServeHTTP(rec, req)
+
+		var res LogsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal error: %v", err)
+		}
+		assertSliceEq(t, res.Logs, []string{"a", "b"})
+		if res.Truncated {
+			t.Fatalf("expected truncated=false when trailing step is empty")
+		}
+		if store.fullCalls != 0 {
+			t.Fatalf("expected 0 full GetStepLogs calls, got %d", store.fullCalls)
+		}
+	})
 }
 
 type mockEventSubscriber struct {
@@ -1204,7 +1530,7 @@ func TestServer_LogsStream_SSE(t *testing.T) {
 			EventSubscriber: nil,
 		})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-123/logs/stream", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-123/logs/stream", nil)
 		srvNil.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusServiceUnavailable {
@@ -1215,7 +1541,7 @@ func TestServer_LogsStream_SSE(t *testing.T) {
 	// 4. Non-flusher response writer returns 500
 	t.Run("non-flusher response writer returns 500", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-123/logs/stream", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-123/logs/stream", nil)
 		srv.ServeHTTP(nonFlusherResponseWriter{rec}, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1262,7 +1588,7 @@ func TestServer_MetricsEndpoints(t *testing.T) {
 	// 1. GET /api/metrics/current with MetricsProvider
 	t.Run("metrics current with provider", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/metrics/current", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/metrics/current", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1283,7 +1609,7 @@ func TestServer_MetricsEndpoints(t *testing.T) {
 			MetricsProvider: nil,
 		})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/metrics/current", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/metrics/current", nil)
 		srvFallback.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1357,7 +1683,7 @@ func TestServer_MetricsEndpoints(t *testing.T) {
 	// 4. GET /api/metrics/stream non-flusher returns 500
 	t.Run("metrics stream non-flusher returns 500", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/metrics/stream", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/metrics/stream", nil)
 		srv.ServeHTTP(nonFlusherResponseWriter{rec}, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1368,7 +1694,7 @@ func TestServer_MetricsEndpoints(t *testing.T) {
 	// 5. GET /api/runs/{id}/metrics with samples
 	t.Run("run metrics history with samples", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-metrics-1/metrics", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-metrics-1/metrics", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1389,7 +1715,7 @@ func TestServer_MetricsEndpoints(t *testing.T) {
 	// 6. GET /api/runs/{id}/metrics empty samples returns []
 	t.Run("run metrics history empty returns []", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-empty/metrics", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-empty/metrics", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1407,7 +1733,7 @@ func TestServer_MetricsEndpoints(t *testing.T) {
 			RunStore: nil,
 		})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs/run-1/metrics", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/runs/run-1/metrics", nil)
 		srvNilStore.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusServiceUnavailable {
@@ -1524,7 +1850,7 @@ func TestServer_Secrets(t *testing.T) {
 
 		// GET /api/secrets
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/secrets", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/secrets", nil)
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("GET /api/secrets expected 503, got %d", rec.Code)
@@ -1532,7 +1858,7 @@ func TestServer_Secrets(t *testing.T) {
 
 		// POST /api/secrets
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(`{"key":"A","value":"B"}`))
+		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(`{"key":"A","value":"B"}`))
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("POST /api/secrets expected 503, got %d", rec.Code)
@@ -1540,7 +1866,7 @@ func TestServer_Secrets(t *testing.T) {
 
 		// DELETE /api/secrets/{key}
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodDelete, "/api/secrets/A", nil)
+		req = httptest.NewRequest(http.MethodDelete, "http://127.0.0.1/api/secrets/A", nil)
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("DELETE /api/secrets expected 503, got %d", rec.Code)
@@ -1553,7 +1879,7 @@ func TestServer_Secrets(t *testing.T) {
 		srv := NewServer(ServerConfig{SecretManager: sm})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/secrets", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/secrets", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1572,7 +1898,7 @@ func TestServer_Secrets(t *testing.T) {
 
 		payload := `{"key": "GH_TOKEN", "value": "ghp_super_secret_value", "scope": "repo"}`
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(payload))
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(payload))
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusCreated {
@@ -1616,7 +1942,7 @@ func TestServer_Secrets(t *testing.T) {
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
 				rec := httptest.NewRecorder()
-				req := httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(tc.body))
+				req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(tc.body))
 				srv.ServeHTTP(rec, req)
 
 				if rec.Code != http.StatusBadRequest {
@@ -1633,7 +1959,7 @@ func TestServer_Secrets(t *testing.T) {
 		srv := NewServer(ServerConfig{SecretManager: sm})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(`{"key":"A","value":"B"}`))
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(`{"key":"A","value":"B"}`))
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1649,7 +1975,7 @@ func TestServer_Secrets(t *testing.T) {
 		largeVal := strings.Repeat("A", (1<<20)+1024)
 		payload := fmt.Sprintf(`{"key": "LARGE_SECRET", "value": %q}`, largeVal)
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(payload))
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(payload))
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusBadRequest {
@@ -1665,7 +1991,7 @@ func TestServer_Secrets(t *testing.T) {
 
 		payload := `{"key": "NEW_TOKEN", "value": "dyn_secret_token_12345"}`
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(payload))
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(payload))
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusCreated {
@@ -1685,7 +2011,7 @@ func TestServer_Secrets(t *testing.T) {
 		srv := NewServer(ServerConfig{SecretManager: sm})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/secrets", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/secrets", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1719,7 +2045,7 @@ func TestServer_Secrets(t *testing.T) {
 		srv := NewServer(ServerConfig{SecretManager: sm})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/secrets", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/secrets", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1734,7 +2060,7 @@ func TestServer_Secrets(t *testing.T) {
 		srv := NewServer(ServerConfig{SecretManager: sm})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodDelete, "/api/secrets/TO_DELETE", nil)
+		req := httptest.NewRequest(http.MethodDelete, "http://127.0.0.1/api/secrets/TO_DELETE", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1758,7 +2084,7 @@ func TestServer_Secrets(t *testing.T) {
 		srv := NewServer(ServerConfig{SecretManager: sm})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodDelete, "/api/secrets/NON_EXISTENT", nil)
+		req := httptest.NewRequest(http.MethodDelete, "http://127.0.0.1/api/secrets/NON_EXISTENT", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusNotFound {
@@ -1774,7 +2100,7 @@ func TestServer_Secrets(t *testing.T) {
 		srv := NewServer(ServerConfig{SecretManager: sm})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodDelete, "/api/secrets/EXISTS", nil)
+		req := httptest.NewRequest(http.MethodDelete, "http://127.0.0.1/api/secrets/EXISTS", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1790,7 +2116,7 @@ func TestServer_Service(t *testing.T) {
 		srv := NewServer(ServerConfig{DaemonController: ctrl})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/service", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/service", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1811,7 +2137,7 @@ func TestServer_Service(t *testing.T) {
 		srv := NewServer(ServerConfig{DaemonController: ctrl})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/service", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/service", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1832,7 +2158,7 @@ func TestServer_Service(t *testing.T) {
 		srv := NewServer(ServerConfig{DaemonController: ctrl})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/service", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/service", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1846,7 +2172,7 @@ func TestServer_Service(t *testing.T) {
 		srv := NewServer(ServerConfig{DaemonController: ctrl})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/start", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1870,7 +2196,7 @@ func TestServer_Service(t *testing.T) {
 		srv := NewServer(ServerConfig{DaemonController: ctrl})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/start", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1884,7 +2210,7 @@ func TestServer_Service(t *testing.T) {
 		srv := NewServer(ServerConfig{DaemonController: ctrl})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/stop", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
@@ -1908,7 +2234,7 @@ func TestServer_Service(t *testing.T) {
 		srv := NewServer(ServerConfig{DaemonController: ctrl})
 
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/stop", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusInternalServerError {
@@ -1922,7 +2248,7 @@ func TestServer_Service(t *testing.T) {
 
 		// GET /api/service executes service.Status()
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/service", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/service", nil)
 		srv.ServeHTTP(rec, req)
 
 		// Must return either 200 OK with status string or 500 on unsupported platform (never 404 API endpoint not found)
@@ -1941,7 +2267,7 @@ func TestServer_Service(t *testing.T) {
 
 		// POST /api/service/start executes service.Start()
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/api/service/start", nil)
+		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
 			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -1949,7 +2275,7 @@ func TestServer_Service(t *testing.T) {
 
 		// POST /api/service/stop executes service.Stop()
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/api/service/stop", nil)
+		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK && rec.Code != http.StatusInternalServerError {
 			t.Fatalf("expected 200 or 500, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -1978,7 +2304,7 @@ func TestServer_CrossOriginProtection(t *testing.T) {
 
 	t.Run("external origin blocked with 403", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/stop", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		req.Header.Set("Origin", "https://malicious-website.com")
 		srv.ServeHTTP(rec, req)
 
@@ -1989,7 +2315,7 @@ func TestServer_CrossOriginProtection(t *testing.T) {
 
 	t.Run("cross-site fetch site blocked with 403", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/start", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
 		srv.ServeHTTP(rec, req)
 
@@ -2000,7 +2326,7 @@ func TestServer_CrossOriginProtection(t *testing.T) {
 
 	t.Run("local 127.0.0.1 origin allowed", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/start", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		req.Host = "127.0.0.1:18490"
 		req.Header.Set("Origin", "http://127.0.0.1:18490")
 		srv.ServeHTTP(rec, req)
@@ -2012,7 +2338,7 @@ func TestServer_CrossOriginProtection(t *testing.T) {
 
 	t.Run("localhost origin allowed", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/service/stop", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		req.Host = "localhost:5174"
 		req.Header.Set("Origin", "http://localhost:5174")
 		srv.ServeHTTP(rec, req)
@@ -2030,7 +2356,7 @@ func TestServer_BlocksDNSRebindingAndCrossPortOriginCSRF(t *testing.T) {
 	})
 
 	// DNS rebinding Host attack
-	req := httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(`{"key":"K","value":"V"}`))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(`{"key":"K","value":"V"}`))
 	req.Host = "evil.com:18490"
 	req.Header.Set("Origin", "http://evil.com:18490")
 	req.Header.Set("Content-Type", "application/json")
@@ -2041,7 +2367,7 @@ func TestServer_BlocksDNSRebindingAndCrossPortOriginCSRF(t *testing.T) {
 	}
 
 	// Cross-port local Origin attack
-	req2 := httptest.NewRequest(http.MethodPost, "/api/secrets", strings.NewReader(`{"key":"K","value":"V"}`))
+	req2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/secrets", strings.NewReader(`{"key":"K","value":"V"}`))
 	req2.Host = "127.0.0.1:18490"
 	req2.Header.Set("Origin", "http://127.0.0.1:3000")
 	req2.Header.Set("Content-Type", "application/json")

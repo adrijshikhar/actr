@@ -163,7 +163,7 @@ export function VitalsAreaChart({
         raw: d,
       };
     });
-  }, [data]);
+  }, [data, hasElapsed]);
 
   const latestSample = chartData[chartData.length - 1];
 

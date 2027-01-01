@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -81,11 +80,27 @@ type TelemetryHistoryStore interface {
 	GetTelemetryHistory(ctx context.Context, runID string, limit int) ([]*monitor.TelemetrySample, error)
 }
 
+// Optional RunStore extension for fast aggregate status counts without listing full run rows.
+type RunStatusCounter interface {
+	CountRunsByStatus(ctx context.Context) (queued, running int, err error)
+}
+
+// Optional RunStore extension for bounded tail reads without loading entire large steps into memory.
+type StepLogsTailer interface {
+	GetStepLogsTail(ctx context.Context, runID, stepID string, maxLines int) ([]string, error)
+}
+
+// Optional RunStore extension for bounded range reads without loading entire large steps into memory.
+type StepLogsRanger interface {
+	GetStepLogsRange(ctx context.Context, runID, stepID string, offset, limit int) (lines []string, total int, err error)
+}
+
 // ServerConfig configures the Web Dashboard HTTP server.
 type ServerConfig struct {
 	Port             int
 	Host             string
 	AuthToken        string
+	SecureCookie     bool
 	DevMode          bool
 	DevProxyURL      string
 	Version          string
@@ -162,11 +177,7 @@ func (s *Server) requireLocalOrigin(w http.ResponseWriter, r *http.Request) bool
 			return false
 		}
 
-		if u.Host == r.Host {
-			return true
-		}
-
-		if h, _, err := net.SplitHostPort(r.Host); err == nil && u.Host == h {
+		if strings.EqualFold(u.Host, r.Host) {
 			return true
 		}
 
@@ -180,7 +191,7 @@ func (s *Server) requireLocalOrigin(w http.ResponseWriter, r *http.Request) bool
 			return true
 		}
 		if s.cfg.DevProxyURL != "" {
-			if pu, err := url.Parse(s.cfg.DevProxyURL); err == nil && pu.Host == u.Host {
+			if pu, err := url.Parse(s.cfg.DevProxyURL); err == nil && strings.EqualFold(pu.Host, u.Host) {
 				return true
 			}
 		}
@@ -466,11 +477,22 @@ func (s *Server) requestHasValidAuth(r *http.Request) bool {
 	return false
 }
 
+func containsBackslashOrControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' || c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 // ServeHTTP implements http.Handler with host validation, optional bearer/cookie auth, and security headers.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
 	}
@@ -482,10 +504,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		reqHost = strings.Trim(reqHost, "[]")
 		if reqHost != "127.0.0.1" && reqHost != "localhost" && reqHost != "::1" {
-			if reqHost != "example.com" || (flag.Lookup("test.v") == nil && !strings.HasSuffix(os.Args[0], ".test")) {
-				writeJSONError(w, http.StatusForbidden, "invalid host header")
-				return
-			}
+			writeJSONError(w, http.StatusForbidden, "invalid host header")
+			return
 		}
 	}
 
@@ -494,20 +514,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// and redirect to strip the secret from browser history and Referer headers.
 		if !strings.HasPrefix(r.URL.Path, "/api/") && r.Method == http.MethodGet {
 			if qToken := r.URL.Query().Get("token"); qToken != "" && s.isTokenValid(qToken) {
-				http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is set when TLS is active; plain HTTP localhost/tunnel requires non-Secure cookie
+				http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is enforced when TLS is active or SecureCookie is enabled
 					Name:     authCookieName,
 					Value:    s.cfg.AuthToken,
 					Path:     "/",
 					HttpOnly: true,
 					SameSite: http.SameSiteStrictMode,
-					Secure:   r.TLS != nil,
+					Secure:   s.cfg.SecureCookie || r.TLS != nil,
 				})
 				q := r.URL.Query()
 				q.Del("token")
-				// Prevent protocol-relative open redirects (e.g. //evil.com/).
-				target := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
-				if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
-					target = "/"
+				// Prevent protocol-relative, backslash, and control-character open redirects.
+				target := "/"
+				if !containsBackslashOrControl(r.URL.Path) {
+					cleaned := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
+					if strings.HasPrefix(cleaned, "/") && !strings.HasPrefix(cleaned, "//") && !containsBackslashOrControl(cleaned) {
+						target = cleaned
+					}
 				}
 				if encoded := q.Encode(); encoded != "" {
 					target += "?" + encoded
@@ -551,6 +574,7 @@ func (s *Server) Start(ctx context.Context) error {
 		Addr:              l.Addr().String(),
 		Handler:           s,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}

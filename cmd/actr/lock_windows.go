@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
-	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 var ErrAlreadyLocked = errors.New("process lock is already held by another instance")
@@ -22,31 +22,14 @@ func acquireFileLock(path string) (*fileLock, error) {
 		return nil, fmt.Errorf("open lock file %s: %w", path, err)
 	}
 
-	h := syscall.Handle(f.Fd())
-	var overlapped syscall.Overlapped
-	flags := uint32(2 | 1) // LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY
-	modkernel32 := syscall.NewLazyDLL("kernel32.dll")
-	procLockFileEx := modkernel32.NewProc("LockFileEx")
-
-	r1, _, errSys := procLockFileEx.Call(
-		uintptr(h),
-		uintptr(flags),
-		0,
-		1, 0,
-		uintptr(unsafe.Pointer(&overlapped)),
-	)
-	if r1 == 0 {
+	var overlapped windows.Overlapped
+	flags := uint32(windows.LOCKFILE_EXCLUSIVE_LOCK | windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if err := windows.LockFileEx(windows.Handle(f.Fd()), flags, 0, 1, 0, &overlapped); err != nil {
 		_ = f.Close()
-		var errno syscall.Errno
-		if errors.As(errSys, &errno) {
-			if errno == 33 || errno == 997 {
-				return nil, ErrAlreadyLocked
-			}
+		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_IO_PENDING) {
+			return nil, ErrAlreadyLocked
 		}
-		if errSys != nil && errSys != syscall.Errno(0) {
-			return nil, fmt.Errorf("acquire lock on %s: %w", path, errSys)
-		}
-		return nil, ErrAlreadyLocked
+		return nil, fmt.Errorf("acquire lock on %s: %w", path, err)
 	}
 	return &fileLock{f: f}, nil
 }
@@ -59,18 +42,9 @@ func (l *fileLock) Release() error {
 		_ = l.f.Close()
 		l.f = nil
 	}()
-	h := syscall.Handle(l.f.Fd())
-	var overlapped syscall.Overlapped
-	modkernel32 := syscall.NewLazyDLL("kernel32.dll")
-	procUnlockFileEx := modkernel32.NewProc("UnlockFileEx")
-	r1, _, errSys := procUnlockFileEx.Call(
-		uintptr(h),
-		0,
-		1, 0,
-		uintptr(unsafe.Pointer(&overlapped)),
-	)
-	if r1 == 0 && errSys != nil && errSys != syscall.Errno(0) {
-		return fmt.Errorf("unlock file: %w", errSys)
+	var overlapped windows.Overlapped
+	if err := windows.UnlockFileEx(windows.Handle(l.f.Fd()), 0, 1, 0, &overlapped); err != nil {
+		return fmt.Errorf("unlock file: %w", err)
 	}
 	return nil
 }

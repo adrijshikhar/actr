@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,42 @@ import (
 	"time"
 )
 
-const maxAWSResponseBytes = 1 << 20
+const (
+	maxAWSResponseBytes = 1 << 20
+	maxVaultDrainBytes  = 4096
+)
+
+func drainAndClose(body io.ReadCloser) {
+	if body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxVaultDrainBytes))
+	_ = body.Close()
+}
+
+func newHardenedVaultHTTPClient() *http.Client {
+	var transport *http.Transport
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+		transport = dt.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	} else {
+		transport.TLSClientConfig = transport.TLSClientConfig.Clone()
+		if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+			transport.TLSClientConfig.MinVersion = tls.VersionTLS12
+		}
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
 
 var (
 	_ Provider = (*AWSSecretsManagerProvider)(nil)
@@ -55,7 +91,7 @@ func newAWSProviderWithEndpoint(region, prefix, customEndpoint string) *AWSSecre
 		region:   region,
 		prefix:   prefix,
 		endpoint: customEndpoint,
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   newHardenedVaultHTTPClient(),
 		initErr:  initErr,
 	}
 }
@@ -107,11 +143,11 @@ func (a *AWSSecretsManagerProvider) Get(ctx context.Context, key string) (string
 		signSigV4(req, reqBody, accessKey, secretKey, sessionToken, a.region, "secretsmanager", time.Now().UTC())
 	}
 
-	resp, err := a.client.Do(req)
+	resp, err := a.client.Do(req) //nolint:bodyclose // drainAndClose drains and closes resp.Body
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode == http.StatusNotFound {
 		return "", ErrSecretNotFound

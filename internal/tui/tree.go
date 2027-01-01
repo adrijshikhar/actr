@@ -351,7 +351,10 @@ func (tw *TreeWidget) Rebuild() {
 	tw.rows = nil
 	if tw.Root != nil {
 		if tw.filter != "" {
-			tw.flattenFiltered(tw.Root, 0, tw.filter)
+			matchMap := make(map[*TreeNode]bool)
+			descMatchMap := make(map[*TreeNode]bool)
+			computeFilterMatches(tw.Root, tw.filter, matchMap, descMatchMap)
+			tw.flattenFiltered(tw.Root, 0, matchMap, descMatchMap)
 		} else {
 			tw.flatten(tw.Root, 0)
 		}
@@ -370,13 +373,30 @@ func (tw *TreeWidget) Rebuild() {
 	tw.EnsureVisible()
 }
 
-func (tw *TreeWidget) flattenFiltered(node *TreeNode, depth int, query string) {
+// computeFilterMatches precomputes match and descendant-match flags in a single bottom-up pass.
+func computeFilterMatches(node *TreeNode, query string, matchMap, descMatchMap map[*TreeNode]bool) bool {
+	if node == nil {
+		return false
+	}
+	matches := node.Matches(query)
+	matchMap[node] = matches
+	hasDesc := false
+	for _, ch := range node.Children {
+		if ch != nil && computeFilterMatches(ch, query, matchMap, descMatchMap) {
+			hasDesc = true
+		}
+	}
+	descMatchMap[node] = hasDesc
+	return matches || hasDesc
+}
+
+func (tw *TreeWidget) flattenFiltered(node *TreeNode, depth int, matchMap, descMatchMap map[*TreeNode]bool) {
 	if node == nil {
 		return
 	}
 
-	matches := node.Matches(query)
-	hasDesc := node.HasMatchingDescendant(query)
+	matches := matchMap[node]
+	hasDesc := descMatchMap[node]
 
 	if !matches && !hasDesc {
 		return
@@ -391,8 +411,8 @@ func (tw *TreeWidget) flattenFiltered(node *TreeNode, depth int, query string) {
 				if ch.Parent == nil {
 					ch.Parent = node
 				}
-				if matches || ch.Matches(query) || ch.HasMatchingDescendant(query) {
-					tw.flattenFiltered(ch, depth+1, query)
+				if matches || matchMap[ch] || descMatchMap[ch] {
+					tw.flattenFiltered(ch, depth+1, matchMap, descMatchMap)
 				}
 			}
 		}

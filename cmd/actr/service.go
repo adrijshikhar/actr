@@ -33,13 +33,16 @@ func newServiceCmd() *cobra.Command {
 		Use:   "status",
 		Short: "Show background runner daemon service status",
 		Args:  cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			status, err := serviceStatusFunc()
-			if err != nil || status == "" {
-				fmt.Fprintln(cmd.OutOrStdout(), "Service status: installed/stopped")
-				return
+			if err != nil {
+				return fmt.Errorf("get service status: %w", err)
+			}
+			if status == "" {
+				status = "installed/stopped"
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Service status: %s\n", status)
+			return nil
 		},
 	})
 
@@ -108,11 +111,8 @@ func newServiceCmd() *cobra.Command {
 					return fmt.Errorf("runner is not registered; run 'actr register' first")
 				}
 			} else if configDirFlag != "" {
-				status, _ := serviceStatusFunc()
-				if status == "not installed" || configDirFlag != "" {
-					if err := serviceInstallFunc("", cfgDir); err != nil {
-						return fmt.Errorf("install service: %w", err)
-					}
+				if err := serviceInstallFunc("", cfgDir); err != nil {
+					return fmt.Errorf("install service: %w", err)
 				}
 			}
 

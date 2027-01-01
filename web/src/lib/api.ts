@@ -116,6 +116,13 @@ export interface RunsQueryParams {
 
 export interface LogsResponse {
   logs: string[];
+  truncated?: boolean;
+}
+
+export interface FetchLogsOptions {
+  maxLines?: number;
+  offset?: number;
+  tail?: boolean;
 }
 
 export interface TelemetrySample {
@@ -198,9 +205,18 @@ export async function fetchRun(id: string): Promise<RunRecord> {
   return request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`);
 }
 
-export async function fetchLogs(id: string, stepId?: string): Promise<LogsResponse> {
-  const query = stepId ? `?step_id=${encodeURIComponent(stepId)}` : '';
-  return request<LogsResponse>(`/api/runs/${encodeURIComponent(id)}/logs${query}`);
+export async function fetchLogs(
+  id: string,
+  stepId?: string,
+  options?: FetchLogsOptions
+): Promise<LogsResponse> {
+  const query = new URLSearchParams();
+  if (stepId) query.set('step_id', stepId);
+  if (options?.maxLines !== undefined) query.set('max_lines', String(options.maxLines));
+  if (options?.offset !== undefined) query.set('offset', String(options.offset));
+  if (options?.tail !== undefined) query.set('tail', String(options.tail));
+  const qs = query.toString();
+  return request<LogsResponse>(`/api/runs/${encodeURIComponent(id)}/logs${qs ? `?${qs}` : ''}`);
 }
 
 export async function fetchRunMetrics(id: string): Promise<TelemetrySample[]> {

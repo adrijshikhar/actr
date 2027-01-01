@@ -1,8 +1,6 @@
 package docker
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,15 +78,14 @@ type pullStreamMessage struct {
 }
 
 func decodeImagePullStream(r io.Reader) error {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
+	dec := json.NewDecoder(r)
+	for {
 		var msg pullStreamMessage
-		if err := json.Unmarshal(line, &msg); err != nil {
-			continue
+		if err := dec.Decode(&msg); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("read pull stream: %w", err)
 		}
 		if msg.Error != "" {
 			return errors.New(msg.Error)
@@ -97,10 +94,6 @@ func decodeImagePullStream(r io.Reader) error {
 			return errors.New(msg.ErrorDetail.Message)
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read pull stream: %w", err)
-	}
-	return nil
 }
 
 // PrepareJob provisions the container image, mounts, and resource governance limits.
@@ -283,7 +276,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		return nil, fmt.Errorf("prepare temp dir: %w", err)
 	}
 
-	f, err := os.CreateTemp(tempDir, fmt.Sprintf("step_%s_*.sh", sanitizeStepID(step.ID)))
+	f, err := os.CreateTemp(tempDir, fmt.Sprintf("step_%s_*.sh", driver.SanitizeFileComponent(step.ID, "step")))
 	if err != nil {
 		return nil, fmt.Errorf("create step script: %w", err)
 	}
@@ -331,9 +324,9 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		case "RUNNER_WORKSPACE":
 			containerEnv[k] = "/github"
 		default:
-			if hostWorkspace != "" && hasPathPrefix(v, hostWorkspace) {
+			if hostWorkspace != "" && driver.HasPathPrefix(v, hostWorkspace) {
 				containerEnv[k] = translateWorkspacePath(v, hostWorkspace)
-			} else if hostTemp != "" && hasPathPrefix(v, hostTemp) {
+			} else if hostTemp != "" && driver.HasPathPrefix(v, hostTemp) {
 				containerEnv[k] = translateTempPath(v, hostTemp)
 			}
 		}
@@ -352,7 +345,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		shell = "sh"
 	}
 	containerScriptPath := path.Join("/github/workflow", filepath.Base(hostScript))
-	cmd := []string{shell, "-e", containerScriptPath}
+	cmd := driver.ShellArgs(shell, containerScriptPath)
 
 	execConfig := container.ExecOptions{
 		Cmd:          cmd,
@@ -505,37 +498,11 @@ func sanitizeContainerName(s string) string {
 	return res
 }
 
-func sanitizeStepID(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('_')
-		}
-	}
-	res := b.String()
-	if res == "" {
-		return "step"
-	}
-	return res
-}
-
-func hasPathPrefix(p, prefix string) bool {
-	cp := filepath.Clean(p)
-	cpref := filepath.Clean(prefix)
-	if cp == cpref {
-		return true
-	}
-	sep := string(filepath.Separator)
-	return strings.HasPrefix(cp, strings.TrimSuffix(cpref, sep)+sep)
-}
-
 func translateTempPath(hostPath, hostTemp string) string {
 	if hostPath == "" {
 		return ""
 	}
-	if hostTemp != "" && hasPathPrefix(hostPath, hostTemp) {
+	if hostTemp != "" && driver.HasPathPrefix(hostPath, hostTemp) {
 		rel, err := filepath.Rel(hostTemp, hostPath)
 		if err == nil {
 			return path.Join("/github/workflow", filepath.ToSlash(rel))
@@ -555,7 +522,7 @@ func translateWorkspacePath(hostPath, hostWorkspace string) string {
 		if hostPath == hostWorkspace {
 			return "/github/workspace"
 		}
-		if hasPathPrefix(hostPath, hostWorkspace) {
+		if driver.HasPathPrefix(hostPath, hostWorkspace) {
 			rel, err := filepath.Rel(hostWorkspace, hostPath)
 			if err == nil {
 				return path.Join("/github/workspace", filepath.ToSlash(rel))

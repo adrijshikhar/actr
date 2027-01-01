@@ -152,7 +152,7 @@ func TestSampleProcessGroup_CurrentProcess(t *testing.T) {
 	}
 
 	// In current process, PGID can be checked or we can spawn a process with Setpgid
-	cmd := exec.Command("sleep", "0.5")
+	cmd := exec.Command("sleep", "2")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	require.NoError(t, cmd.Start())
 	defer func() {
@@ -166,11 +166,19 @@ func TestSampleProcessGroup_CurrentProcess(t *testing.T) {
 	}
 	//nolint:gosec // range checked above
 	pgid := int32(pid) // #nosec G115
-	cpu, rss, count, err := sampleProcessGroup(pgid)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, count, 1)
-	assert.Greater(t, rss, uint64(0))
-	assert.GreaterOrEqual(t, cpu, 0.0)
+
+	var (
+		cpu   float64
+		rss   uint64
+		count int
+		err   error
+	)
+	if !assert.Eventually(t, func() bool {
+		cpu, rss, count, err = sampleProcessGroup(pgid)
+		return err == nil && count >= 1 && rss > 0 && cpu >= 0
+	}, 500*time.Millisecond, 10*time.Millisecond) {
+		t.Fatalf("timed out waiting for process group %d sample: last=(cpu=%v, rss=%d, count=%d, err=%v)", pgid, cpu, rss, count, err)
+	}
 }
 
 func TestGetAllDescendants_NilOrEmpty(t *testing.T) {

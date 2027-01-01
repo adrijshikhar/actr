@@ -4,6 +4,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,6 +38,8 @@ func (l *linuxLimiter) Apply(ctx context.Context, pid int, limits *config.Limits
 	// Tier 1: Direct cgroups v2 write
 	if cl, err := l.tryCgroupsV2(pid, limits); err == nil {
 		return cl, nil
+	} else if errors.Is(err, syscall.ESRCH) {
+		return func() {}, err
 	}
 
 	// Tier 2: In-process userspace watchdog fallback
@@ -62,6 +65,9 @@ func (l *linuxLimiter) tryCgroupsV2(pid int, limits *config.LimitsConfig) (func(
 
 	if limits.CPU > 0 {
 		quota := int64(limits.CPU * 100000)
+		if quota < 1000 {
+			quota = 1000
+		}
 		if err := os.WriteFile(filepath.Join(cgroupDir, "cpu.max"), []byte(fmt.Sprintf("%d 100000\n", quota)), 0644); err != nil {
 			_ = os.Remove(cgroupDir)
 			return nil, fmt.Errorf("write cpu.max: %w", err)
@@ -99,16 +105,26 @@ func (l *linuxLimiter) tryCgroupsV2(pid int, limits *config.LimitsConfig) (func(
 			}
 
 			killedAny := false
-			procsData, err := os.ReadFile(filepath.Join(cgroupDir, "cgroup.procs"))
-			if err == nil {
-				for _, line := range strings.Split(string(procsData), "\n") {
-					line = strings.TrimSpace(line)
-					if line == "" {
-						continue
-					}
-					if p, err := strconv.Atoi(line); err == nil && p > 0 {
-						killProcessGroupOrPID(p)
-						killedAny = true
+			// Open without O_CREATE so synthetic/older cgroup dirs fall back to direct PID signaling.
+			if killFile, err := os.OpenFile(filepath.Join(cgroupDir, "cgroup.kill"), os.O_WRONLY, 0); err == nil {
+				_, writeErr := killFile.WriteString("1")
+				_ = killFile.Close()
+				if writeErr == nil {
+					killedAny = true
+				}
+			}
+			if !killedAny {
+				procsData, err := os.ReadFile(filepath.Join(cgroupDir, "cgroup.procs"))
+				if err == nil {
+					for _, line := range strings.Split(string(procsData), "\n") {
+						line = strings.TrimSpace(line)
+						if line == "" {
+							continue
+						}
+						if p, err := strconv.Atoi(line); err == nil && p > 0 {
+							_ = syscall.Kill(p, syscall.SIGKILL)
+							killedAny = true
+						}
 					}
 				}
 			}

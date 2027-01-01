@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   KeyRound,
   Plus,
@@ -41,14 +41,57 @@ export function SecretsView({
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
-  const [newScope, setNewScope] = useState<'global' | 'repo'>('global');
-  const [newRepo, setNewRepo] = useState('');
   const [showValue, setShowValue] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Delete Confirmation State
   const [deleteTargetKey, setDeleteTargetKey] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const addSecretBtnRef = useRef<HTMLButtonElement | null>(null);
+  const secretKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const deleteCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lastDeleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const wasAddOpenRef = useRef(false);
+  const wasDeleteOpenRef = useRef(false);
+
+  // Keyboard Escape dismissal and focus management for Add Secret modal
+  useEffect(() => {
+    if (isAddOpen) {
+      wasAddOpenRef.current = true;
+      secretKeyInputRef.current?.focus();
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setIsAddOpen(false);
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }
+    if (wasAddOpenRef.current) {
+      wasAddOpenRef.current = false;
+      addSecretBtnRef.current?.focus();
+    }
+  }, [isAddOpen]);
+
+  // Keyboard Escape dismissal and focus management for Delete Secret modal
+  useEffect(() => {
+    if (deleteTargetKey) {
+      wasDeleteOpenRef.current = true;
+      deleteCancelBtnRef.current?.focus();
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setDeleteTargetKey(null);
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }
+    if (wasDeleteOpenRef.current) {
+      wasDeleteOpenRef.current = false;
+      lastDeleteTriggerRef.current?.focus();
+    }
+  }, [deleteTargetKey]);
 
   const loadData = useCallback(async () => {
     try {
@@ -83,8 +126,7 @@ export function SecretsView({
     try {
       setSubmitting(true);
       setErrorMessage(null);
-      const scopeVal = newScope === 'repo' ? (newRepo.trim() ? `repo:${newRepo.trim()}` : 'repo') : 'global';
-      await createSecret(newKey.trim(), newValue.trim(), scopeVal);
+      await createSecret(newKey.trim(), newValue.trim(), 'global');
 
       setSuccessMessage(`Secret "${newKey.trim()}" securely stored.`);
       setTimeout(() => setSuccessMessage(null), 3500);
@@ -92,8 +134,6 @@ export function SecretsView({
       // Reset form
       setNewKey('');
       setNewValue('');
-      setNewScope('global');
-      setNewRepo('');
       setShowValue(false);
       setIsAddOpen(false);
 
@@ -156,6 +196,7 @@ export function SecretsView({
           </Button>
 
           <Button
+            ref={addSecretBtnRef}
             variant="default"
             size="sm"
             onClick={() => {
@@ -272,7 +313,10 @@ export function SecretsView({
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setDeleteTargetKey(sec.key)}
+                        onClick={(e) => {
+                          lastDeleteTriggerRef.current = e.currentTarget;
+                          setDeleteTargetKey(sec.key);
+                        }}
                         className="h-8 w-8 p-0 text-geist-faint hover:text-status-danger-text hover:bg-status-danger-bg"
                         title={`Delete ${sec.key}`}
                         aria-label={`Delete secret ${sec.key}`}
@@ -290,7 +334,10 @@ export function SecretsView({
 
       {/* Add Secret Modal Dialog */}
       {isAddOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setIsAddOpen(false)}
+        >
           <div
             role="dialog"
             aria-modal="true"
@@ -322,6 +369,7 @@ export function SecretsView({
                   Key Name <span className="text-status-danger-text">*</span>
                 </label>
                 <input
+                  ref={secretKeyInputRef}
                   id="secret-key-input"
                   type="text"
                   required
@@ -360,51 +408,30 @@ export function SecretsView({
               </div>
 
               {/* Scope Selector */}
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-geist-secondary block">Scope</label>
+              <fieldset className="space-y-1">
+                <legend className="text-xs font-medium text-geist-secondary block">Scope</legend>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setNewScope('global')}
-                    className={cn(
-                      'px-3 py-1.5 rounded-geist text-xs font-medium border text-center transition-colors',
-                      newScope === 'global'
-                        ? 'bg-geist-elevated text-white border-geist-hairline shadow-sm'
-                        : 'border-transparent text-geist-secondary hover:text-white'
-                    )}
+                    aria-pressed={true}
+                    className="px-3 py-1.5 rounded-geist text-xs font-medium border text-center transition-colors bg-geist-elevated text-white border-geist-hairline shadow-sm"
                   >
                     Global (All Runners)
                   </button>
                   <button
                     type="button"
-                    onClick={() => setNewScope('repo')}
-                    className={cn(
-                      'px-3 py-1.5 rounded-geist text-xs font-medium border text-center transition-colors',
-                      newScope === 'repo'
-                        ? 'bg-geist-elevated text-white border-geist-hairline shadow-sm'
-                        : 'border-transparent text-geist-secondary hover:text-white'
-                    )}
+                    disabled
+                    aria-disabled="true"
+                    title="Repository-scoped secrets are not yet supported; secrets are stored globally."
+                    className="px-3 py-1.5 rounded-geist text-xs font-medium border text-center border-geist-hairline/50 text-geist-faint opacity-60 cursor-not-allowed"
                   >
-                    Repository Specific
+                    Repository Specific (Unsupported)
                   </button>
                 </div>
-              </div>
-
-              {newScope === 'repo' && (
-                <div className="space-y-1 animate-in fade-in duration-100">
-                  <label htmlFor="secret-repo-input" className="text-xs font-medium text-geist-secondary block">
-                    Target Repository
-                  </label>
-                  <input
-                    id="secret-repo-input"
-                    type="text"
-                    value={newRepo}
-                    onChange={(e) => setNewRepo(e.target.value)}
-                    placeholder="e.g. owner/repo-name"
-                    className="w-full h-8 px-3 rounded-geist bg-geist-elevated border border-geist-hairline text-xs text-white placeholder-geist-faint focus:outline-none focus:border-geist-blue transition-colors font-mono"
-                  />
-                </div>
-              )}
+                <p className="text-[10px] text-geist-faint">
+                  Secrets are currently stored globally across all runners.
+                </p>
+              </fieldset>
 
               {/* Action Buttons */}
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-geist-hairline">
@@ -435,7 +462,10 @@ export function SecretsView({
 
       {/* Delete Confirmation Modal Dialog */}
       {deleteTargetKey && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setDeleteTargetKey(null)}
+        >
           <div
             role="dialog"
             aria-modal="true"
@@ -456,6 +486,7 @@ export function SecretsView({
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-geist-hairline">
               <Button
+                ref={deleteCancelBtnRef}
                 variant="outline"
                 size="sm"
                 onClick={() => setDeleteTargetKey(null)}

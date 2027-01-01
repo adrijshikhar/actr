@@ -1,11 +1,13 @@
 package history
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -404,4 +406,215 @@ func TestNewSQLiteStore_RestrictsDBFilePermissionsTo0600(t *testing.T) {
 	fi, err := os.Stat(dbPath)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+}
+
+func TestSQLiteStore_QueryRunsAndCountByStatus(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "query.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	base := time.Now().UTC().Add(-10 * time.Minute)
+	seed := []struct {
+		id     string
+		repo   string
+		alias  string
+		status monitor.StepStatus
+		offset time.Duration
+	}{
+		{"r1", "owner/alpha", "alpha", monitor.StatusSuccess, 1 * time.Minute},
+		{"r2", "owner/alpha", "alpha", monitor.StatusRunning, 2 * time.Minute},
+		{"r3", "owner/beta", "beta", monitor.StatusQueued, 3 * time.Minute},
+		{"r4", "owner/alpha", "alpha", monitor.StatusFailed, 4 * time.Minute},
+		{"r5", "owner/beta", "beta", monitor.StatusRunning, 5 * time.Minute},
+	}
+	for _, tc := range seed {
+		require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+			ID:        tc.id,
+			Name:      "job-" + tc.id,
+			Repo:      tc.repo,
+			RepoAlias: tc.alias,
+			Status:    tc.status,
+			StartedAt: base.Add(tc.offset),
+		}))
+	}
+
+	queued, running, err := store.CountRunsByStatus()
+	require.NoError(t, err)
+	assert.Equal(t, 1, queued)
+	assert.Equal(t, 2, running)
+
+	runs, total, err := store.QueryRuns(2, 0, "alpha", "")
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	require.Len(t, runs, 2)
+	assert.Equal(t, "r4", runs[0].ID)
+	assert.Equal(t, "r2", runs[1].ID)
+
+	runs, total, err = store.QueryRuns(2, 2, "owner/alpha", "")
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "r1", runs[0].ID)
+
+	runs, total, err = store.QueryRuns(10, -5, "", string(monitor.StatusRunning))
+	require.NoError(t, err)
+	assert.Equal(t, 2, total)
+	require.Len(t, runs, 2)
+}
+
+func TestSQLiteStore_StreamingReaderAndTail(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "stream.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	lines := make([]string, 600)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line-%d", i)
+	}
+	require.NoError(t, store.AppendStepLogs("run-stream", "step-1", lines))
+
+	tail, err := store.GetStepLogsTail("run-stream", "step-1", 3)
+	require.NoError(t, err)
+	assert.Equal(t, lines[597:], tail)
+
+	rc, err := store.GetStepLogReader("run-stream", "step-1")
+	require.NoError(t, err)
+	defer func() { _ = rc.Close() }()
+	data, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	assert.Equal(t, len(lines), len(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")))
+
+	meta, err := store.GetRun("run-stream")
+	require.NoError(t, err)
+	require.Len(t, meta.Steps, 1)
+	assert.Equal(t, 600, meta.Steps[0].LogLines)
+	assert.Equal(t, int64(len(data)), meta.Steps[0].LogBytes)
+}
+
+func TestSQLiteStore_MultiHandleAppendStepLogs(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "multi_handle.db")
+
+	storeA, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = storeA.Close() }()
+
+	storeB, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = storeB.Close() }()
+
+	require.NoError(t, storeA.AppendStepLogs("job-multi", "step-1", []string{"line-1"}))
+	require.NoError(t, storeB.AppendStepLogs("job-multi", "step-1", []string{"line-2"}))
+	require.NoError(t, storeA.AppendStepLogs("job-multi", "step-1", []string{"line-3"}))
+
+	logs, err := storeB.GetStepLogs("job-multi", "step-1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"line-1", "line-2", "line-3"}, logs)
+
+	meta, err := storeA.GetRun("job-multi")
+	require.NoError(t, err)
+	require.Len(t, meta.Steps, 1)
+	assert.Equal(t, 3, meta.Steps[0].LogLines)
+}
+
+func TestSQLiteStore_MigrationRepairsStaleLogTotalsWithoutVersionRow(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "migration_repair.db")
+
+	store, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	require.NoError(t, store.AppendStepLogs("job-mig", "step-1", []string{"alpha", "beta"}))
+	require.NoError(t, store.Close())
+
+	// Simulate an interrupted migration where columns already exist with stale 0 totals
+	// and the migration-completion row in schema_migrations is absent.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.Exec(`UPDATE steps SET log_bytes = 0, log_lines = 0; UPDATE runs SET log_bytes = 0; DELETE FROM schema_migrations WHERE version = 2;`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	reopened, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+
+	expectedBytes := int64(len("alpha") + 1 + len("beta") + 1)
+	var runLogBytes int64
+	err = reopened.db.QueryRow(`SELECT log_bytes FROM runs WHERE id = 'job-mig'`).Scan(&runLogBytes)
+	require.NoError(t, err)
+	assert.Equal(t, expectedBytes, runLogBytes)
+
+	meta, err := reopened.GetRun("job-mig")
+	require.NoError(t, err)
+	require.Len(t, meta.Steps, 1)
+	assert.Equal(t, 2, meta.Steps[0].LogLines)
+	assert.Equal(t, expectedBytes, meta.Steps[0].LogBytes)
+
+	var v2Count int
+	err = reopened.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 2`).Scan(&v2Count)
+	require.NoError(t, err)
+	assert.Equal(t, 1, v2Count)
+	require.NoError(t, reopened.Close())
+
+	// Once version 2 is recorded, reopening must not re-run the backfill.
+	rawDB, err = sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.Exec(`UPDATE runs SET log_bytes = 999 WHERE id = 'job-mig'`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	reopenedAgain, err := NewSQLiteStore(dbPath)
+	require.NoError(t, err)
+	defer func() { _ = reopenedAgain.Close() }()
+	err = reopenedAgain.db.QueryRow(`SELECT log_bytes FROM runs WHERE id = 'job-mig'`).Scan(&runLogBytes)
+	require.NoError(t, err)
+	assert.Equal(t, int64(999), runLogBytes)
+}
+
+func TestGetStepLogsRange_SQLiteAndDisk(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "history.db"))
+		require.NoError(t, err)
+		defer func() { _ = store.Close() }()
+
+		require.NoError(t, store.StartRun(&monitor.JobInfo{ID: "r1", Name: "R1", Status: monitor.StatusRunning, StartedAt: time.Now()}, nil, "host"))
+		require.NoError(t, store.AppendStepLogs("r1", "s1", []string{"l0", "l1", "l2", "l3", "l4"}))
+
+		lines, total, err := store.GetStepLogsRange("r1", "s1", 1, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Equal(t, []string{"l1", "l2"}, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "s1", 5, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Empty(t, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "s1", 3, 0)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Equal(t, []string{"l3", "l4"}, lines)
+	})
+
+	t.Run("disk", func(t *testing.T) {
+		store, err := NewDiskStore(t.TempDir())
+		require.NoError(t, err)
+		defer func() { _ = store.Close() }()
+
+		for _, l := range []string{"d0", "d1", "d2", "d3", "d4"} {
+			require.NoError(t, store.AppendStepLog("r1", "s1", l))
+		}
+
+		lines, total, err := store.GetStepLogsRange("r1", "s1", 2, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Equal(t, []string{"d2", "d3"}, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "s1", 10, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 5, total)
+		assert.Empty(t, lines)
+
+		lines, total, err = store.GetStepLogsRange("r1", "missing", 0, 2)
+		require.NoError(t, err)
+		assert.Equal(t, 0, total)
+		assert.Empty(t, lines)
+	})
 }

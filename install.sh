@@ -63,7 +63,8 @@ else
   fi
 
   if [ -z "${VERSION:-}" ] || [ "$VERSION" = "latest" ]; then
-    VERSION="v0.2.0" # x-release-please-version
+    VERSION="v0.3.3" # x-release-please-version
+    warn "Could not resolve latest release version for ${REPO}; falling back to ${VERSION}." >&2
   fi
 fi
 
@@ -78,9 +79,10 @@ info "Installing actr ${VERSION} (${OS}/${ARCH})..."
 
 # 4. Prepare Temporary Directory
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+STAGE_BIN=""
+trap 'rm -rf "$TMP_DIR" ${STAGE_BIN:+"$STAGE_BIN"}' EXIT INT TERM
 
-# Helper: download file securely without leaking Authorization header across redirects
+# Helper: download file securely without leaking Authorization header across redirects or argv
 download_file() {
   url="$1"
   dest="$2"
@@ -97,11 +99,12 @@ download_file() {
     fi
   fi
 
-  # Attempt 2: authenticated download without leaking Authorization header across redirects
+  # Attempt 2: authenticated download without leaking Authorization header across redirects or argv
   if [ -n "${GITHUB_TOKEN:-}" ] || [ -n "${GH_TOKEN:-}" ]; then
     TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+    ESCAPED_TOKEN="$(printf '%s' "$TOKEN" | sed 's/\\/\\\\/g; s/"/\\"/g')"
     # Probe redirect without following, so Authorization header is sent only to the initial host
-    REDIRECT_TARGET="$(curl -s -H "Authorization: token $TOKEN" -o /dev/null -w "%{redirect_url}" "$url" 2>/dev/null || echo '')"
+    REDIRECT_TARGET="$(printf 'header = "Authorization: token %s"\n' "$ESCAPED_TOKEN" | curl -K - -s -o /dev/null -w "%{redirect_url}" "$url" 2>/dev/null || echo '')"
     if [ -n "$REDIRECT_TARGET" ]; then
       # Fetch from redirect target without Authorization header
       if [ "$show_progress" = "true" ]; then
@@ -114,13 +117,13 @@ download_file() {
         fi
       fi
     else
-      # No redirect returned; request directly with token
+      # No redirect returned; request directly with token and without -L
       if [ "$show_progress" = "true" ]; then
-        if curl -fSL --progress-bar -H "Authorization: token $TOKEN" "$url" -o "$dest" 2>/dev/null; then
+        if printf 'header = "Authorization: token %s"\n' "$ESCAPED_TOKEN" | curl -K - -fS --progress-bar "$url" -o "$dest" 2>/dev/null; then
           return 0
         fi
       else
-        if curl -fsSL -H "Authorization: token $TOKEN" "$url" -o "$dest" 2>/dev/null; then
+        if printf 'header = "Authorization: token %s"\n' "$ESCAPED_TOKEN" | curl -K - -fsS "$url" -o "$dest" 2>/dev/null; then
           return 0
         fi
       fi
@@ -177,9 +180,13 @@ else
   fi
 
   info "Verifying SHA256 checksum..."
-  EXPECTED_SUM="$(grep "$TARBALL_NAME" "$TMP_DIR/checksums.txt" | awk '{print $1}' || echo '')"
-  if [ -z "$EXPECTED_SUM" ]; then
+  EXPECTED_SUM="$(awk -v f="$TARBALL_NAME" '$2 == f || $2 == "*"f {print $1}' "$TMP_DIR/checksums.txt")"
+  MATCH_COUNT="$(printf '%s\n' "$EXPECTED_SUM" | awk 'NF{c++} END{print c+0}')"
+  if [ "$MATCH_COUNT" -eq 0 ] || [ -z "$EXPECTED_SUM" ]; then
     error "Checksum entry for $TARBALL_NAME not found in checksums.txt."
+  fi
+  if [ "$MATCH_COUNT" -ne 1 ]; then
+    error "Multiple checksum entries ($MATCH_COUNT) found for $TARBALL_NAME in checksums.txt."
   fi
 
   # 6c. Verify checksum match
@@ -205,11 +212,14 @@ else
 fi
 
 mkdir -p "$DEST_DIR"
-cp "$TMP_DIR/actr" "$DEST_DIR/actr"
-chmod 755 "$DEST_DIR/actr"
+STAGE_BIN="$(mktemp "${DEST_DIR}/.actr.XXXXXX")"
+cp "$TMP_DIR/actr" "$STAGE_BIN"
+chmod 755 "$STAGE_BIN"
 if [ "$OS" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
-  xattr -dr com.apple.quarantine "$DEST_DIR/actr" 2>/dev/null || true
+  xattr -dr com.apple.quarantine "$STAGE_BIN" 2>/dev/null || true
 fi
+mv -f "$STAGE_BIN" "$DEST_DIR/actr"
+STAGE_BIN=""
 success "Installed actr to ${DEST_DIR}/actr"
 
 # 9. Install Shell Completions (best effort)
@@ -240,9 +250,9 @@ case ":$PATH:" in
   *)
     warn "${DEST_DIR} is not in your PATH."
     printf "  Add it to your shell configuration:\n"
-    printf "    ${BOLD}export PATH=\"%s:\$PATH\"${RESET}\n\n" "$DEST_DIR"
+    printf "    %sexport PATH=\"%s:\$PATH\"%s\n\n" "$BOLD" "$DEST_DIR" "$RESET"
     ;;
 esac
 
-printf "\n${GREEN}${BOLD}actr (GitHub Actions Runner Daemon) successfully installed!${RESET}\n"
-printf "Run ${BOLD}actr register${RESET} to connect a runner, or ${BOLD}actr --help${RESET} for commands.\n"
+printf "\n%s%sactr (GitHub Actions Runner Daemon) successfully installed!%s\n" "$GREEN" "$BOLD" "$RESET"
+printf "Run %sactr register%s to connect a runner, or %sactr --help%s for commands.\n" "$BOLD" "$RESET" "$BOLD" "$RESET"

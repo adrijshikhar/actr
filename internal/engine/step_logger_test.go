@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestStepLogger_PrefixAndColor(t *testing.T) {
@@ -402,4 +403,173 @@ func TestSecretMasker_MultilineSecretSplitsLines(t *testing.T) {
 	assert.Contains(t, out, "***")
 	assert.NotContains(t, out, "line1-secret")
 	assert.NotContains(t, out, "line2-token")
+}
+
+func TestStepWriter_BoundsLongLinesWithoutNewlines(t *testing.T) {
+	var chunks []string
+	sw := NewLineWriter(func(line string) {
+		chunks = append(chunks, line)
+	})
+	payload := strings.Repeat("x", maxLineBufferBytes+50000)
+	_, err := sw.Write([]byte(payload))
+	require.NoError(t, err)
+	assert.NotEmpty(t, chunks, "expected bounded flush before newline/Flush")
+	assert.LessOrEqual(t, sw.buf.Len(), maxLineBufferBytes)
+	sw.Flush()
+
+	totalLen := 0
+	for _, c := range chunks {
+		totalLen += len(c)
+	}
+	assert.Equal(t, len(payload), totalLen)
+}
+
+func TestSecretMasker_CapAndDescendingOrder(t *testing.T) {
+	sm := NewSecretMasker()
+	sm.AddMask("secret")
+	sm.AddMask("super-secret-value")
+	assert.Equal(t, "val=***", sm.Mask("val=super-secret-value"))
+
+	for i := 0; i < maxSecretMasks+50; i++ {
+		sm.AddMask(fmt.Sprintf("mask-%05d", i))
+	}
+	assert.Len(t, sm.Masks(), maxSecretMasks)
+}
+
+func TestSecretMasker_DescendingLengthPrecedenceOverLeftmost(t *testing.T) {
+	sm := NewSecretMasker()
+	sm.AddMask("id=ghp_")
+	sm.AddMask("ghp_SAMPLEVALUE")
+	assert.Equal(t, "id=***", sm.Mask("id=ghp_SAMPLEVALUE"))
+}
+
+func TestStepWriter_MasksSecretAcrossBoundedChunkBoundary(t *testing.T) {
+	t.Run("exact offset sweep around 1 MiB", func(t *testing.T) {
+		secret := "SECRET1234"
+		for offset := maxLineBufferBytes - len(secret) - 10; offset <= maxLineBufferBytes+2; offset++ {
+			var chunks []string
+			sw := NewLineWriter(func(line string) {
+				chunks = append(chunks, line)
+			})
+			sw.AddMask(secret)
+
+			payload := strings.Repeat("x", offset) + secret + "tail"
+			_, err := sw.Write([]byte(payload))
+			require.NoError(t, err)
+			sw.Flush()
+
+			joined := strings.Join(chunks, "")
+			assert.NotContains(t, joined, secret, "offset=%d leaked full secret", offset)
+			assert.NotContains(t, joined, "SEC", "offset=%d leaked prefix of secret", offset)
+			assert.NotContains(t, joined, "RET1234", "offset=%d leaked suffix of secret", offset)
+			assert.Equal(t, strings.Repeat("x", offset)+"***tail", joined, "offset=%d mismatch", offset)
+		}
+	})
+
+	t.Run("exact codex repro with newline tail", func(t *testing.T) {
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask("SECRET1234")
+		_, err := sw.Write([]byte(strings.Repeat("x", 1048573) + "SECRET1234\n"))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.Equal(t, strings.Repeat("x", 1048573)+"***", joined)
+	})
+
+	t.Run("secret with whitespace spanning chunk boundary", func(t *testing.T) {
+		secret := "my secret token value"
+		for offset := maxLineBufferBytes - len(secret) - 5; offset <= maxLineBufferBytes+2; offset++ {
+			var chunks []string
+			sw := NewLineWriter(func(line string) {
+				chunks = append(chunks, line)
+			})
+			sw.AddMask(secret)
+
+			payload := strings.Repeat("x", offset) + secret + " end"
+			_, err := sw.Write([]byte(payload))
+			require.NoError(t, err)
+			sw.Flush()
+
+			joined := strings.Join(chunks, "")
+			assert.NotContains(t, joined, "my secret", "offset=%d leaked secret prefix", offset)
+			assert.NotContains(t, joined, "token value", "offset=%d leaked secret suffix", offset)
+			assert.Equal(t, strings.Repeat("x", offset)+"*** end", joined, "offset=%d mismatch", offset)
+		}
+	})
+
+	t.Run("pathological overlapping secret chain terminates and masks", func(t *testing.T) {
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask("aba")
+		payload := strings.Repeat("ab", (maxLineBufferBytes/2)+50)
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		assert.NotEmpty(t, chunks)
+		assert.NotContains(t, strings.Join(chunks, ""), "aba")
+	})
+
+	t.Run("exact codex repro 600KB secret spanning 1 MiB boundary", func(t *testing.T) {
+		secret := strings.Repeat("S", 300000) + strings.Repeat("T", 300000)
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask(secret)
+
+		payload := strings.Repeat("p", 500000) + secret + "\n"
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.NotContains(t, joined, secret[:1000])
+		assert.NotContains(t, joined, secret[len(secret)-1000:])
+		assert.Equal(t, strings.Repeat("p", 500000)+"***", joined)
+	})
+
+	t.Run("600KB secret with no newline forces multiple flushes safely", func(t *testing.T) {
+		secret := "HDR" + strings.Repeat("Q", 599994) + "FTR"
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask(secret)
+
+		payload := strings.Repeat("p", 500000) + secret + strings.Repeat("q", 600000)
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.NotContains(t, joined, "HDR"+strings.Repeat("Q", 50))
+		assert.NotContains(t, joined, strings.Repeat("Q", 50)+"FTR")
+		assert.Equal(t, strings.Repeat("p", 500000)+"***"+strings.Repeat("q", 600000), joined)
+	})
+
+	t.Run("secret larger than 1 MiB buffer masked cleanly", func(t *testing.T) {
+		secret := "BIG" + strings.Repeat("Z", maxLineBufferBytes+100000) + "END"
+		var chunks []string
+		sw := NewLineWriter(func(line string) {
+			chunks = append(chunks, line)
+		})
+		sw.AddMask(secret)
+
+		payload := strings.Repeat("a", 50000) + secret + "tail\n"
+		_, err := sw.Write([]byte(payload))
+		require.NoError(t, err)
+		sw.Flush()
+
+		joined := strings.Join(chunks, "")
+		assert.NotContains(t, joined, "BIG"+strings.Repeat("Z", 50))
+		assert.NotContains(t, joined, strings.Repeat("Z", 50)+"END")
+		assert.Equal(t, strings.Repeat("a", 50000)+"***tail", joined)
+	})
 }

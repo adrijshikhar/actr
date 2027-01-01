@@ -1,12 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -27,6 +27,126 @@ func ValidateRepoAlias(alias string) error {
 	return nil
 }
 
+// splitPathComponents splits p (after removing any volume prefix) into non-empty,
+// non-"." path components while preserving ".." so symlinks preceding ".." are
+// resolved before parent traversal is applied.
+func splitPathComponents(p string) []string {
+	var parts []string
+	start := 0
+	for i := 0; i <= len(p); i++ {
+		if i == len(p) || p[i] == '/' || p[i] == filepath.Separator {
+			seg := p[start:i]
+			if seg != "" && seg != "." {
+				parts = append(parts, seg)
+			}
+			start = i + 1
+		}
+	}
+	return parts
+}
+
+// evalSymlinksWithMissingLeaf resolves symlinks for target component by component.
+// It preserves ".." until preceding symlinks have been expanded so dangling symlinks
+// or missing leaf directories cannot bypass containment checks via lexical cleaning.
+func evalSymlinksWithMissingLeaf(target string) (string, error) {
+	const maxSymlinkHops = 40
+
+	rawPath := target
+	if !filepath.IsAbs(rawPath) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		rawPath = wd + string(filepath.Separator) + rawPath
+	}
+
+	vol := filepath.VolumeName(rawPath)
+	root := vol + string(filepath.Separator)
+	remaining := splitPathComponents(rawPath[len(vol):])
+
+	var resolvedParts []string
+	missing := false
+	hops := 0
+
+	buildPath := func() string {
+		if len(resolvedParts) == 0 {
+			return root
+		}
+		return root + strings.Join(resolvedParts, string(filepath.Separator))
+	}
+
+	for len(remaining) > 0 {
+		comp := remaining[0]
+		remaining = remaining[1:]
+
+		if comp == ".." {
+			if len(resolvedParts) > 0 {
+				resolvedParts = resolvedParts[:len(resolvedParts)-1]
+			}
+			if missing {
+				if _, err := os.Lstat(buildPath()); err == nil {
+					missing = false
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return "", err
+				}
+			}
+			continue
+		}
+
+		if missing {
+			resolvedParts = append(resolvedParts, comp)
+			continue
+		}
+
+		candidate := buildPath()
+		if candidate == root {
+			candidate = root + comp
+		} else {
+			candidate = candidate + string(filepath.Separator) + comp
+		}
+
+		info, err := os.Lstat(candidate)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				resolvedParts = append(resolvedParts, comp)
+				missing = true
+				continue
+			}
+			return "", err
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > maxSymlinkHops {
+				return "", fmt.Errorf("too many symlink hops resolving %q", target)
+			}
+			linkTarget, err := os.Readlink(candidate)
+			if err != nil {
+				return "", err
+			}
+			var targetParts []string
+			if filepath.IsAbs(linkTarget) {
+				tVol := filepath.VolumeName(linkTarget)
+				vol = tVol
+				root = vol + string(filepath.Separator)
+				resolvedParts = nil
+				targetParts = splitPathComponents(linkTarget[len(tVol):])
+			} else {
+				targetParts = splitPathComponents(linkTarget)
+			}
+			next := make([]string, 0, len(targetParts)+len(remaining))
+			next = append(next, targetParts...)
+			next = append(next, remaining...)
+			remaining = next
+			continue
+		}
+
+		resolvedParts = append(resolvedParts, comp)
+	}
+
+	return buildPath(), nil
+}
+
 // verifyDirContained checks that targetDir does not escape absBaseDir via traversal or symlinks.
 // Note: Explicit absolute config_dir paths configured by an administrator are trusted.
 func verifyDirContained(absBaseDir, targetDir string) error {
@@ -43,11 +163,13 @@ func verifyDirContained(absBaseDir, targetDir string) error {
 	}
 
 	if evalBase, err := filepath.EvalSymlinks(absBaseDir); err == nil {
-		if evalTarget, err := filepath.EvalSymlinks(absTarget); err == nil {
-			symRel, err := filepath.Rel(evalBase, evalTarget)
-			if err != nil || symRel == ".." || strings.HasPrefix(symRel, ".."+string(filepath.Separator)) || filepath.IsAbs(symRel) {
-				return fmt.Errorf("repo config_dir %q escapes config base directory %q", targetDir, absBaseDir)
-			}
+		evalTarget, err := evalSymlinksWithMissingLeaf(targetDir)
+		if err != nil {
+			return fmt.Errorf("repo config_dir containment check failed: %w", err)
+		}
+		symRel, err := filepath.Rel(evalBase, evalTarget)
+		if err != nil || symRel == ".." || strings.HasPrefix(symRel, ".."+string(filepath.Separator)) || filepath.IsAbs(symRel) {
+			return fmt.Errorf("repo config_dir %q escapes config base directory %q", targetDir, absBaseDir)
 		}
 	}
 	return nil
@@ -69,41 +191,19 @@ type RepoConfig struct {
 	Vault             VaultYAMLConfig  `json:"vault,omitempty" yaml:"vault,omitempty"`
 }
 
+func (l LimitsYAMLConfig) Parse(errPrefix string) (*LimitsConfig, error) {
+	var cpuStr string
+	if l.CPU != nil {
+		cpuStr = fmt.Sprintf("%v", l.CPU)
+	}
+	return parseLimitsFields(cpuStr, l.Memory, l.Pids, l.Timeout, errPrefix)
+}
+
 func (r *RepoConfig) ParseLimits() (*LimitsConfig, error) {
 	if r == nil {
 		return nil, nil
 	}
-	var cpuStr string
-	if r.Limits.CPU != nil {
-		cpuStr = fmt.Sprintf("%v", r.Limits.CPU)
-	}
-	cpu, err := ParseCPU(cpuStr)
-	if err != nil {
-		return nil, fmt.Errorf("parse repo limits cpu: %w", err)
-	}
-	mem, err := ParseMemory(r.Limits.Memory)
-	if err != nil {
-		return nil, fmt.Errorf("parse repo limits memory: %w", err)
-	}
-	if r.Limits.Pids < 0 {
-		return nil, fmt.Errorf("limits pids cannot be negative: %d", r.Limits.Pids)
-	}
-	var timeout time.Duration
-	if strings.TrimSpace(r.Limits.Timeout) != "" {
-		timeout, err = time.ParseDuration(r.Limits.Timeout)
-		if err != nil {
-			return nil, fmt.Errorf("parse repo limits timeout: %w", err)
-		}
-		if timeout < 0 {
-			return nil, fmt.Errorf("limits timeout cannot be negative: %v", timeout)
-		}
-	}
-	return &LimitsConfig{
-		CPU:     cpu,
-		Memory:  mem,
-		Pids:    r.Limits.Pids,
-		Timeout: timeout,
-	}, nil
+	return r.Limits.Parse("parse repo limits")
 }
 
 type GlobalConfig struct {
@@ -176,10 +276,11 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 				return nil, fmt.Errorf("repo %q: %w", alias, err)
 			}
 		} else if !filepath.IsAbs(repo.ConfigDir) {
-			repo.ConfigDir = filepath.Join(baseDir, repo.ConfigDir)
-			if err := verifyDirContained(absBaseDir, repo.ConfigDir); err != nil {
+			rawConfigDir := baseDir + string(filepath.Separator) + repo.ConfigDir
+			if err := verifyDirContained(absBaseDir, rawConfigDir); err != nil {
 				return nil, fmt.Errorf("repo %q: %w", alias, err)
 			}
+			repo.ConfigDir = filepath.Join(baseDir, repo.ConfigDir)
 		}
 		if _, err := repo.ParseLimits(); err != nil {
 			return nil, fmt.Errorf("repo %q: %w", alias, err)

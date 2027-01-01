@@ -471,3 +471,99 @@ func TestServer_SequentialPersistenceOrderingAndStopDrain(t *testing.T) {
 		"Prune",
 	}, ops)
 }
+
+type logLineRecordingStore struct {
+	monitor.HistoryStore
+	mu          sync.Mutex
+	lines       []string
+	finishIndex int
+	finished    bool
+}
+
+func (l *logLineRecordingStore) StartRun(*monitor.JobInfo, *config.LimitsConfig, string) error {
+	return nil
+}
+
+func (l *logLineRecordingStore) AppendStepLog(_, _, line string) error {
+	l.mu.Lock()
+	l.lines = append(l.lines, line)
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *logLineRecordingStore) FinishStep(string, string, string, int, time.Time, ...time.Time) error {
+	return nil
+}
+
+func (l *logLineRecordingStore) FinishRun(string, monitor.StepStatus, *monitor.RunMetricsSummary) error {
+	l.mu.Lock()
+	l.finished = true
+	l.finishIndex = len(l.lines)
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *logLineRecordingStore) Prune(int, ...int64) (int, error) {
+	return 0, nil
+}
+
+func (l *logLineRecordingStore) ListRuns(int) ([]*monitor.RunSummary, error) {
+	return nil, nil
+}
+
+func TestServer_Publish_ConcurrentLogOrderEqualsRingBuffer(t *testing.T) {
+	store := &logLineRecordingStore{}
+	sockPath := newTestSocketPath(t)
+	server := monitor.NewServer(sockPath, "rb-order-runner")
+	server.WithHistoryStore(store)
+	require.NoError(t, server.Start())
+
+	const jobID = "job-rb-order"
+	const stepID = "step-1"
+	const workers = 12
+	const linesPerWorker = 40
+
+	server.Publish(monitor.Event{
+		Type:  monitor.EventJobStart,
+		JobID: jobID,
+		Job:   &monitor.JobInfo{ID: jobID, Name: "RB Order", Status: monitor.StatusRunning},
+	})
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			for i := 0; i < linesPerWorker; i++ {
+				server.Publish(monitor.Event{
+					Type:    monitor.EventStepLog,
+					JobID:   jobID,
+					StepID:  stepID,
+					LogLine: fmt.Sprintf("w%02d-l%02d", workerID, i),
+				})
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	server.Publish(monitor.Event{
+		Type:  monitor.EventJobFinish,
+		JobID: jobID,
+		Job:   &monitor.JobInfo{ID: jobID, Status: monitor.StatusSuccess},
+	})
+
+	client := monitor.NewClient(sockPath)
+	snap, err := client.GetSnapshot(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, server.Stop())
+
+	inMem := snap.StepLogs[jobID+"/"+stepID]
+	store.mu.Lock()
+	persisted := append([]string(nil), store.lines...)
+	finishIdx := store.finishIndex
+	store.mu.Unlock()
+
+	require.Len(t, inMem, workers*linesPerWorker)
+	assert.Equal(t, inMem, persisted, "persisted log order must exactly match in-memory RingBuffer order")
+	assert.Equal(t, len(inMem), finishIdx, "EventJobFinish must execute after all prior logs")
+}

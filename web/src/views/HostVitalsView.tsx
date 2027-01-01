@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Activity,
   Cpu,
@@ -84,6 +84,47 @@ function createHostSample(partial: Partial<TelemetrySample> & { timestamp: strin
   };
 }
 
+const MAX_DISPLAY_POINTS = 300;
+
+function selectVisibleWindow(samples: TelemetrySample[], timeWindowSec: number): TelemetrySample[] {
+  if (samples.length === 0) return [];
+
+  const newest = samples[samples.length - 1];
+  const newestTime = newest?.timestamp ? new Date(newest.timestamp).getTime() : 0;
+  const baseTime = !isNaN(newestTime) && newestTime > 0 ? newestTime : Date.now();
+  const cutoffMs = baseTime - timeWindowSec * 1000;
+
+  let startIndex = samples.length - 1;
+  while (startIndex >= 0) {
+    const ts = samples[startIndex]?.timestamp;
+    if (ts) {
+      const t = new Date(ts).getTime();
+      if (!isNaN(t) && t < cutoffMs) {
+        startIndex++;
+        break;
+      }
+    }
+    startIndex--;
+  }
+  if (startIndex < 0) startIndex = 0;
+
+  const filtered =
+    startIndex < samples.length
+      ? samples.slice(startIndex)
+      : samples.slice(-Math.min(timeWindowSec, samples.length));
+
+  if (filtered.length > MAX_DISPLAY_POINTS) {
+    const step = (filtered.length - 1) / (MAX_DISPLAY_POINTS - 1);
+    const sampled: TelemetrySample[] = [];
+    for (let i = 0; i < MAX_DISPLAY_POINTS; i++) {
+      sampled.push(filtered[Math.min(Math.round(i * step), filtered.length - 1)]);
+    }
+    return sampled;
+  }
+
+  return filtered;
+}
+
 export function HostVitalsView({
   status,
   runners = [],
@@ -119,6 +160,7 @@ export function HostVitalsView({
   const allSamplesRef = useRef<TelemetrySample[]>(metricsHistory);
   const isPausedRef = useRef<boolean>(false);
   const cadenceRef = useRef<RefreshCadence>('5');
+  const timeWindowRef = useRef<number>(timeWindow);
   const lastRenderMsRef = useRef<number>(0);
   const statusRef = useRef<StatusResponse | null | undefined>(status);
 
@@ -145,13 +187,17 @@ export function HostVitalsView({
     cadenceRef.current = refreshCadence;
   }, [refreshCadence]);
 
+  useEffect(() => {
+    timeWindowRef.current = timeWindow;
+    setMetricsHistory(selectVisibleWindow(allSamplesRef.current, timeWindow));
+  }, [timeWindow]);
+
   // Subscribe to real-time 1s SSE metrics stream ONCE on mount (prevents 5s polling teardown/reconnect flicker)
   useEffect(() => {
     const unsub = subscribeMetrics(
       (m: RunnerMetrics) => {
         setStreamActive(true);
         const tickTime = new Date().toLocaleTimeString();
-        setLastTick(tickTime);
 
         const sample = createHostSample({
           timestamp: m.timestamp || new Date().toISOString(),
@@ -177,21 +223,22 @@ export function HostVitalsView({
           const compactedOlder = allSamplesRef.current.slice(0, half).filter((_, i) => i % 2 === 0);
           allSamplesRef.current = [...compactedOlder, ...allSamplesRef.current.slice(half)];
         }
-        setSampleCount(allSamplesRef.current.length);
 
-        // When paused: freeze chart updates completely so user can inspect without layout shift
+        // When paused: freeze chart and metadata updates completely so user can inspect without re-renders
         if (isPausedRef.current) {
           return;
         }
 
-        // Apply selected auto-refresh cadence
+        // Apply selected auto-refresh cadence to both tick/sample indicators and displayed slice
         const currentCadence = cadenceRef.current;
         const now = Date.now();
         const cadenceSeconds = currentCadence === 'off' ? 5 : Number(currentCadence);
 
         if (now - lastRenderMsRef.current >= cadenceSeconds * 1000 - 100) {
           lastRenderMsRef.current = now;
-          setMetricsHistory([...allSamplesRef.current]);
+          setLastTick(tickTime);
+          setSampleCount(allSamplesRef.current.length);
+          setMetricsHistory(selectVisibleWindow(allSamplesRef.current, timeWindowRef.current));
         }
       },
       {
@@ -218,7 +265,7 @@ export function HostVitalsView({
         cadenceRef.current = '5';
         lastRenderMsRef.current = Date.now();
         setSampleCount(allSamplesRef.current.length);
-        setMetricsHistory([...allSamplesRef.current]);
+        setMetricsHistory(selectVisibleWindow(allSamplesRef.current, timeWindowRef.current));
       }
       return nextPaused;
     });
@@ -237,7 +284,7 @@ export function HostVitalsView({
       isPausedRef.current = false;
       lastRenderMsRef.current = Date.now();
       setSampleCount(allSamplesRef.current.length);
-      setMetricsHistory([...allSamplesRef.current]);
+      setMetricsHistory(selectVisibleWindow(allSamplesRef.current, timeWindowRef.current));
     }
   }, []);
 
@@ -250,52 +297,14 @@ export function HostVitalsView({
       }
       lastRenderMsRef.current = Date.now();
       setSampleCount(allSamplesRef.current.length);
-      setMetricsHistory([...allSamplesRef.current]);
+      setMetricsHistory(selectVisibleWindow(allSamplesRef.current, timeWindowRef.current));
     } finally {
       setTimeout(() => setIsPolling(false), 400);
     }
   }, [onRefresh]);
 
-  // Time-filtered time-series data matching the selected time window (30s up to 7d)
-  const visibleMetrics = useMemo(() => {
-    if (metricsHistory.length === 0) return [];
-
-    const newest = metricsHistory[metricsHistory.length - 1];
-    const newestTime = newest?.timestamp ? new Date(newest.timestamp).getTime() : 0;
-    const baseTime = !isNaN(newestTime) && newestTime > 0 ? newestTime : Date.now();
-    const cutoffMs = baseTime - timeWindow * 1000;
-
-    let startIndex = metricsHistory.length - 1;
-    while (startIndex >= 0) {
-      const ts = metricsHistory[startIndex]?.timestamp;
-      if (ts) {
-        const t = new Date(ts).getTime();
-        if (!isNaN(t) && t < cutoffMs) {
-          startIndex++;
-          break;
-        }
-      }
-      startIndex--;
-    }
-    if (startIndex < 0) startIndex = 0;
-
-    let filtered = metricsHistory.slice(startIndex);
-    if (filtered.length === 0) {
-      filtered = metricsHistory.slice(-Math.min(timeWindow, metricsHistory.length));
-    }
-
-    // Downsample if more than 300 points to keep SVG charts rendering smooth at 60 FPS
-    if (filtered.length > 300) {
-      const step = (filtered.length - 1) / 299;
-      const sampled: TelemetrySample[] = [];
-      for (let i = 0; i < 300; i++) {
-        sampled.push(filtered[Math.min(Math.round(i * step), filtered.length - 1)]);
-      }
-      return sampled;
-    }
-
-    return filtered;
-  }, [metricsHistory, timeWindow]);
+  // metricsHistory already holds the bounded, downsampled window for the active timeWindow
+  const visibleMetrics = metricsHistory;
 
   const latest = metricsHistory[metricsHistory.length - 1];
 

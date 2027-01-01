@@ -47,7 +47,7 @@ func Install(binPath string, configDirs ...string) error {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(unitPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(unitPath), 0700); err != nil {
 		return fmt.Errorf("create systemd directory: %w", err)
 	}
 

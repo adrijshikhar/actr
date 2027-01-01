@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-	"time"
 )
 
 const maxHashiCorpResponseBytes = 1 << 20
@@ -38,13 +37,8 @@ func NewHashiCorpVaultProvider(address, token, mountPath, secretPath string) Pro
 		token:      token,
 		mountPath:  strings.Trim(mountPath, "/"),
 		secretPath: strings.Trim(secretPath, "/"),
-		client: &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-		initErr: initErr,
+		client:     newHardenedVaultHTTPClient(),
+		initErr:    initErr,
 	}
 }
 
@@ -78,33 +72,32 @@ func (h *HashiCorpVaultProvider) Name() string {
 	return "hashicorp-vault"
 }
 
-// Get fetches a secret value by key from HashiCorp Vault KV v2.
-func (h *HashiCorpVaultProvider) Get(ctx context.Context, key string) (string, error) {
+func (h *HashiCorpVaultProvider) fetchKVData(ctx context.Context) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	if h.initErr != nil {
-		return "", h.initErr
+		return nil, h.initErr
 	}
 
 	reqURL := fmt.Sprintf("%s/v1/%s/data/%s", h.address, h.mountPath, h.secretPath)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("X-Vault-Token", h.token)
 
-	resp, err := h.client.Do(req)
+	resp, err := h.client.Do(req) //nolint:bodyclose // drainAndClose drains and closes resp.Body
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode == http.StatusNotFound {
-		return "", ErrSecretNotFound
+		return nil, ErrSecretNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("hashicorp vault returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("hashicorp vault returned HTTP %d", resp.StatusCode)
 	}
 
 	var data struct {
@@ -115,10 +108,19 @@ func (h *HashiCorpVaultProvider) Get(ctx context.Context, key string) (string, e
 	dec := json.NewDecoder(io.LimitReader(resp.Body, maxHashiCorpResponseBytes))
 	dec.UseNumber()
 	if err := dec.Decode(&data); err != nil {
+		return nil, err
+	}
+	return data.Data.Data, nil
+}
+
+// Get fetches a secret value by key from HashiCorp Vault KV v2.
+func (h *HashiCorpVaultProvider) Get(ctx context.Context, key string) (string, error) {
+	kvData, err := h.fetchKVData(ctx)
+	if err != nil {
 		return "", err
 	}
 
-	val, ok := data.Data.Data[key]
+	val, ok := kvData[key]
 	if !ok {
 		return "", ErrSecretNotFound
 	}
@@ -155,50 +157,20 @@ func (h *HashiCorpVaultProvider) Delete(ctx context.Context, key string) error {
 
 // List returns secret keys available under the configured KV v2 path.
 func (h *HashiCorpVaultProvider) List(ctx context.Context) ([]SecretMetadata, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if h.initErr != nil {
-		return nil, h.initErr
-	}
-
-	reqURL := fmt.Sprintf("%s/v1/%s/data/%s", h.address, h.mountPath, h.secretPath)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	kvData, err := h.fetchKVData(ctx)
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("X-Vault-Token", h.token)
-
-	resp, err := h.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("hashicorp vault returned HTTP %d", resp.StatusCode)
-	}
-
-	var data struct {
-		Data struct {
-			Data map[string]any `json:"data"`
-		} `json:"data"`
-	}
-	dec := json.NewDecoder(io.LimitReader(resp.Body, maxHashiCorpResponseBytes))
-	dec.UseNumber()
-	if err := dec.Decode(&data); err != nil {
+		if errors.Is(err, ErrSecretNotFound) {
+			return nil, nil
+		}
 		return nil, err
 	}
 
-	if len(data.Data.Data) == 0 {
+	if len(kvData) == 0 {
 		return nil, nil
 	}
 
-	list := make([]SecretMetadata, 0, len(data.Data.Data))
-	for k, v := range data.Data.Data {
+	list := make([]SecretMetadata, 0, len(kvData))
+	for k, v := range kvData {
 		if v == nil {
 			continue
 		}

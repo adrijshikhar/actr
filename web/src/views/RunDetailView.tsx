@@ -37,11 +37,34 @@ interface StoredLogLine {
   stepId?: string;
 }
 
+const DEFAULT_LOG_LIMIT = 5000;
+const MAX_LOG_LIMIT = 20000;
+
+function isLiveStatus(status?: string): boolean {
+  return status === 'running' || status === 'in_progress' || status === 'pending';
+}
+
+function isTerminalStatus(status?: string): boolean {
+  return (
+    status === 'completed' ||
+    status === 'success' ||
+    status === 'failed' ||
+    status === 'failure' ||
+    status === 'cancelled' ||
+    status === 'canceled' ||
+    status === 'skipped' ||
+    status === 'interrupted'
+  );
+}
+
 export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   const [run, setRun] = useState<RunRecord | null>(null);
   const [steps, setSteps] = useState<StepMetadata[]>([]);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [logLines, setLogLines] = useState<StoredLogLine[]>([]);
+  const [logsTruncated, setLogsTruncated] = useState(false);
+  const [logLimit, setLogLimit] = useState(DEFAULT_LOG_LIMIT);
+  const [loadingMoreLogs, setLoadingMoreLogs] = useState(false);
   const [stepLogs, setStepLogs] = useState<string[] | null>(null);
   const [metrics, setMetrics] = useState<TelemetrySample[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,17 +73,58 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const stepLogsCacheRef = useRef<Record<string, string[]>>({});
   const selectedStepIdRef = useRef<string | null>(selectedStepId);
+  const logLimitRef = useRef(DEFAULT_LOG_LIMIT);
+  const loadSeqRef = useRef(0);
+  const loadRunDataRef = useRef<() => Promise<void>>(async () => {});
+  const completionRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevRunStatusRef = useRef<{ runId: string | null; status?: string }>({ runId: null });
 
   useEffect(() => {
     selectedStepIdRef.current = selectedStepId;
   }, [selectedStepId]);
 
+  useEffect(() => {
+    logLimitRef.current = logLimit;
+  }, [logLimit]);
+
+  // Reset per-run view state when navigating to a different run
+  useEffect(() => {
+    if (completionRefreshTimerRef.current !== null) {
+      clearTimeout(completionRefreshTimerRef.current);
+      completionRefreshTimerRef.current = null;
+    }
+    prevRunStatusRef.current = { runId, status: undefined };
+    logLimitRef.current = DEFAULT_LOG_LIMIT;
+    setRun(null);
+    setSteps([]);
+    setSelectedStepId(null);
+    setLogLines([]);
+    setLogsTruncated(false);
+    setLogLimit(DEFAULT_LOG_LIMIT);
+    setLoadingMoreLogs(false);
+    setStepLogs(null);
+    setMetrics([]);
+    setLoading(Boolean(runId));
+  }, [runId]);
+
+  // Cancel any pending completion refresh timer on unmount
+  useEffect(() => {
+    return () => {
+      if (completionRefreshTimerRef.current !== null) {
+        clearTimeout(completionRefreshTimerRef.current);
+        completionRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Load run details, initial steps, and telemetry metrics (isolated from step selection)
   const loadRunData = useCallback(async () => {
     if (!runId) return;
+    const seq = ++loadSeqRef.current;
     try {
       setLoading(true);
       const runData = await fetchRun(runId);
+      if (seq !== loadSeqRef.current) return;
       setRun(runData);
       if (runData.steps && runData.steps.length > 0) {
         setSteps(runData.steps);
@@ -69,6 +133,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
       // Load metrics
       try {
         const m = await fetchRunMetrics(runId);
+        if (seq !== loadSeqRef.current) return;
         if (m && m.length > 0) {
           setMetrics(m);
         } else if (
@@ -77,6 +142,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
           runData.status === 'pending'
         ) {
           const cur = await fetchCurrentMetrics();
+          if (seq !== loadSeqRef.current) return;
           if (cur) {
             setMetrics([cur]);
           }
@@ -85,22 +151,35 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
         console.warn('Failed to fetch run metrics:', e);
       }
 
-      // Always fetch existing logs on initial load or refresh
+      // Always fetch existing logs on initial load or refresh (bounded tail by default)
       try {
-        const res = await fetchLogs(runId);
+        const res = await fetchLogs(runId, undefined, {
+          tail: true,
+          maxLines: logLimitRef.current,
+        });
+        if (seq !== loadSeqRef.current) return;
         const lines = (res.logs || []).map((l) => ({
           line: l,
         }));
         setLogLines(lines);
+        setLogsTruncated(Boolean(res.truncated));
       } catch (e) {
         console.warn('Failed to fetch existing logs:', e);
       }
     } catch (err) {
-      console.error('Failed to load run:', err);
+      if (seq === loadSeqRef.current) {
+        console.error('Failed to load run:', err);
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [runId]);
+
+  useEffect(() => {
+    loadRunDataRef.current = loadRunData;
+  }, [loadRunData]);
 
   useEffect(() => {
     loadRunData();
@@ -120,9 +199,11 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
       run?.status === 'success' ||
       run?.status === 'failed';
 
+    const cacheKey = `${runId}:${selectedStepId}`;
+
     // Check in-memory step cache for finished runs
-    if (isFinished && stepLogsCacheRef.current[selectedStepId]) {
-      setStepLogs(stepLogsCacheRef.current[selectedStepId]);
+    if (isFinished && stepLogsCacheRef.current[cacheKey]) {
+      setStepLogs(stepLogsCacheRef.current[cacheKey]);
       return;
     }
 
@@ -132,7 +213,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
         if (active) {
           const fetched = res.logs || [];
           if (isFinished) {
-            stepLogsCacheRef.current[selectedStepId] = fetched;
+            stepLogsCacheRef.current[cacheKey] = fetched;
           }
           setStepLogs(fetched);
         }
@@ -148,100 +229,155 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
     };
   }, [runId, selectedStepId, run?.status]);
 
+  const handleLoadMoreLogs = useCallback(async () => {
+    if (!runId || loadingMoreLogs || logLimit >= MAX_LOG_LIMIT) return;
+    const seq = loadSeqRef.current;
+    try {
+      setLoadingMoreLogs(true);
+      const res = await fetchLogs(runId, undefined, {
+        tail: true,
+        maxLines: MAX_LOG_LIMIT,
+      });
+      if (seq !== loadSeqRef.current) return;
+      logLimitRef.current = MAX_LOG_LIMIT;
+      setLogLimit(MAX_LOG_LIMIT);
+      setLogLines((res.logs || []).map((l) => ({ line: l })));
+      setLogsTruncated(Boolean(res.truncated));
+    } catch (e) {
+      console.warn('Failed to load earlier logs:', e);
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoadingMoreLogs(false);
+      }
+    }
+  }, [runId, loadingMoreLogs, logLimit]);
+
   // Set up SSE live subscription if run is active
+  const runStatus = run?.status;
+
+  // Schedule a delayed authoritative refresh when a run transitions from live -> terminal
+  // Kept separate from the SSE effect so transitioning out of live status does not cancel its own timer.
   useEffect(() => {
-    if (!runId || !run) return;
+    const prev = prevRunStatusRef.current;
+    const transitionedToTerminal =
+      Boolean(runId) &&
+      prev.runId === runId &&
+      isLiveStatus(prev.status) &&
+      isTerminalStatus(runStatus);
 
-    const isRunning =
-      run.status === 'running' || run.status === 'in_progress' || run.status === 'pending';
+    prevRunStatusRef.current = { runId, status: runStatus };
 
-    if (isRunning) {
-      // Connect to SSE stream
-      const unsub = subscribeLogs(
-        runId,
-        (evt: SSELogEvent) => {
-          const text = evt.log_line || evt.line;
-          if (text) {
-            setLogLines((prev) => [...prev, { line: text, stepId: evt.step_id }]);
-            if (evt.step_id && evt.step_id === selectedStepIdRef.current) {
-              setStepLogs((prev) => (prev !== null ? [...prev, text] : [text]));
-            }
-            if (evt.step_id && !evt.step) {
-              setSteps((prev) => {
-                const idx = prev.findIndex((s) => s.id === evt.step_id);
-                if (idx < 0) return prev;
-                const st = prev[idx].status;
-                if (
-                  st === 'running' ||
-                  st === 'in_progress' ||
-                  st === 'completed' ||
-                  st === 'success' ||
-                  st === 'failed'
-                ) {
-                  return prev;
-                }
-                const updated = [...prev];
-                updated[idx] = { ...updated[idx], status: 'running' };
-                return updated;
-              });
-            }
+    if (transitionedToTerminal) {
+      if (completionRefreshTimerRef.current !== null) {
+        clearTimeout(completionRefreshTimerRef.current);
+      }
+      completionRefreshTimerRef.current = setTimeout(() => {
+        completionRefreshTimerRef.current = null;
+        loadRunDataRef.current();
+      }, 600);
+    }
+  }, [runId, runStatus]);
+
+  useEffect(() => {
+    if (!runId || !runStatus) return;
+
+    if (!isLiveStatus(runStatus)) return;
+
+    let active = true;
+    let polling = false;
+
+    // Connect to SSE stream
+    const unsub = subscribeLogs(
+      runId,
+      (evt: SSELogEvent) => {
+        if (!active) return;
+        const text = evt.log_line || evt.line;
+        if (text) {
+          setLogLines((prev) => [...prev, { line: text, stepId: evt.step_id }]);
+          if (evt.step_id && evt.step_id === selectedStepIdRef.current) {
+            setStepLogs((prev) => (prev !== null ? [...prev, text] : [text]));
           }
-
-          // Handle step updates
-          if (evt.step) {
+          if (evt.step_id && !evt.step) {
             setSteps((prev) => {
-              const incoming = evt.step as StepMetadata;
-              const idx = prev.findIndex((s) => s.id === incoming.id || s.name === incoming.name);
-              if (idx >= 0) {
-                const updated = [...prev];
-                updated[idx] = { ...updated[idx], ...incoming };
-                return updated;
+              const idx = prev.findIndex((s) => s.id === evt.step_id);
+              if (idx < 0) return prev;
+              const st = prev[idx].status;
+              if (
+                st === 'running' ||
+                st === 'in_progress' ||
+                st === 'completed' ||
+                st === 'success' ||
+                st === 'failed'
+              ) {
+                return prev;
               }
-              return [...prev, incoming];
+              const updated = [...prev];
+              updated[idx] = { ...updated[idx], status: 'running' };
+              return updated;
             });
           }
-
-          // Handle run status updates
-          if (evt.job || evt.type === 'job_complete' || evt.type === 'run_finished') {
-            setRun((prev) => (prev ? { ...prev, status: evt.job?.status || 'completed' } : prev));
-            // Automatically refresh run data so final metrics_summary, duration, and steps are loaded
-            setTimeout(() => {
-              loadRunData();
-            }, 600);
-          }
-        },
-        {
-          onError: () => {
-            // Reconnection handled inside sse.ts
-          },
         }
-      );
 
-      unsubscribeRef.current = unsub;
-
-      // Poll telemetry metrics every 2.5 seconds while active
-      const metricsInterval = setInterval(async () => {
-        try {
-          const m = await fetchRunMetrics(runId);
-          if (m && m.length > 0) {
-            setMetrics(m);
-          } else {
-            const cur = await fetchCurrentMetrics();
-            if (cur) {
-              setMetrics((prev) => [...prev, cur].slice(-30));
+        // Handle step updates
+        if (evt.step) {
+          setSteps((prev) => {
+            const incoming = evt.step as StepMetadata;
+            const idx = prev.findIndex((s) => s.id === incoming.id || s.name === incoming.name);
+            if (idx >= 0) {
+              const updated = [...prev];
+              updated[idx] = { ...updated[idx], ...incoming };
+              return updated;
             }
-          }
-        } catch {
-          // Ignore polling errors
+            return [...prev, incoming];
+          });
         }
-      }, 2500);
 
-      return () => {
-        unsub();
-        clearInterval(metricsInterval);
-      };
-    }
-  }, [runId, run?.status]);
+        // Handle run status updates; transitioning live -> terminal triggers the delayed refresh effect above
+        if (evt.job || evt.type === 'job_complete' || evt.type === 'run_finished') {
+          setRun((prev) => (prev ? { ...prev, status: evt.job?.status || 'completed' } : prev));
+        }
+      },
+      {
+        onError: () => {
+          // Reconnection handled inside sse.ts
+        },
+      }
+    );
+
+    unsubscribeRef.current = unsub;
+
+    // Poll telemetry metrics every 2.5 seconds while active (non-overlapping)
+    const metricsInterval = setInterval(async () => {
+      if (!active || polling) return;
+      polling = true;
+      try {
+        const m = await fetchRunMetrics(runId);
+        if (!active) return;
+        if (m && m.length > 0) {
+          setMetrics(m);
+        } else {
+          const cur = await fetchCurrentMetrics();
+          if (!active) return;
+          if (cur) {
+            setMetrics((prev) => [...prev, cur].slice(-30));
+          }
+        }
+      } catch {
+        // Ignore polling errors
+      } finally {
+        polling = false;
+      }
+    }, 2500);
+
+    return () => {
+      active = false;
+      unsub();
+      if (unsubscribeRef.current === unsub) {
+        unsubscribeRef.current = null;
+      }
+      clearInterval(metricsInterval);
+    };
+  }, [runId, runStatus]);
 
   // Compute live peaks and totals for metrics cards
   const livePeakCPU = useMemo(() => {
@@ -555,6 +691,33 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
 
             {/* Logs Tab */}
             <TabsContent value="logs" className="flex-1 mt-0">
+              {!selectedStepId && logsTruncated && (
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-geist border border-status-warning-border/60 bg-status-warning-bg/40 px-3 py-2 text-xs font-mono text-status-warning-text">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>
+                      Showing last {logLines.length.toLocaleString()} log lines — earlier lines were truncated.
+                    </span>
+                  </div>
+                  {logLimit < MAX_LOG_LIMIT ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleLoadMoreLogs}
+                      disabled={loadingMoreLogs}
+                      className="h-7 px-2.5 text-[11px] font-mono border-status-warning-border/60 text-status-warning-text hover:bg-status-warning-bg/60"
+                    >
+                      {loadingMoreLogs
+                        ? 'Loading...'
+                        : `Load up to ${MAX_LOG_LIMIT.toLocaleString()} lines`}
+                    </Button>
+                  ) : (
+                    <span className="text-[11px] text-status-warning-text/80">
+                      Max display limit ({MAX_LOG_LIMIT.toLocaleString()}) reached
+                    </span>
+                  )}
+                </div>
+              )}
               <LogViewer
                 logs={displayedLogs}
                 isLoading={loading}

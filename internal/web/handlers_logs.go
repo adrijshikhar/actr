@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 )
+
+var sseHeartbeatInterval = 15 * time.Second
 
 // handleRunLogsStream streams real-time logs and step events for a run via Server-Sent Events (SSE).
 func (s *Server) handleRunLogsStream(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +33,8 @@ func (s *Server) handleRunLogsStream(w http.ResponseWriter, r *http.Request) {
 
 	events, unsubscribe, err := s.cfg.EventSubscriber.SubscribeEvents(r.Context())
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		logger.Error("web: failed to subscribe to events", "run_id", id, "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to subscribe to events")
 		return
 	}
 	if unsubscribe != nil {
@@ -44,12 +49,20 @@ func (s *Server) handleRunLogsStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
+	heartbeat := time.NewTicker(sseHeartbeatInterval)
+	defer heartbeat.Stop()
+
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-s.stopCh:
 			return
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
 		case ev, ok := <-events:
 			if !ok {
 				return

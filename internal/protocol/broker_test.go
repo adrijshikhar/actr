@@ -1335,3 +1335,75 @@ func TestBrokerClient_CheckSleepWallGap_FlushesIdleConnections(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), connCount.Load())
 }
+
+func TestCheckSafeRedirect_NormalizedHostPort(t *testing.T) {
+	prevHTTPS, _ := http.NewRequest(http.MethodGet, "https://example.com/a", nil)
+	reqSameDefaultPort, _ := http.NewRequest(http.MethodGet, "https://example.com:443/b", nil)
+	reqDiffPort, _ := http.NewRequest(http.MethodGet, "https://example.com:8443/b", nil)
+	assert.NoError(t, checkSafeRedirect(reqSameDefaultPort, []*http.Request{prevHTTPS}))
+	assert.Error(t, checkSafeRedirect(reqDiffPort, []*http.Request{prevHTTPS}))
+
+	prevHTTP, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1/a", nil)
+	reqHTTPSameDefault, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:80/b", nil)
+	reqHTTPDiffPort, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8080/b", nil)
+	assert.NoError(t, checkSafeRedirect(reqHTTPSameDefault, []*http.Request{prevHTTP}))
+	assert.Error(t, checkSafeRedirect(reqHTTPDiffPort, []*http.Request{prevHTTP}))
+}
+
+func TestBrokerClient_CreateSession_ReplacesAndZeroesPreviousKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": "new-session"})
+	}))
+	defer srv.Close()
+
+	bc := NewBrokerClient(srv.Client(), srv.URL, "", "cid", nil)
+	oldKey := []byte("0123456789abcdef0123456789abcdef")
+	bc.mu.Lock()
+	bc.sessionKey = oldKey
+	bc.sessionID = "old-session"
+	bc.poolID = 7
+	bc.mu.Unlock()
+
+	require.NoError(t, bc.CreateSession(context.Background(), "agent", 1, 9))
+	assert.Equal(t, "new-session", bc.SessionID())
+	assert.Empty(t, bc.SessionKey())
+	for _, b := range oldKey {
+		assert.Equal(t, byte(0), b, "previous session key bytes must be zeroed")
+	}
+}
+
+func TestBrokerClient_DeleteSession_ClearsStateOn404And410(t *testing.T) {
+	for _, code := range []int{http.StatusNotFound, http.StatusGone} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "gone", code)
+			}))
+			defer srv.Close()
+
+			statePath := filepath.Join(t.TempDir(), ".broker_session")
+			require.NoError(t, os.WriteFile(statePath, []byte("stale-id"), 0o600))
+
+			keyBuf := []byte("abcdef0123456789abcdef0123456789")
+			bc := NewBrokerClient(srv.Client(), srv.URL, "", "cid", nil).WithSessionStatePath(statePath)
+			bc.mu.Lock()
+			bc.sessionID = "stale-id"
+			bc.sessionKey = keyBuf
+			bc.poolID = 5
+			bc.mu.Unlock()
+
+			err := bc.DeleteSession(context.Background())
+			require.Error(t, err)
+			assert.Empty(t, bc.SessionID())
+			assert.Empty(t, bc.SessionKey())
+			bc.mu.RLock()
+			assert.Equal(t, int64(0), bc.poolID)
+			bc.mu.RUnlock()
+			for _, b := range keyBuf {
+				assert.Equal(t, byte(0), b, "session key bytes must be zeroed on 404/410")
+			}
+			_, statErr := os.Stat(statePath)
+			assert.True(t, errors.Is(statErr, os.ErrNotExist))
+		})
+	}
+}
