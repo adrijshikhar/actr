@@ -143,11 +143,14 @@ func deleteTarget(root *os.Root, folder, rel string, sizes *sizer, result *web.S
 	result.FreedBytes += before
 }
 
-// makeWritable opens up read-only folders, which Go's module cache has. Links are not followed.
+// makeWritable opens up read-only folders and files, which Go's module cache has. Links are not followed.
 func makeWritable(root *os.Root, folder, rel string) {
 	err := filepath.WalkDir(filepath.Join(folder, rel), func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.IsDir() {
+		if err != nil {
 			return nil //nolint:nilerr // what stays unreadable makes the second delete fail, which is counted
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
 		}
 		below, err := filepath.Rel(folder, path)
 		if err != nil {
@@ -157,14 +160,84 @@ func makeWritable(root *os.Root, folder, rel string) {
 		if err != nil {
 			return nil //nolint:nilerr // the second delete reports it
 		}
-		if err := root.Chmod(below, info.Mode().Perm()|0o700); err != nil {
-			logger.Warn("storage: cannot make folder writable", "error", err)
+		addPerm := os.FileMode(0o200)
+		if entry.IsDir() {
+			addPerm = 0o700
+		}
+		if err := root.Chmod(below, info.Mode().Perm()|addPerm); err != nil {
+			logger.Warn("storage: cannot make entry writable", "error", err)
 		}
 		return nil
 	})
 	if err != nil {
-		logger.Warn("storage: cannot make folders writable", "error", err)
+		logger.Warn("storage: cannot make entries writable", "error", err)
 	}
+}
+
+// SafeRemoveAll deletes rel inside rootDir using os.OpenRoot containment and
+// read-only entry handling. It rejects symlinks along rootDir or rel.
+func SafeRemoveAll(rootDir, rel string) (int64, error) {
+	if rootDir == "" {
+		return 0, errors.New("root directory must not be empty")
+	}
+	if rel == "" || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return 0, fmt.Errorf("invalid relative cleanup target %q", rel)
+	}
+
+	rootInfo, err := os.Lstat(rootDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("stat root %q: %w", rootDir, err)
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 {
+		return 0, fmt.Errorf("refusing symlink root %q", rootDir)
+	}
+
+	cur := rootDir
+	for _, seg := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return 0, fmt.Errorf("invalid relative cleanup target %q", rel)
+		}
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, fmt.Errorf("stat target %q: %w", cur, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return 0, fmt.Errorf("refusing symlink target %q", cur)
+		}
+	}
+
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return 0, fmt.Errorf("open root %q: %w", rootDir, err)
+	}
+	defer func() {
+		if cerr := root.Close(); cerr != nil {
+			logger.Warn("storage: cannot close root", "error", cerr)
+		}
+	}()
+
+	targetPath := filepath.Join(rootDir, rel)
+	before := newSizer().size(targetPath)
+	err = root.RemoveAll(rel)
+	if errors.Is(err, fs.ErrPermission) {
+		makeWritable(root, rootDir, rel)
+		err = root.RemoveAll(rel)
+	}
+	if err != nil {
+		after := newSizer().size(targetPath)
+		return before - min(before, after), fmt.Errorf("remove %q: %w", targetPath, err)
+	}
+	return before, nil
 }
 
 // emptyLog truncates the daemon log: the service holds the file open, so it must stay.

@@ -2,8 +2,16 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
+)
+
+var (
+	// ErrMaintenanceBusy is returned when maintenance is requested while jobs are active or reserved.
+	ErrMaintenanceBusy = errors.New("cannot enter maintenance while jobs are active or reserved")
+	// ErrMaintenanceActive is returned when maintenance is already in progress.
+	ErrMaintenanceActive = errors.New("maintenance already in progress")
 )
 
 // Permit represents an acquired execution slot that must be released upon job completion.
@@ -62,6 +70,7 @@ type ResourceManager struct {
 	maxJobs      int
 	activeJobs   int
 	reservedJobs int
+	maintaining  bool
 	waitCh       chan struct{}
 	notifyCh     chan struct{}
 	gate         Gate // shared by all workers, also across reloads
@@ -104,7 +113,7 @@ func (r *ResourceManager) WaitAvailable(ctx context.Context) error {
 		}
 
 		r.mu.Lock()
-		if r.activeJobs+r.reservedJobs < r.maxJobs {
+		if !r.maintaining && r.activeJobs+r.reservedJobs < r.maxJobs {
 			r.mu.Unlock()
 			return nil
 		}
@@ -126,7 +135,7 @@ func (r *ResourceManager) waitAndClaim(ctx context.Context, asReservation bool) 
 		}
 
 		r.mu.Lock()
-		if r.activeJobs+r.reservedJobs < r.maxJobs {
+		if !r.maintaining && r.activeJobs+r.reservedJobs < r.maxJobs {
 			if asReservation {
 				r.reservedJobs++
 			} else {
@@ -221,4 +230,49 @@ func (r *ResourceManager) Resize(newMax int) error {
 	default:
 	}
 	return nil
+}
+
+// BeginMaintenance acquires an exclusive maintenance gate on ResourceManager.
+// It returns ErrMaintenanceBusy if active or reserved jobs exist, or ErrMaintenanceActive
+// if maintenance is already held. While held, WaitAvailable, Reserve, and Acquire block
+// until the returned release function is called.
+func (r *ResourceManager) BeginMaintenance() (func(), error) {
+	r.mu.Lock()
+	if r.maintaining {
+		r.mu.Unlock()
+		return nil, ErrMaintenanceActive
+	}
+	if r.activeJobs > 0 || r.reservedJobs > 0 {
+		r.mu.Unlock()
+		return nil, ErrMaintenanceBusy
+	}
+	r.maintaining = true
+	r.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.endMaintenance()
+		})
+	}, nil
+}
+
+// InMaintenance reports whether the exclusive maintenance gate is currently held.
+func (r *ResourceManager) InMaintenance() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.maintaining
+}
+
+func (r *ResourceManager) endMaintenance() {
+	r.mu.Lock()
+	r.maintaining = false
+	close(r.waitCh)
+	r.waitCh = make(chan struct{})
+	r.mu.Unlock()
+
+	select {
+	case r.notifyCh <- struct{}{}:
+	default:
+	}
 }

@@ -237,6 +237,16 @@ func (w *RepoWorker) WithPowerManager(pm *power.Manager) *RepoWorker {
 	return w
 }
 
+// WithCacheConfig configures opt-in cache isolation settings on the worker's coordinator.
+func (w *RepoWorker) WithCacheConfig(cfg config.ResolvedCacheConfig) *RepoWorker {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if c, ok := w.coordinator.(*engine.Coordinator); ok {
+		c.WithCacheConfig(cfg)
+	}
+	return w
+}
+
 // SetRunServiceClient overrides the RunServiceClient (useful for testing and mocking).
 func (w *RepoWorker) SetRunServiceClient(r RunServiceClientInterface) {
 	w.mu.Lock()

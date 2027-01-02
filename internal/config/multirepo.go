@@ -188,6 +188,7 @@ type RepoConfig struct {
 	MaxConcurrentJobs int              `json:"max_concurrent_jobs,omitempty" yaml:"max_concurrent_jobs,omitempty"`
 	Driver            string           `json:"driver,omitempty" yaml:"driver,omitempty"`
 	Limits            LimitsYAMLConfig `json:"limits" yaml:"limits"`
+	Cache             CacheYAMLConfig  `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Vault             VaultYAMLConfig  `json:"vault,omitempty" yaml:"vault,omitempty"`
 }
 
@@ -253,14 +254,16 @@ type GlobalConfig struct {
 	MaxConcurrentJobs int                 `json:"max_concurrent_jobs" yaml:"max_concurrent_jobs"`
 	DefaultDriver     string              `json:"default_driver" yaml:"default_driver"`
 	Retention         RetentionYAMLConfig `json:"retention" yaml:"retention"`
+	Cache             CacheYAMLConfig     `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Docker            DockerDriverConfig  `json:"docker,omitempty" yaml:"docker,omitempty"`
 	Web               WebYAMLConfig       `json:"web,omitempty" yaml:"web,omitempty"`
 }
 
 type SupervisorConfig struct {
-	Version string                `json:"version" yaml:"version"`
-	Global  GlobalConfig          `json:"global" yaml:"global"`
-	Repos   map[string]RepoConfig `json:"repos" yaml:"repos"`
+	Version   string                `json:"version" yaml:"version"`
+	Global    GlobalConfig          `json:"global" yaml:"global"`
+	Repos     map[string]RepoConfig `json:"repos" yaml:"repos"`
+	ConfigDir string                `json:"-" yaml:"-"`
 }
 
 // IsMultiRepoConfig inspects the YAML file at configPath and returns true if it
@@ -310,6 +313,10 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve config base dir: %w", err)
 	}
+	cfg.ConfigDir = absBaseDir
+	if err := cfg.Global.Cache.Validate(absBaseDir); err != nil {
+		return nil, fmt.Errorf("global cache: %w", err)
+	}
 	for alias, repo := range cfg.Repos {
 		if err := ValidateRepoAlias(alias); err != nil {
 			return nil, fmt.Errorf("repo %q: %w", alias, err)
@@ -331,6 +338,9 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 		}
 		if _, err := repo.ParseLimits(); err != nil {
 			return nil, fmt.Errorf("repo %q: %w", alias, err)
+		}
+		if _, err := ResolveRepoCacheConfig(absBaseDir, cfg.Global.Cache, repo.Cache); err != nil {
+			return nil, fmt.Errorf("repo %q cache: %w", alias, err)
 		}
 		cfg.Repos[alias] = repo
 	}

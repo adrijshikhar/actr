@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/logger"
+	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/web"
 )
 
@@ -120,6 +122,77 @@ func (s *sizer) size(path string) int64 {
 		logger.Warn("storage: cannot measure folder", "error", err)
 	}
 	return total
+}
+
+// MeasureDir measures disk usage of path without following symlinks.
+// Returns 0, nil when path does not exist, and an error if path is a symlink.
+func MeasureDir(path string) (int64, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return 0, fmt.Errorf("refusing to measure symlink %q", path)
+	}
+	return newSizer().size(path), nil
+}
+
+// MeasureFile returns disk usage of a regular file without following symlinks.
+func MeasureFile(path string) (int64, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, nil
+	}
+	bytes, _, _ := diskUsage(info)
+	return bytes, nil
+}
+
+// CountStaleWorkDirs counts non-running job workspaces and measures their disk usage across configured repos.
+func CountStaleWorkDirs(configDir string, runningJobs []*monitor.JobInfo) (count int, bytes int64, err error) {
+	repos, err := repoFolders(configDir)
+	if err != nil {
+		return 0, 0, err
+	}
+	busy := protect(runningJobs)
+	sizes := newSizer()
+	var seen []fs.FileInfo
+
+	for _, repo := range repos {
+		folder, err := workFolder(repo)
+		if err != nil {
+			continue
+		}
+		info, err := os.Lstat(folder)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if containsFile(seen, info) {
+			continue
+		}
+		seen = append(seen, info)
+
+		for _, entry := range readDir(folder) {
+			name := entry.Name()
+			if entry.IsDir() && jobFolderName.MatchString(name) && !busy.has(name) {
+				count++
+			}
+		}
+		for _, t := range listFolder(folder) {
+			if t.item == web.StorageJobFolders && !busy.has(t.name()) {
+				bytes += sizes.size(t.path())
+			}
+		}
+	}
+	return count, bytes, nil
 }
 
 func (m *Manager) startScanLocked() {

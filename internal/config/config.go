@@ -258,6 +258,7 @@ type RunnerYAMLConfig struct {
 	} `json:"limits" yaml:"limits"`
 	Driver    DriverConfig        `json:"driver" yaml:"driver"`
 	Retention RetentionYAMLConfig `json:"retention,omitempty" yaml:"retention,omitempty"`
+	Cache     CacheYAMLConfig     `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Vault     VaultYAMLConfig     `json:"vault,omitempty" yaml:"vault,omitempty"`
 }
 
@@ -306,6 +307,9 @@ func LoadYAMLConfig(path string) (*RunnerYAMLConfig, error) {
 	var cfg RunnerYAMLConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal yaml config: %w", err)
+	}
+	if err := cfg.Cache.Validate(filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("validate yaml cache config: %w", err)
 	}
 	return &cfg, nil
 }

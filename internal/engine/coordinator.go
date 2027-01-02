@@ -51,6 +51,7 @@ type Coordinator struct {
 	repoURL           string
 	defaultRepo       string
 	repoAlias         string
+	cacheCfg          config.ResolvedCacheConfig
 	tracer            *telemetry.Manager
 	ownsDefaultTracer bool
 	actionResolver    action.Resolver
@@ -101,6 +102,14 @@ func (c *Coordinator) WithRepoAlias(alias string) *Coordinator {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.repoAlias = alias
+	return c
+}
+
+// WithCacheConfig configures opt-in host-driver cache isolation settings for this Coordinator.
+func (c *Coordinator) WithCacheConfig(cfg config.ResolvedCacheConfig) *Coordinator {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cacheCfg = cfg
 	return c
 }
 
@@ -682,6 +691,10 @@ func (c *Coordinator) prepareJobWorkspace(
 		runnerName,
 		meta.workflowName,
 	)
+
+	if err := c.applyIsolatedCaches(d, job, cumulativeEnv); err != nil {
+		return nil, fmt.Errorf("configure isolated caches: %w", err)
+	}
 
 	jobCtx := &driver.JobContext{
 		JobID:          meta.jobID,
@@ -2743,6 +2756,59 @@ func hydrateJobEnvironment(
 		workflowName = job.Variables["GITHUB_WORKFLOW"]
 	}
 	return cumulativeEnv, parsedContext, workflowName
+}
+
+func (c *Coordinator) applyIsolatedCaches(d driver.Driver, job *protocol.JobSpecification, env map[string]string) error {
+	c.mu.RLock()
+	cacheCfg := c.cacheCfg
+	repoAlias := c.repoAlias
+	runnerName := c.runnerName
+	c.mu.RUnlock()
+
+	if !cacheCfg.Isolate {
+		return nil
+	}
+	if d == nil || !strings.EqualFold(d.Name(), "host") {
+		return nil
+	}
+	if job != nil && job.Container != nil {
+		return nil
+	}
+
+	alias := cacheRepoAlias(repoAlias, runnerName)
+	entries := []struct {
+		kind   string
+		envVar string
+		dir    string
+	}{
+		{config.CacheKindGoBuild, "GOCACHE", cacheCfg.GoBuildDir()},
+		{config.CacheKindGoMod, "GOMODCACHE", cacheCfg.GoModDir()},
+		{config.CacheKindCargo, "CARGO_TARGET_DIR", cacheCfg.CargoTargetDir(alias)},
+	}
+	for _, entry := range entries {
+		if !cacheCfg.HasKind(entry.kind) {
+			continue
+		}
+		if _, exists := env[entry.envVar]; exists {
+			continue
+		}
+		if err := os.MkdirAll(entry.dir, 0o700); err != nil {
+			return fmt.Errorf("create %s cache dir %q: %w", entry.kind, entry.dir, err)
+		}
+		env[entry.envVar] = entry.dir
+	}
+	return nil
+}
+
+func cacheRepoAlias(repoAlias, runnerName string) string {
+	trimmed := strings.TrimSpace(repoAlias)
+	if config.ValidateRepoAlias(trimmed) == nil {
+		return trimmed
+	}
+	if trimmed != "" {
+		return driver.SanitizeFileComponent(trimmed, "default")
+	}
+	return driver.SanitizeFileComponent(strings.TrimSpace(runnerName), "default")
 }
 
 func (c *Coordinator) startLeaseRenewal(
