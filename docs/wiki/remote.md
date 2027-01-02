@@ -215,7 +215,7 @@ Where the agent runs, add the server. The key is shown one time, when you make i
 claude mcp add --transport http home-server http://192.168.1.20:18490/mcp --header "Authorization: Bearer <key>"
 ```
 
-For this computer, no key is needed:
+For the actr on this computer. No key is needed, unless the dashboard is also open to others (a network `host` or a `public_url`); then add the same `--header`:
 
 ```sh
 claude mcp add --transport http actr http://127.0.0.1:18490/mcp
@@ -228,7 +228,7 @@ Each server is its own entry. The dashboard must run (`actr web start`, or `actr
 | `actr_status` | Server name, version, runner connected or not, slots, runners, CPU and memory |
 | `actr_list_runs` | Runs, newest first. Filter by repo, status or search. Paged |
 | `actr_get_run` | One run with its steps. `run` is a full id or `latest` |
-| `actr_get_logs` | Log lines of a run, or of one step: the last lines, or read on from an offset. At most 50 KB per answer |
+| `actr_get_logs` | Log lines of a run, or of one step: the last lines, or read on from an offset. At most 50 KB of text per answer |
 | `actr_get_events` | Runner activity, newest first |
 | `actr_watch_run` | Waits until a run ends, for up to 50 seconds |
 

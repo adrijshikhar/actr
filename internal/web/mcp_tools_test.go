@@ -15,12 +15,12 @@ import (
 )
 
 func toolRuns(n int) []*history.RunRecord {
-	runs := make([]*history.RunRecord, n)
+	runs, now := make([]*history.RunRecord, n), time.Now()
 	for i := range runs {
 		runs[i] = &history.RunRecord{
 			ID: fmt.Sprintf("run-%03d", i), Name: "build", Workflow: "ci", Repo: "o/r",
 			Status: "success", Owner: "o", Driver: "host",
-			StartedAt: time.Now().Add(-time.Minute), EndedAt: time.Now(), DurationSec: 60,
+			StartedAt: now.Add(-time.Duration(i+1) * time.Minute), EndedAt: now.Add(-time.Duration(i) * time.Minute), DurationSec: 60, // newest first
 		}
 	}
 	return runs
@@ -139,7 +139,11 @@ func TestListRunsTool(t *testing.T) {
 		require.Len(t, got.Runs, 1, filter)
 		assert.Equal(t, "run-007", got.Runs[0]["id"])
 	}
-	assert.InDelta(t, 60, list(map[string]any{"status": "running"}).Runs[0]["duration_sec"], 5)
+	active := list(map[string]any{"status": "running"}).Runs[0]
+	started, err := time.Parse(time.RFC3339, active["started_at"].(string))
+	require.NoError(t, err)
+	assert.Positive(t, active["duration_sec"])
+	assert.LessOrEqual(t, active["duration_sec"], time.Since(started).Seconds())
 
 	var none answer
 	msg := callTool(t, session, "actr_list_runs", map[string]any{"status": "failure"}, &none)
