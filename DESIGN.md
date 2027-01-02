@@ -403,7 +403,7 @@ Frames `Run detail, running`, `Run detail, failed`, `Run detail, metrics`.
 Left, in both tabs:
 
 - Details card, padding 7 16, rows 24 high, label left (`label-13` `gray-900`), value right (`label-13`): `Duration`, `Started`, `Repository`, `Driver`, `Run ID` (mono).
-- Steps card: head 40, `Steps` (`heading-14`) left, `3 steps` (`label-13` `gray-900`) right. List padding 8, gap 2. Rows 32 high, padding 0 8, radius 6, gap 8: status icon (`layers` for `All steps`), name `label-13`, duration `label-13` `gray-900` at the right (`--` if none). `All steps` shows the line count (`1,204 lines`) once no step runs. Chosen row `gray-200`. The card ends after its last step; when it reaches the bottom, the list scrolls (15 steps in view at 1440×900) and a fade of 24 px at its lower edge, in the card's colour, shows that more steps follow. At the end of the list the fade is gone.
+- Steps card: head 40, `Steps` (`heading-14`) left, `3 steps` (`label-13` `gray-900`) right. List padding 8, gap 2. Rows 32 high, padding 0 8, radius 6, gap 8: status icon (`layers` for `All steps`), name `label-13`, duration `label-13` `gray-900` at the right (`--` if none). `All steps` shows the line count (`1,204 lines`) once no step runs or waits, the same number as over the log. Chosen row `gray-200`. The card ends after its last step; when it reaches the bottom, the list scrolls (15 steps in view at 1440×900) and a fade of 24 px at its lower edge, in the card's colour, shows that more steps follow. At the end of the list the fade is gone.
 
 Right, `Logs`:
 
@@ -421,7 +421,7 @@ Right, `Metrics`:
 
 ### 5  Secrets
 
-Frame `Secrets`. One card with no fixed height. Head: `4 secrets` (`1 secret` for one); right: reload and Primary `Add secret` (`plus`), gap 8. Table: `Key` 2fr (`key-round` + `label-13-mono`), `Stored in` 3fr (`gray-900`, `macOS Keychain`), 28 px with a `trash-2` icon button. Rows 40. No scope, no date (the keychain returns none). While loading and after an error the head shows `--` and the card a skeleton, never `0 secrets`.
+Frame `Secrets`. One card with no fixed height. Head: `4 secrets` (`1 secret` for one); right: reload and Primary `Add secret` (`plus`), gap 8. Table: `Key` 2fr (`key-round` + `label-13-mono`), `Stored in` 3fr (`gray-900`, `macOS Keychain`), 28 px with a `trash-2` icon button. Rows 40. No scope, no date (the keychain returns none). While loading the head shows `--` and the card a skeleton; after a failed read both show `--`. Never `0 secrets` when the number is not known.
 
 ### 5  Secrets: dialogs
 
