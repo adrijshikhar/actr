@@ -328,7 +328,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 	api := strings.HasPrefix(r.URL.Path, "/api/")
-	if api {
+	proxied := strings.HasPrefix(r.URL.Path, serversPrefix)
+	if api || proxied {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 
@@ -337,7 +338,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !api {
+	if !api && !proxied {
 		if !s.redirectWithCode(w, r) {
 			s.mux.ServeHTTP(w, r)
 		}
@@ -345,6 +346,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.requireLocalOrigin(w, r) {
+		return
+	}
+	if proxied {
+		s.serveServerProxy(w, r)
 		return
 	}
 	r, stop, ok := s.authorize(w, r)
