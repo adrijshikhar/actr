@@ -20,7 +20,7 @@ export function ActrLogo({ kind = 'mark', size = 20, className }: ActrLogoProps)
         viewBox="0 0 5 5"
         role="img"
         aria-label="actr"
-        className="flex-shrink-0"
+        className="shrink-0"
       >
         <path d={BODY_PATH} className="fill-gray-1000" />
         <path d={PIXEL_PATH} className="fill-blue-700" />

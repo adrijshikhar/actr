@@ -66,14 +66,14 @@ export function StatusIcon({ status, size = 16, decorative = false, className }:
       size={size}
       // 1.5 px line at every size
       strokeWidth={36 / size}
-      className={cn(SIZE_CLASS[size], 'flex-shrink-0', TONE_CLASS[meta.tone], className)}
+      className={cn(SIZE_CLASS[size], 'shrink-0', TONE_CLASS[meta.tone], className)}
     />
   );
   if (decorative) return icon;
 
   return (
     <Tooltip content={meta.label}>
-      <span role="img" aria-label={meta.accessibleLabel} className="inline-flex flex-shrink-0 align-middle">
+      <span role="img" aria-label={meta.accessibleLabel} className="inline-flex shrink-0 align-middle">
         {icon}
       </span>
     </Tooltip>

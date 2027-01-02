@@ -57,7 +57,7 @@ export function CountTile({
             {figure}
           </span>
         )}
-        <span className="flex-shrink-0" aria-hidden="true">
+        <span className="shrink-0" aria-hidden="true">
           <CountTileIcon icon={icon} highlightError={highlightError} chevron={chevron} />
         </span>
       </span>

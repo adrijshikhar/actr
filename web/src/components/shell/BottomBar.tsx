@@ -24,7 +24,7 @@ export function BottomBar() {
               onClick={() => setActiveTab(tab)}
               className={cn(
                 'relative flex h-14 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-1',
-                'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-700',
+                'focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-700',
                 active ? 'text-gray-1000' : 'text-gray-900'
               )}
             >

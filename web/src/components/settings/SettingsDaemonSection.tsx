@@ -150,7 +150,7 @@ function DaemonStatusControls({
   }
   const disabled = view.mode === 'stopping';
   return (
-    <div className="flex gap-2 [&>*]:flex-1">
+    <div className="flex gap-2 *:flex-1">
       <Button variant="secondary" size={size} disabled={disabled} onClick={onRestartClick}>
         <RotateCw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         <span>Restart</span>

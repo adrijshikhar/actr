@@ -72,7 +72,7 @@ function SlotsCard(props: DashboardPhoneProps) {
         <span className="heading-24 tabular-nums text-gray-1000">{text.head}</span>
         <span className="label-14 tabular-nums text-gray-900">{text.sub}</span>
       </span>
-      <ChevronRight className="-mr-[5px] h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
+      <ChevronRight className="mr-[-5px] h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
     </button>
   );
 }

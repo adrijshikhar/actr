@@ -22,7 +22,7 @@ export const LINE_PROPS = { type: 'linear', strokeWidth: 1.5, dot: false, isAnim
 function Key({ name, value, color, isPhone }: ChartSeries & { isPhone: boolean }) {
   return (
     <span className={cn('inline-flex items-center', isPhone ? 'label-12 gap-2' : 'label-13 gap-1.5')}>
-      <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
+      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
       <span className="text-gray-900">{name}</span>
       <span className={cn('tabular-nums', isPhone ? 'text-gray-900' : 'text-gray-1000')}>{value}</span>
     </span>

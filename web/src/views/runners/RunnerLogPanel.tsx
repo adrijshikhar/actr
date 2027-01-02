@@ -29,7 +29,7 @@ export function RunnerLogPanel(props: RunnerLogProps & { daemonRunning: boolean 
     </>
   );
   if (!fullScreen) {
-    return <Card className="flex min-h-[240px] flex-1 flex-col overflow-hidden p-0 md:p-0 [contain:size]">{body}</Card>;
+    return <Card className="flex min-h-[240px] flex-1 flex-col overflow-hidden p-0 md:p-0 contain-[size]">{body}</Card>;
   }
   return (
     <Dialog open onOpenChange={setFullScreen}>

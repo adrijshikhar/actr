@@ -36,12 +36,12 @@ export function Note({ tone, filled = false, title, children, action, className 
         className
       )}
     >
-      <Icon className={cn('h-4 w-4 flex-shrink-0', title && children ? 'mt-0.5 self-start' : 'my-0.5')} aria-hidden="true" />
+      <Icon className={cn('h-4 w-4 shrink-0', title && children ? 'mt-0.5 self-start' : 'my-0.5')} aria-hidden="true" />
       <div className="min-w-0 flex-1 basis-40">
         {title && <div className="font-medium">{title}</div>}
         {children && <div>{children}</div>}
       </div>
-      {action && <div className="ml-auto flex-shrink-0">{action}</div>}
+      {action && <div className="ml-auto shrink-0">{action}</div>}
     </div>
   );
 }

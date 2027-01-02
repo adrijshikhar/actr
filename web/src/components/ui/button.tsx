@@ -66,7 +66,7 @@ function PendingContent({ label, children }: { label?: string; children: React.R
         {children}
       </span>
       <span className={layer}>
-        <LoaderCircle animate loop size={16} strokeWidth={1.5} className="flex-shrink-0" aria-hidden="true" />
+        <LoaderCircle animate loop size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
         {label ? <span>{label}</span> : children}
       </span>
     </span>
@@ -135,7 +135,7 @@ const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
           aria-label={label}
           aria-busy={pending || undefined}
           disabled={disabled || pending}
-          className={cn('flex-shrink-0', className)}
+          className={cn('shrink-0', className)}
           {...props}
         >
           {pending ? (

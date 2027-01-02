@@ -29,8 +29,8 @@ function NavButton({ icon: Icon, label, active = false, mark, onClick }: NavButt
         onClick={onClick}
         className={cn(
           // relative z-[1]: above the gliding fill of the active item.
-          'relative z-[1] flex h-10 w-full shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 text-left',
-          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700',
+          'relative z-1 flex h-10 w-full shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 text-left',
+          'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700',
           active ? 'text-gray-1000' : 'text-gray-900 hover:bg-gray-100'
         )}
       >

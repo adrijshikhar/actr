@@ -56,7 +56,7 @@ const DialogContent = React.forwardRef<React.ComponentRef<typeof DialogPrimitive
         data-form="dialog"
         className={cn(
           // Centred without translate: motion owns the transform.
-          'fixed inset-0 z-50 m-auto flex h-fit max-h-[calc(100dvh-32px)] w-[calc(100%-32px)] max-w-[540px] flex-col gap-5 overflow-y-auto rounded-xl border bg-background-100 p-5 text-gray-1000 focus:outline-none [&.h-dvh]:max-h-none',
+          'fixed inset-0 z-50 m-auto flex h-fit max-h-[calc(100dvh-32px)] w-[calc(100%-32px)] max-w-[540px] flex-col gap-5 overflow-y-auto rounded-xl border bg-background-100 p-5 text-gray-1000 focus:outline-hidden [&.h-dvh]:max-h-none',
           className
         )}
         {...props}
@@ -75,7 +75,7 @@ function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
     <div
       className={cn(
         // Flush with the edges of DialogContent (p-5).
-        '-mx-5 -mb-5 flex h-14 flex-shrink-0 items-center justify-between gap-2 rounded-b-[11px] border-t bg-background-200 px-5 [&>:only-child]:ml-auto',
+        '-mx-5 -mb-5 flex h-14 shrink-0 items-center justify-between gap-2 rounded-b-[11px] border-t bg-background-200 px-5 *:only:ml-auto',
         className
       )}
       {...props}

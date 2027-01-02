@@ -21,7 +21,7 @@ export function PhoneRunnerLog(props: PhoneRunnerLogProps) {
   const count = `${state.entries.length}${state.hasOlder ? '+' : ''}`;
 
   return (
-    <div className="-m-4 flex min-h-[400px] flex-1 flex-col [contain:size]">
+    <div className="-m-4 flex min-h-[400px] flex-1 flex-col contain-[size]">
       <h2 id={titleId} className="sr-only">Runner log</h2>
       <PhoneLogTools placeholder="Search entries" search={filters.q} onSearch={(q) => changeFilters({ q })}
         level={filters.level} onLevel={(level) => changeFilters({ level })}

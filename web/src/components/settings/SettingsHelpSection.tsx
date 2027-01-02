@@ -25,7 +25,7 @@ function Command({ command, isPhone }: { command: string; isPhone: boolean }) {
 
 function StepNumber({ value }: { value: number }) {
   return (
-    <span className="label-12 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border text-gray-900">
+    <span className="label-12 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-gray-900">
       {value}
     </span>
   );
@@ -40,7 +40,7 @@ function ExternalRow({ href, label }: { href: string; label: string }) {
       className="label-14 flex min-h-12 items-center justify-between gap-3 font-medium text-gray-1000 hover:bg-gray-100"
     >
       <span>{label}</span>
-      <ExternalLink className="h-4 w-4 flex-shrink-0 text-gray-900" aria-hidden="true" />
+      <ExternalLink className="h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
     </a>
   );
 }
