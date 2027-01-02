@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.0](https://github.com/adrijshikhar/actr/compare/v0.5.0...v0.6.0) (2027-01-02)
+
+
+### Features
+
+* **cache:** separate build caches for jobs, with limits and a clean-up ([#45](https://github.com/adrijshikhar/actr/issues/45)) ([7b15040](https://github.com/adrijshikhar/actr/commit/7b15040f7ea53e9838b298da5f30bf923d76902b))
+* **web:** manage several servers in one dashboard ([#50](https://github.com/adrijshikhar/actr/issues/50)) ([cfdebc4](https://github.com/adrijshikhar/actr/commit/cfdebc4575a174e72890ad11722b148010af2577))
+* **web:** page addresses, calmer motion and newer build tools ([#44](https://github.com/adrijshikhar/actr/issues/44)) ([a84028e](https://github.com/adrijshikhar/actr/commit/a84028e9dc1027852b080d13304c7c1464179ab0))
+* **web:** redesign the dashboard for desktop and phone, with updates, storage and daemon log ([#39](https://github.com/adrijshikhar/actr/issues/39)) ([aa7ff59](https://github.com/adrijshikhar/actr/commit/aa7ff590542951c294631fe499d42d847fb734ba))
+* **web:** run actr on a server and log in with access keys ([#47](https://github.com/adrijshikhar/actr/issues/47)) ([74939b5](https://github.com/adrijshikhar/actr/commit/74939b5f2933a68755a5aebe5c159fe25704c70a))
+* **web:** show more on each page with a compact layout ([#46](https://github.com/adrijshikhar/actr/issues/46)) ([44e03f3](https://github.com/adrijshikhar/actr/commit/44e03f33833b402d6f311871c213f79415a0d7f1))
+* **web:** switch, limit and clean-up for the build caches in Settings ([#48](https://github.com/adrijshikhar/actr/issues/48)) ([2ddf3ab](https://github.com/adrijshikhar/actr/commit/2ddf3ab686a9a667f77f8f24829c53ae8003e5bf))
+
+
+### Bug Fixes
+
+* **engine:** keep the step id when a step also has a name ([#41](https://github.com/adrijshikhar/actr/issues/41)) ([d028334](https://github.com/adrijshikhar/actr/commit/d0283340916d79bed1191875a99d66c17578e388))
+* **monitor:** make copy work outside macOS and texts readable on light terminals ([#49](https://github.com/adrijshikhar/actr/issues/49)) ([9ff46ba](https://github.com/adrijshikhar/actr/commit/9ff46ba38f49583af612a5487f3dd47fc3522625))
+* **runner:** stay online during a job, stop cancelled jobs at once, and free a busy CPU core ([#51](https://github.com/adrijshikhar/actr/issues/51)) ([0670e9f](https://github.com/adrijshikhar/actr/commit/0670e9fd170b491ee3df0996e193f460b754d008))
+
 ## [0.5.0](https://github.com/adrijshikhar/actr/compare/v0.4.1...v0.5.0) (2027-01-01)
 
 
