@@ -3861,13 +3861,16 @@ func TestCoordinator_ExecuteJob_OutputsByWorkflowStepID(t *testing.T) {
 				"NAMED":   {"expr": "steps.version.outputs.tag"},
 				"HYPHEN":  {"expr": "steps.find-tag.outputs.tag"},
 				"UNNAMED": {"expr": "steps.plain.outputs.tag"}
-			}}
+			}},
+			{"id": "guid-6", "contextName": "__run_3", "displayNameToken": "Build", "condition": "steps.version.outputs.tag == 'named'",
+				"inputs": {"script": "echo Building ${{ steps.version.outputs.tag }}"}}
 		]
 	}`), &job))
 
 	_, err := coord.ExecuteJob(context.Background(), &job, "", "")
 	require.NoError(t, err)
-	require.Len(t, d.stepsRun, 5)
+	require.Len(t, d.stepsRun, 6, "the if: of the last step sees the output")
+	assert.Equal(t, "echo Building named", d.stepsRun[5].Script)
 	env := d.stepsRun[4].Environment
 	assert.Equal(t, "named", env["NAMED"], "a step with a name keeps its id, also when another step has that id as its name")
 	assert.Equal(t, "hyphen", env["HYPHEN"])

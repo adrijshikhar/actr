@@ -27,7 +27,7 @@ type StepReference struct {
 // JobStep represents a single step within an acquired job specification.
 type JobStep struct {
 	ID               string            `json:"id"`
-	ContextName      string            `json:"contextName,omitempty"` // the workflow's `id:`, the key in the steps context
+	ContextName      string            `json:"contextName,omitempty"` // the workflow's `id:`, or a generated name such as __run; the key in the steps context
 	Name             string            `json:"name"`
 	Type             string            `json:"type"` // "script", "run", "uses"
 	Script           string            `json:"script,omitempty"`

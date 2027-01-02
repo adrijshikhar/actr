@@ -898,11 +898,7 @@ func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, st
 	}
 
 	// Step succeeded: parse environment, output, and path files
-	contextName := step.ContextName
-	if contextName == "" {
-		contextName = step.Name
-	}
-	if err := c.ingestStepCommandFiles(cmdFiles, state.jobID, stepID, contextName, state.ws.cumulativeEnv, state.outputs, state.ws.parsedContext, state.jobMasker); err != nil {
+	if err := c.ingestStepCommandFiles(cmdFiles, state.jobID, stepID, step.ContextName, state.ws.cumulativeEnv, state.outputs, state.ws.parsedContext, state.jobMasker); err != nil {
 		state.stepResults = append(state.stepResults, protocol.StepResult{
 			ID:         stepID,
 			Conclusion: "failure",
