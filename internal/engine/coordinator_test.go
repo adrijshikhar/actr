@@ -3835,6 +3835,45 @@ func TestCoordinator_ExecuteJob_SecretsStayOutOfJobOutputs(t *testing.T) {
 	assert.Equal(t, "secret-job-token", d.stepsRun[1].Environment["FROM_S1"], "later steps of the job still get it")
 }
 
+// GitHub sends the workflow's `id:` as contextName, next to its own id and the display name.
+func TestCoordinator_ExecuteJob_OutputsByWorkflowStepID(t *testing.T) {
+	d := &mockDriver{
+		executeFunc: func(_ context.Context, step *driver.StepSpec, _, _ io.Writer) (*driver.StepResult, error) {
+			if strings.HasPrefix(step.Script, "tag=") {
+				if err := os.WriteFile(step.Environment["GITHUB_OUTPUT"], []byte(step.Script+"\n"), 0o600); err != nil {
+					return nil, err
+				}
+			}
+			return &driver.StepResult{ExitCode: 0}, nil
+		},
+	}
+	coord := NewCoordinator(d, nil, t.TempDir()).WithOutput(io.Discard, io.Discard).WithStepLogger(false)
+
+	var job protocol.JobSpecification
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"jobId": "job-step-ids",
+		"steps": [
+			{"id": "guid-1", "contextName": "version", "displayNameToken": "Find version", "inputs": {"script": "tag=named"}},
+			{"id": "guid-2", "contextName": "find-tag", "displayNameToken": "Find tag", "inputs": {"script": "tag=hyphen"}},
+			{"id": "guid-3", "contextName": "plain", "inputs": {"script": "tag=unnamed"}},
+			{"id": "guid-4", "contextName": "__run", "displayNameToken": "version", "inputs": {"script": "tag=other"}},
+			{"id": "guid-5", "contextName": "__run_2", "displayNameToken": "Read", "inputs": {"script": "read"}, "environment": {
+				"NAMED":   {"expr": "steps.version.outputs.tag"},
+				"HYPHEN":  {"expr": "steps.find-tag.outputs.tag"},
+				"UNNAMED": {"expr": "steps.plain.outputs.tag"}
+			}}
+		]
+	}`), &job))
+
+	_, err := coord.ExecuteJob(context.Background(), &job, "", "")
+	require.NoError(t, err)
+	require.Len(t, d.stepsRun, 5)
+	env := d.stepsRun[4].Environment
+	assert.Equal(t, "named", env["NAMED"], "a step with a name keeps its id, also when another step has that id as its name")
+	assert.Equal(t, "hyphen", env["HYPHEN"])
+	assert.Equal(t, "unnamed", env["UNNAMED"])
+}
+
 func TestCoordinator_ExecuteJob_ActionGetsItsScriptInput(t *testing.T) {
 	if _, err := action.NewHostNodeDetector("").Detect(context.Background()); err != nil {
 		t.Skipf("Node.js runtime not found on host, skipping: %v", err)
