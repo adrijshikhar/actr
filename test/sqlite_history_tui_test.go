@@ -455,6 +455,7 @@ func TestSQLiteHistory_TUI_EndToEndIntegration(t *testing.T) {
 	// -------------------------------------------------------------------------
 	// 8. Test Clipboard Copy (CopyText and 'c' Keyboard Shortcut)
 	// -------------------------------------------------------------------------
+	t.Setenv("SSH_TTY", "/dev/pts/0") // over SSH no local clipboard tool is ever called
 	restoreWriter := tui.SetClipboardWriterForTest(io.Discard)
 	defer restoreWriter()
 	restoreCmd := tui.SetExecCommandForTest(func(name string, arg ...string) *exec.Cmd {
@@ -474,7 +475,7 @@ func TestSQLiteHistory_TUI_EndToEndIntegration(t *testing.T) {
 	}
 	m = resModel.(*tui.DashboardModel)
 
-	expectedToast := fmt.Sprintf("✓ Copied %d lines to clipboard", len(aimLogLines))
+	expectedToast := fmt.Sprintf("Sent %d lines to the clipboard of your terminal", len(aimLogLines))
 	assert.Equal(t, expectedToast, m.ToastMsg())
 	assert.Contains(t, m.View(), expectedToast)
 

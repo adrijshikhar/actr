@@ -3,153 +3,155 @@ package tui
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
+	"io"
+	"os"
 	"os/exec"
-	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestCopyText_OSC52(t *testing.T) {
-	oldWriter := clipboardWriter
-	oldGOOS := currentGOOS
-	defer func() {
-		clipboardWriter = oldWriter
-		currentGOOS = oldGOOS
-	}()
+// No test in this package may reach the real clipboard or the real terminal.
+func TestMain(m *testing.M) {
+	clipboardWriter = io.Discard
+	execCommand = func(string, ...string) *exec.Cmd { return exec.Command("/nonexistent/clipboard-tool") }
+	writeLocalClipboard = func(string) error { return errors.New("stubbed in tests") }
+	os.Exit(m.Run())
+}
 
-	currentGOOS = "linux" // Ensure pbcopy is not invoked
-	var buf bytes.Buffer
-	clipboardWriter = &buf
+type clipboardCalls struct {
+	pbcopy, local int
+	terminal      bytes.Buffer
+}
 
-	input := "Hello, actr terminal clipboard!\nLine 2 with special chars: ⚡ 🚀"
-	err := CopyText(input)
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
+func stubClipboard(t *testing.T, goos string, env map[string]string, pbcopyFails, localFails bool) *clipboardCalls {
+	t.Helper()
+	for _, k := range []string{"SSH_CONNECTION", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY", "TERMUX_VERSION"} {
+		t.Setenv(k, env[k])
 	}
+	calls := &clipboardCalls{}
+	oldGOOS, oldCmd, oldLocal := currentGOOS, execCommand, writeLocalClipboard
+	restoreWriter := SetClipboardWriterForTest(&calls.terminal)
+	t.Cleanup(func() {
+		currentGOOS, execCommand, writeLocalClipboard = oldGOOS, oldCmd, oldLocal
+		restoreWriter()
+	})
+	currentGOOS = goos
+	execCommand = func(name string, _ ...string) *exec.Cmd {
+		assert.Equal(t, "pbcopy", name)
+		calls.pbcopy++
+		if pbcopyFails {
+			return exec.Command("/nonexistent/clipboard-tool")
+		}
+		// The test binary itself, running no test: exits 0 on every platform.
+		return exec.Command(os.Args[0], "-test.run=^$")
+	}
+	writeLocalClipboard = func(string) error {
+		calls.local++
+		if localFails {
+			return errors.New("no clipboard tool")
+		}
+		return nil
+	}
+	return calls
+}
 
-	out := buf.String()
-	prefix := "\x1b]52;c;"
-	suffix := "\x07"
-	if !strings.HasPrefix(out, prefix) {
-		t.Fatalf("expected OSC 52 prefix %q, got %q", prefix, out)
+func TestCopyOrder(t *testing.T) {
+	x11 := map[string]string{"DISPLAY": ":0"}
+	tests := []struct {
+		name                    string
+		goos                    string
+		env                     map[string]string
+		pbcopyFails, localFails bool
+		pbcopy, local           int
+		viaTerminal             bool
+	}{
+		{name: "mac uses pbcopy only", goos: "darwin", pbcopy: 1},
+		{name: "mac falls back to the terminal", goos: "darwin", pbcopyFails: true, pbcopy: 1, viaTerminal: true},
+		{name: "mac over SSH_TTY", goos: "darwin", env: map[string]string{"SSH_TTY": "/dev/ttys1"}, viaTerminal: true},
+		{name: "linux X11", goos: "linux", env: x11, local: 1},
+		{name: "linux Wayland", goos: "linux", env: map[string]string{"WAYLAND_DISPLAY": "wayland-0"}, local: 1},
+		{name: "linux tool fails", goos: "linux", env: x11, localFails: true, local: 1, viaTerminal: true},
+		{name: "linux without display", goos: "linux", viaTerminal: true},
+		{name: "linux over SSH with display", goos: "linux", env: map[string]string{"DISPLAY": ":10", "SSH_CONNECTION": "a 1 b 22"}, viaTerminal: true},
+		{name: "Termux with display", goos: "linux", env: map[string]string{"DISPLAY": ":0", "TERMUX_VERSION": "0.118"}, viaTerminal: true},
+		{name: "android", goos: "android", env: x11, viaTerminal: true},
+		{name: "windows", goos: "windows", viaTerminal: true},
 	}
-	if !strings.HasSuffix(out, suffix) {
-		t.Fatalf("expected OSC 52 suffix %q, got %q", suffix, out)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := stubClipboard(t, tt.goos, tt.env, tt.pbcopyFails, tt.localFails)
+			text := "line one\nline two ⚡"
 
-	payload := strings.TrimSuffix(strings.TrimPrefix(out, prefix), suffix)
-	decoded, err := base64.StdEncoding.DecodeString(payload)
-	if err != nil {
-		t.Fatalf("failed to decode base64 payload %q: %v", payload, err)
-	}
-	if string(decoded) != input {
-		t.Fatalf("decoded payload mismatch: expected %q, got %q", input, string(decoded))
+			msg := CopyTextCmd(SystemClipboard{}, text, 2, false)().(ClipboardResultMsg)
+
+			require.NoError(t, msg.Err)
+			assert.Equal(t, tt.viaTerminal, msg.ViaTerminal)
+			assert.Equal(t, tt.pbcopy, calls.pbcopy)
+			assert.Equal(t, tt.local, calls.local)
+			want := ""
+			if tt.viaTerminal {
+				want = "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07"
+			}
+			assert.Equal(t, want, calls.terminal.String())
+		})
 	}
 }
 
-func TestCopyText_OSC52_EmptyString(t *testing.T) {
-	oldWriter := clipboardWriter
-	oldGOOS := currentGOOS
-	defer func() {
-		clipboardWriter = oldWriter
-		currentGOOS = oldGOOS
-	}()
+func TestCopyText_ErrorOnlyWhenEveryWayFails(t *testing.T) {
+	stubClipboard(t, "darwin", nil, true, true)
+	defer SetClipboardWriterForTest(nil)()
 
-	currentGOOS = "linux"
-	var buf bytes.Buffer
-	clipboardWriter = &buf
+	assert.Error(t, CopyText("x"))
+}
 
-	err := CopyText("")
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
+func TestOutput_WritesWaitForTheLock(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = r.Close(); _ = w.Close() }()
+	out := &lockedFile{File: w}
+	// Bubble Tea finds the terminal size only through its term.File interface.
+	var _ interface {
+		io.ReadWriteCloser
+		Fd() uintptr
+	} = out
 
-	expected := "\x1b]52;c;\x07"
-	if buf.String() != expected {
-		t.Fatalf("expected %q, got %q", expected, buf.String())
+	for name, write := range map[string]func(){
+		"Write":       func() { _, _ = out.Write([]byte("a")) },
+		"WriteString": func() { _, _ = io.WriteString(out, "b") },
+	} {
+		done := make(chan struct{})
+		out.Lock()
+		go func() { write(); close(done) }()
+		select {
+		case <-done:
+			t.Errorf("%s did not wait for the lock", name)
+		case <-time.After(50 * time.Millisecond):
+		}
+		out.Unlock()
+		<-done
 	}
 }
 
-func TestCopyText_DarwinPbcopy(t *testing.T) {
-	oldWriter := clipboardWriter
-	oldCmd := execCommand
-	oldGOOS := currentGOOS
-	defer func() {
-		clipboardWriter = oldWriter
-		execCommand = oldCmd
-		currentGOOS = oldGOOS
-	}()
-
-	var buf bytes.Buffer
-	clipboardWriter = &buf
-	currentGOOS = "darwin"
-
-	var invokedCommand string
-	execCommand = func(name string, arg ...string) *exec.Cmd {
-		invokedCommand = name
-		// Return a harmless command that consumes stdin and succeeds
-		return exec.Command("cat")
+func TestClipboardToast(t *testing.T) {
+	tests := []struct {
+		msg  ClipboardResultMsg
+		want string
+	}{
+		{ClipboardResultMsg{Lines: 12}, "✓ Copied 12 lines to clipboard"},
+		{ClipboardResultMsg{Lines: 1}, "✓ Copied 1 line to clipboard"},
+		{ClipboardResultMsg{Lines: 3, IsSelection: true}, "✓ Copied selection to clipboard"},
+		{ClipboardResultMsg{Lines: 12, ViaTerminal: true}, "Sent 12 lines to the clipboard of your terminal"},
+		{ClipboardResultMsg{Lines: 1, ViaTerminal: true}, "Sent 1 line to the clipboard of your terminal"},
+		{ClipboardResultMsg{IsSelection: true, ViaTerminal: true}, "Sent selection to the clipboard of your terminal"},
 	}
-
-	testPayload := "darwin clipboard content"
-	err := CopyText(testPayload)
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-
-	if invokedCommand != "pbcopy" {
-		t.Fatalf("expected command 'pbcopy', got %q", invokedCommand)
-	}
-
-	// Verify OSC 52 was also emitted
-	if !strings.Contains(buf.String(), "\x1b]52;c;") {
-		t.Fatalf("expected OSC 52 sequence in buffer, got %q", buf.String())
-	}
-}
-
-func TestCopyText_GracefulFailure(t *testing.T) {
-	oldWriter := clipboardWriter
-	oldCmd := execCommand
-	oldGOOS := currentGOOS
-	defer func() {
-		clipboardWriter = oldWriter
-		execCommand = oldCmd
-		currentGOOS = oldGOOS
-	}()
-
-	clipboardWriter = nil // No writer
-	currentGOOS = "darwin"
-
-	// Mock execCommand to return a command that fails or non-existent binary
-	execCommand = func(name string, arg ...string) *exec.Cmd {
-		return exec.Command("/path/to/definitely/nonexistent/pbcopy/tool")
-	}
-
-	// Should not panic and should return an error when both OSC 52 and pbcopy fail
-	err := CopyText("fallback ignore test")
-	if err == nil {
-		t.Fatalf("expected error on missing pbcopy and nil writer, got nil")
-	}
-}
-
-func TestClipboardCopy_Alias(t *testing.T) {
-	oldWriter := clipboardWriter
-	oldGOOS := currentGOOS
-	defer func() {
-		clipboardWriter = oldWriter
-		currentGOOS = oldGOOS
-	}()
-
-	currentGOOS = "linux"
-	var buf bytes.Buffer
-	clipboardWriter = &buf
-
-	err := ClipboardCopy("alias test")
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-
-	if !strings.Contains(buf.String(), "\x1b]52;c;") {
-		t.Fatalf("expected OSC 52 sequence, got %q", buf.String())
+	for _, tt := range tests {
+		m := NewDashboardModel(testSocketPath(t))
+		m.Update(tt.msg)
+		assert.Equal(t, tt.want, m.ToastMsg())
 	}
 }
 

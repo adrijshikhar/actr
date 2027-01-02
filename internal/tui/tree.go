@@ -123,13 +123,13 @@ func nodeKey(n *TreeNode) string {
 var (
 	selectionBg            = lipgloss.Color("#2563EB")
 	selectedStyle          = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(selectionBg)
-	normalStyle            = lipgloss.NewStyle().Foreground(lipgloss.Color("#E2E8F0"))
-	greenStyle             = lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E"))
-	redStyle               = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
-	runningStyle           = lipgloss.NewStyle().Foreground(lipgloss.Color("#10B981")).Bold(true)
-	dimStyle               = lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B"))
-	yellowStyle            = lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B"))
-	highlightStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B")).Bold(true)
+	normalStyle            = lipgloss.NewStyle().Foreground(colorText)
+	greenStyle             = lipgloss.NewStyle().Foreground(colorGreen)
+	redStyle               = lipgloss.NewStyle().Foreground(colorRed)
+	runningStyle           = lipgloss.NewStyle().Foreground(colorRunning).Bold(true)
+	dimStyle               = lipgloss.NewStyle().Foreground(colorDim)
+	yellowStyle            = lipgloss.NewStyle().Foreground(colorYellow)
+	highlightStyle         = lipgloss.NewStyle().Foreground(colorYellow).Bold(true)
 	highlightSelectedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#FDE047")).Background(selectionBg).Bold(true).Underline(true)
 )
 
@@ -773,6 +773,9 @@ func (tw *TreeWidget) View(width int) string {
 			}
 
 			if isSelected {
+				if !lipgloss.HasDarkBackground() { // the light-theme colours are too dark for the blue selection
+					baseStyle = baseStyle.Foreground(lipgloss.Color("#FFFFFF"))
+				}
 				glyph = baseStyle.Background(selectionBg).Render(symbol)
 			} else {
 				glyph = baseStyle.Render(symbol)

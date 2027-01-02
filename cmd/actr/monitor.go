@@ -151,7 +151,7 @@ func newMonitorCmd() *cobra.Command {
 			}
 
 			model.AutoFocusRunningStep()
-			opts := []tea.ProgramOption{tea.WithAltScreen()}
+			opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithOutput(tui.Output)}
 			effectiveMouse := mouseFlag && !noMouseFlag
 			if effectiveMouse {
 				model.SetMouseEnabled(true)
