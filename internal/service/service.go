@@ -237,9 +237,8 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
 }
 
 // GenerateDarwinPlist generates a launchd property list XML string for the macOS runner service.
-// Note: launchd owns the StandardOutPath/StandardErrorPath file descriptors directly and has no
-// native log-size cap directive; rotating daemon.log without breaking launchd FD ownership is
-// intentionally left to external log management (unlike Termux runit, which uses svlogd).
+// Note: launchd holds daemon.log open and has no size limit of its own, so the daemon copies and
+// empties it between jobs when retention.max_daemon_log_mb is set (Termux uses svlogd instead).
 func GenerateDarwinPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr",

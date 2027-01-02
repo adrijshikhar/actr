@@ -5,8 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/storage"
@@ -33,8 +35,8 @@ type workflowStep struct {
 }
 
 // CheckRegisteredWorkflowCaches inspects workflows in registered repos' work
-// folders (and repo directories) and warns when actions/setup-go uses cache: true
-// on a self-hosted runner.
+// folders (and repo directories) and warns when actions/setup-go uses its own
+// cache on a self-hosted runner.
 func CheckRegisteredWorkflowCaches(cfgDir string) []CheckResult {
 	if strings.TrimSpace(cfgDir) == "" {
 		cfgDir = config.DefaultConfigDir()
@@ -86,7 +88,7 @@ func CheckRegisteredWorkflowCaches(cfgDir string) []CheckResult {
 						Name:    fmt.Sprintf("Workflow Cache (%s/%s)", repoLabel, name),
 						Passed:  true,
 						Warning: true,
-						Message: fmt.Sprintf("job %q uses actions/setup-go with cache: true on [self-hosted]; set cache: false to avoid large cache archive timeouts", hit),
+						Message: fmt.Sprintf("job %q uses actions/setup-go with its own cache on [self-hosted] (cache: true, also the default from v4); set cache: false to avoid large cache archive timeouts", hit),
 					})
 				}
 			}
@@ -100,7 +102,7 @@ func CheckRegisteredWorkflowCaches(cfgDir string) []CheckResult {
 		return []CheckResult{{
 			Name:    "Workflow Caches",
 			Passed:  true,
-			Message: fmt.Sprintf("checked %d workflow file(s); no actions/setup-go cache: true on self-hosted runners", scannedFiles),
+			Message: fmt.Sprintf("checked %d workflow file(s); no actions/setup-go with its own cache on self-hosted runners", scannedFiles),
 		}}
 	}
 	return nil
@@ -108,34 +110,50 @@ func CheckRegisteredWorkflowCaches(cfgDir string) []CheckResult {
 
 func collectRepoWorkflowDirs(repoDir string) []string {
 	var dirs []string
-	addIfDir := func(p string) {
-		info, err := os.Lstat(p)
-		if err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-			dirs = append(dirs, p)
-		}
+	if own := filepath.Join(repoDir, ".github", "workflows"); isRealDir(own) {
+		dirs = append(dirs, own)
 	}
-
-	addIfDir(filepath.Join(repoDir, ".github", "workflows"))
 
 	workDir, err := storage.WorkFolder(repoDir)
 	if err != nil || workDir == "" {
 		return dirs
 	}
-	entries, err := os.ReadDir(workDir)
-	if err != nil {
-		return dirs
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
-			continue
-		}
-		name := entry.Name()
-		if name == "_temp" || name == "_actions" || name == "_actions_meta" || name == "_tool" || strings.HasPrefix(name, ".") {
-			continue
-		}
-		addIfDir(filepath.Join(workDir, name, ".github", "workflows"))
+	if newest := newestJobWorkflowDir(workDir); newest != "" {
+		dirs = append(dirs, newest)
 	}
 	return dirs
+}
+
+// newestJobWorkflowDir returns the workflows of the last checkout; older job
+// folders still hold workflows that the owner may have repaired since.
+func newestJobWorkflowDir(workDir string) string {
+	entries, err := os.ReadDir(workDir)
+	if err != nil {
+		return ""
+	}
+	newest := ""
+	var newestTime time.Time
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == "_temp" || name == "_actions" || name == "_actions_meta" || name == "_tool" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || (newest != "" && !info.ModTime().After(newestTime)) {
+			continue
+		}
+		dir := filepath.Join(workDir, name, ".github", "workflows")
+		if !isRealDir(dir) {
+			continue
+		}
+		newest, newestTime = dir, info.ModTime()
+	}
+	return newest
+}
+
+func isRealDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
 }
 
 func findSelfHostedSetupGoCacheHits(yamlBytes []byte) []string {
@@ -157,7 +175,7 @@ func findSelfHostedSetupGoCacheHits(yamlBytes []byte) []string {
 			continue
 		}
 		for _, step := range job.Steps {
-			if isSetupGoUses(step.Uses) && isCacheTrue(step.With) {
+			if isSetupGoUses(step.Uses) && usesSetupGoCache(step.Uses, step.With) {
 				hits = append(hits, jobName)
 				break
 			}
@@ -201,19 +219,17 @@ func isSetupGoUses(uses string) bool {
 	return u == "actions/setup-go" || strings.HasPrefix(u, "actions/setup-go@")
 }
 
-func isCacheTrue(with map[string]any) bool {
-	if with == nil {
-		return false
-	}
-	val, ok := with["cache"]
-	if !ok || val == nil {
-		return false
-	}
-	switch b := val.(type) {
+// setup-go caches by default from v4 on; a commit or a branch counts as new.
+var setupGoWithoutDefaultCache = regexp.MustCompile(`(?i)@v[123](\.\d+)*\s*$`)
+
+func usesSetupGoCache(uses string, with map[string]any) bool {
+	switch val := with["cache"].(type) {
+	case nil:
+		return !setupGoWithoutDefaultCache.MatchString(uses)
 	case bool:
-		return b
+		return val
 	case string:
-		return strings.EqualFold(strings.TrimSpace(b), "true")
+		return strings.EqualFold(strings.TrimSpace(val), "true")
 	default:
 		return false
 	}

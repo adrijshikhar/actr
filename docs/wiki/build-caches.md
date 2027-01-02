@@ -1,0 +1,73 @@
+Newer than v0.5.0. Read from the code.
+
+# Build caches: own Go, npm and pnpm caches for jobs
+
+## Short answer
+
+- With `cache.isolate: true`, jobs get their own Go, npm and pnpm caches. So jobs do not fill or break your own caches.
+- It is off by default. Then jobs use the caches of your user, and actr sets no cache variable.
+- The limits are all 0 (off) by default. A limit above 0 means: actr cleans up when no job runs.
+- actr never deletes the computer's own caches by itself.
+
+## Settings
+
+With one repository, `cache:` is at the top level of `config.yaml`. With several (`repos:`), it is under `global:`. A repository has no `cache:` of its own.
+
+```yaml
+cache:
+  isolate: true        # jobs get their own caches; default false
+  dir: _cache          # default <config-dir>/_cache
+  include: [go-build, go-mod, npm, pnpm]   # default: all four
+  max_disk_mb: 20000   # 0 = no limit (default)
+  max_age_days: 0      # 0 = no limit (default), at most 3650
+  min_free_gb: 0       # 0 = no limit (default)
+```
+
+A relative `dir` must stay inside the config folder. A `~` at the start is refused; write the full path. Each cache is in `<dir>/global/<kind>`.
+
+A change counts from the next job on. You do not have to restart the daemon.
+
+## What a job gets
+
+| Kind | Variables |
+|---|---|
+| `go-build` | `GOCACHE` |
+| `go-mod` | `GOMODCACHE` |
+| `npm` | `npm_config_cache` |
+| `pnpm` | `npm_config_store_dir` (pnpm 9 and 10), `pnpm_config_store_dir` (pnpm 11) |
+
+A value from the workflow wins. Only jobs that run on this computer get these variables, not jobs with `container:` or on the Docker driver.
+
+## Above a limit
+
+actr deletes only when no job runs. It deletes a whole cache, never single files from it. The limits also work with `isolate: false`.
+
+| Limit | What is deleted |
+|---|---|
+| `max_disk_mb` | When the caches are larger than this: whole caches, in this order: `go-build`, `npm`, `pnpm`, `go-mod`, until 85 % of the limit is reached |
+| `max_age_days` | Finished job folders older than this, and the `go-build` and `npm` caches that nobody used for that long |
+| `min_free_gb` | When the disk has less free space than this: finished job folders first, then whole caches in the same order |
+
+## Your own caches
+
+actr never deletes the computer's own Go, npm or pnpm caches by itself. Only `actr cache clean --include-host-go-cache` runs `go clean -cache`, and only when you type it.
+
+## Commands
+
+```
+actr cache status                  # sizes of the caches, old job folders, logs and history
+actr cache clean --dry-run         # show what would be deleted
+actr cache clean                   # delete the caches of actr
+actr cache clean --kind go-build   # delete one kind only
+```
+
+`--json` works with `status` and `clean`. `actr cache clean` deletes nothing while a job runs.
+
+## Known limits
+
+- Docker jobs do not get these caches. A workflow can mount a folder or volume itself with `container.volumes`. Not tested.
+- Cargo is left out: two jobs of one repository that share one target folder can run each other's program.
+- npm 11 and 12 print one warning line, `Unknown env config "store-dir"`, because pnpm 9 and 10 need that name. An `include` without `pnpm` stops it.
+- All repositories of one runner share these caches.
+- The first job after you switch this on downloads and builds everything again.
+- When `min_free_gb` cannot be reached, each clean-up empties the caches again.
