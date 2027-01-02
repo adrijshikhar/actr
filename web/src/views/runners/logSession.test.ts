@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_RUNNER_FILTERS, fetchRunnerEvents, openRunnerEventStream, type RunnerEvent } from './runnerEventsApi';
-import { captureLogAnchor, mergeLogRows, restoreLogAnchor, shouldLoadLogPage } from './runnerLogBuffer';
-import { INITIAL_RUNNER_LOG, RunnerLogSession } from './runnerLogSession';
-import { visibleLogWindow } from './useRunnerLogViewport';
+import { RUNNER_SOURCE } from './runnerSource';
+import { captureLogAnchor, mergeLogRows, restoreLogAnchor, shouldLoadLogPage } from './logBuffer';
+import { initialLog, LogSession } from './logSession';
+import { visibleLogWindow } from './useLogViewport';
 
 vi.mock('./runnerEventsApi', async (load) => ({
   ...await load<typeof import('./runnerEventsApi')>(),
@@ -25,11 +26,11 @@ function resolvePage(events: RunnerEvent[], cursor = 1, has_more = false) {
   fetchPage.mockResolvedValueOnce({ events, cursor, has_more });
 }
 
-let active: RunnerLogSession | undefined;
+let active: LogSession<RunnerEvent, typeof EMPTY_RUNNER_FILTERS> | undefined;
 
 function makeSession() {
-  let state = INITIAL_RUNNER_LOG;
-  const session = new RunnerLogSession(EMPTY_RUNNER_FILTERS, state, (next) => { state = next; });
+  let state = initialLog(RUNNER_SOURCE);
+  const session = new LogSession(RUNNER_SOURCE, EMPTY_RUNNER_FILTERS, state, (next) => { state = next; });
   active = session;
   return { session, state: () => state };
 }

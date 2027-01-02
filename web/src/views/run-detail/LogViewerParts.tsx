@@ -1,19 +1,7 @@
 import React, { useEffect } from 'react';
-import {
-  Search,
-  ChevronUp,
-  ChevronDown,
-  X,
-  Copy,
-  Check,
-  Maximize2,
-  Minimize2,
-  Terminal,
-  RotateCcw,
-  LoaderCircle,
-} from 'lucide-react';
+import { ChevronDown, ChevronUp, LoaderCircle, Search, Terminal, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/button';
 import type { ParsedLogLine } from './log-lines';
 
 export function renderHighlightedText(text: string, query: string, style?: React.CSSProperties) {
@@ -31,7 +19,7 @@ export function renderHighlightedText(text: string, query: string, style?: React
     parts.push(
       <mark
         key={`mark-${idx}`}
-        className="bg-actr-warn-bg text-actr-warn font-semibold rounded-actr-sm px-0.5 border border-actr-warn-line"
+        className="rounded bg-amber-300 text-gray-1000"
       >
         {text.substring(idx, idx + query.length)}
       </mark>
@@ -45,83 +33,9 @@ export function renderHighlightedText(text: string, query: string, style?: React
   return parts;
 }
 
-export interface LogToolbarProps {
-  lineCount: number;
-  isStreaming: boolean;
-  isPhone: boolean;
-  isSearchOpen: boolean;
-  isFullscreen: boolean;
-  copied: boolean;
-  onToggleSearch: () => void;
-  onCopy: () => void;
-  onClear?: () => void;
-  onToggleFullscreen: () => void;
-}
-
-function ToolbarTitle({ lineCount, isStreaming, isPhone }: { lineCount: number; isStreaming: boolean; isPhone: boolean }) {
-  return (
-    <div className="flex items-center gap-2.5 min-w-0">
-      {isPhone && <span className="text-[15px] leading-[22px] font-semibold text-actr-heading">Log</span>}
-      {isStreaming && (
-        <span className="inline-flex items-center gap-1.5 text-[10px] leading-[15px] font-medium text-actr-ok">
-          <span className="w-1.5 h-1.5 rounded-full bg-actr-ok animate-pulse" aria-hidden="true" />
-          Live
-        </span>
-      )}
-      {!isPhone && (
-        <span className="text-[12px] leading-[16px] text-actr-muted-text tabular-nums">
-          {lineCount} {lineCount === 1 ? 'line' : 'lines'}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function CopyButton({ copied, isPhone, disabled, onCopy }: { copied: boolean; isPhone: boolean; disabled: boolean; onCopy: () => void }) {
-  return (
-    <Button
-      variant="ghost"
-      size={isPhone ? 'icon-phone' : 'default'}
-      onClick={onCopy}
-      disabled={disabled}
-      className={cn(!isPhone && 'px-2.5')}
-      title="Copy all logs"
-      aria-label="Copy logs to clipboard"
-    >
-      {copied ? <Check className="w-4 h-4 text-actr-ok" /> : <Copy className="w-4 h-4" />}
-      {!isPhone && <span className={cn(copied && 'text-actr-ok')}>{copied ? 'Copied' : 'Copy'}</span>}
-    </Button>
-  );
-}
-
-export function LogToolbar({
-  lineCount, isStreaming, isPhone, isSearchOpen, isFullscreen, copied,
-  onToggleSearch, onCopy, onClear, onToggleFullscreen,
-}: LogToolbarProps) {
-  const iconSize = isPhone ? 'icon-phone' : 'icon';
-  return (
-    <div className={cn('px-3 bg-actr-secondary border-b border-actr-border flex items-center justify-between flex-shrink-0 select-none font-sans', isPhone ? 'h-12' : 'h-10')}>
-      <ToolbarTitle lineCount={lineCount} isStreaming={isStreaming} isPhone={isPhone} />
-      <div className="flex items-center gap-1">
-        <Button variant="ghost" size={iconSize} onClick={onToggleSearch} className={cn(isSearchOpen && 'bg-actr-muted text-actr-fg')} title="Search logs (Cmd/Ctrl+F)" aria-label="Search logs">
-          <Search className="w-4 h-4" />
-        </Button>
-        <CopyButton copied={copied} isPhone={isPhone} disabled={lineCount === 0} onCopy={onCopy} />
-        {onClear && (
-          <Button variant="ghost" size={iconSize} onClick={onClear} disabled={lineCount === 0} title="Clear output" aria-label="Clear log output">
-            <RotateCcw className="w-4 h-4" />
-          </Button>
-        )}
-        <Button variant="ghost" size={iconSize} onClick={onToggleFullscreen} title={isFullscreen ? 'Exit full screen (Z / Esc)' : 'Full screen (Z)'} aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}>
-          {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export interface LogSearchBarProps {
   inputRef: React.RefObject<HTMLInputElement | null>;
+  isPhone: boolean;
   query: string;
   matchCount: number;
   activeMatchIndex: number;
@@ -132,13 +46,14 @@ export interface LogSearchBarProps {
 }
 
 export function LogSearchBar({
-  inputRef, query, matchCount, activeMatchIndex, onChangeQuery, onPrev, onNext, onClose,
+  inputRef, isPhone, query, matchCount, activeMatchIndex, onChangeQuery, onPrev, onNext, onClose,
 }: LogSearchBarProps) {
   const matchLabel = query.trim() ? (matchCount > 0 ? `${activeMatchIndex + 1} of ${matchCount}` : 'No matches') : '';
+  const button = { variant: 'tertiary', size: isPhone ? 'phone' : 'default' } as const;
   return (
-    <div className="min-h-11 md:min-h-9 px-3 bg-actr-surface border-b border-actr-border flex items-center justify-between gap-2 flex-shrink-0 font-sans">
-      <div className="flex items-center gap-2 flex-1 min-w-0">
-        <Search className="w-3.5 h-3.5 text-actr-muted-text flex-shrink-0" aria-hidden="true" />
+    <div className="flex h-12 flex-shrink-0 items-center justify-between gap-2 border-b pl-4 pr-2 font-sans">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <Search className="h-4 w-4 flex-shrink-0 text-gray-900" aria-hidden="true" />
         <input
           ref={inputRef}
           type="text"
@@ -149,14 +64,14 @@ export function LogSearchBar({
           }}
           placeholder="Search logs..."
           aria-label="Search logs input"
-          className="bg-transparent text-[12px] leading-[16px] text-actr-fg placeholder:text-actr-muted-text focus:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent w-full"
+          className={cn('w-full min-w-0 bg-transparent text-gray-1000 placeholder:text-gray-900', isPhone ? 'copy-16' : 'copy-14')}
         />
       </div>
-      <div className="flex items-center gap-1.5 flex-shrink-0">
-        {matchLabel && <span className="text-[11px] text-actr-muted-text tabular-nums">{matchLabel}</span>}
-        <Button variant="ghost" size="icon" onClick={onPrev} disabled={matchCount === 0} className="h-11 w-11 md:h-8 md:w-8" aria-label="Previous match"><ChevronUp className="w-3.5 h-3.5" /></Button>
-        <Button variant="ghost" size="icon" onClick={onNext} disabled={matchCount === 0} className="h-11 w-11 md:h-8 md:w-8" aria-label="Next match"><ChevronDown className="w-3.5 h-3.5" /></Button>
-        <Button variant="ghost" size="icon" onClick={onClose} className="h-11 w-11 md:h-8 md:w-8" aria-label="Close search"><X className="w-3.5 h-3.5" /></Button>
+      <div className="flex flex-shrink-0 items-center gap-1">
+        {matchLabel && <span className="label-12 tabular-nums text-gray-900">{matchLabel}</span>}
+        <IconButton {...button} label="Previous match" icon={ChevronUp} onClick={onPrev} disabled={matchCount === 0} />
+        <IconButton {...button} label="Next match" icon={ChevronDown} onClick={onNext} disabled={matchCount === 0} />
+        <IconButton {...button} label="Close search" icon={X} onClick={onClose} />
       </div>
     </div>
   );
@@ -164,13 +79,13 @@ export function LogSearchBar({
 
 export function LogEmptyState({ isLoading, isStreaming, emptyMessage }: { isLoading: boolean; isStreaming: boolean; emptyMessage: string }) {
   return (
-    <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center text-actr-muted-text space-y-2 select-none font-sans">
+    <div className="copy-14 flex h-full min-h-[160px] select-none flex-col items-center justify-center gap-2 px-4 text-center font-sans text-gray-900">
       {isLoading ? (
-        <><LoaderCircle className="w-5 h-5 animate-spin text-actr-accent-text" aria-hidden="true" /><p className="text-[12px] leading-[16px]">Loading logs...</p></>
+        <><LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" /><p>Loading logs...</p></>
       ) : isStreaming ? (
-        <><span className="w-2 h-2 rounded-full bg-actr-ok-solid animate-ping" aria-hidden="true" /><p className="text-[12px] leading-[16px] text-actr-fg font-medium">Waiting for runner process output...</p></>
+        <><span className="h-2 w-2 rounded-full bg-green-700" aria-hidden="true" /><p>Waiting for runner process output...</p></>
       ) : (
-        <><Terminal className="w-7 h-7 text-actr-border-strong" aria-hidden="true" /><p className="text-[12px] leading-[16px]">{emptyMessage}</p></>
+        <><Terminal className="h-5 w-5" aria-hidden="true" /><p>{emptyMessage}</p></>
       )}
     </div>
   );
@@ -179,32 +94,57 @@ export function LogEmptyState({ isLoading, isStreaming, emptyMessage }: { isLoad
 export interface LogLineRowProps {
   lineIdx: number;
   parsed: ParsedLogLine;
-  showLineNumbers: boolean;
   isPhone: boolean;
   searchQuery: string;
   isMatch: boolean;
   isCurrentMatch: boolean;
 }
 
-export function LogLineRow({ lineIdx, parsed, showLineNumbers, isPhone, searchQuery, isMatch, isCurrentMatch }: LogLineRowProps) {
-  const isError = parsed.kind === 'error';
-  const rowTone = isCurrentMatch ? 'bg-actr-warn-bg' : isError ? 'bg-actr-err-bg' : isMatch ? 'bg-actr-warn-bg/50' : 'hover:bg-actr-secondary';
-  const msgTone = isError ? 'text-actr-err font-semibold' : parsed.kind === 'group' ? 'text-actr-accent-text font-semibold' : parsed.kind === 'success' ? 'text-actr-ok' : 'text-actr-fg';
-  const timestamp = isPhone ? parsed.timestampPhone : parsed.timestampDesktop;
+function rowTone(isError: boolean, isMatch: boolean, isCurrentMatch: boolean): string {
+  if (isCurrentMatch) return 'bg-amber-200';
+  if (isError) return 'bg-red-200';
+  return isMatch ? 'bg-amber-100' : 'hover:bg-gray-100';
+}
 
+function LineMessage({ parsed, searchQuery }: { parsed: ParsedLogLine; searchQuery: string }) {
+  const isError = parsed.kind === 'error';
   return (
-    <div id={`log-line-${lineIdx}`} className={cn('flex transition-colors duration-75 text-[12px] font-mono', isPhone ? 'items-start py-0.5 px-3 leading-[18px]' : 'h-5 leading-5 items-center pr-3', rowTone)}>
-      {!isPhone && showLineNumbers && (
-        <div className="select-none text-right pr-3 text-[11px] text-actr-chart-axis w-10 flex-shrink-0 tabular-nums">{lineIdx + 1}</div>
-      )}
-      <div className={cn('flex-1 min-w-0 font-mono', isPhone ? 'whitespace-pre-wrap break-words' : 'whitespace-pre flex items-center', msgTone)}>
-        {timestamp && <span className="text-actr-chart-axis mr-2 font-normal tabular-nums flex-shrink-0">{timestamp}</span>}
-        <span>
-          {parsed.segments.map((seg, segIdx) => (
-            <React.Fragment key={segIdx}>{renderHighlightedText(seg.text, searchQuery, isError ? undefined : seg.style)}</React.Fragment>
-          ))}
-        </span>
+    <span>
+      {parsed.segments.map((seg, index) => (
+        <React.Fragment key={index}>{renderHighlightedText(seg.text, searchQuery, isError ? undefined : seg.style)}</React.Fragment>
+      ))}
+    </span>
+  );
+}
+
+function PhoneLine({ lineIdx, parsed, searchQuery, isMatch, isCurrentMatch }: LogLineRowProps) {
+  const isError = parsed.kind === 'error';
+  return (
+    <div id={`log-line-${lineIdx}`} className={cn('label-12-mono flex items-start gap-2 px-4 py-0.5', rowTone(isError, isMatch, isCurrentMatch))}>
+      {parsed.time && <span className="flex-none tabular-nums text-gray-900">{parsed.time}</span>}
+      <div className={cn('min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]', isError ? 'text-red-900' : 'text-gray-1000')}>
+        {parsed.mark === 'check' && <span className="text-green-900">✓ </span>}
+        <LineMessage parsed={parsed} searchQuery={searchQuery} />
       </div>
+    </div>
+  );
+}
+
+export function LogLineRow(props: LogLineRowProps) {
+  const { lineIdx, parsed, isPhone, searchQuery, isMatch, isCurrentMatch } = props;
+  if (isPhone) return <PhoneLine {...props} />;
+  const isError = parsed.kind === 'error';
+  return (
+    <div id={`log-line-${lineIdx}`} className={cn('label-13-mono flex h-[22px] items-center pr-4', rowTone(isError, isMatch, isCurrentMatch))}>
+      <span className="w-12 flex-none select-none text-right tabular-nums text-gray-900">{lineIdx + 1}</span>
+      <span className="ml-4 w-[8ch] flex-none tabular-nums text-gray-900">{parsed.time}</span>
+      <span className={cn('ml-4 flex min-w-0 flex-1 items-center gap-2 whitespace-pre', isError ? 'text-red-900' : 'text-gray-1000')}>
+        <span className="flex w-4 flex-none justify-center">
+          {parsed.mark === 'group' && <ChevronDown className="h-4 w-4 text-gray-900" strokeWidth={1.5} aria-hidden="true" />}
+          {parsed.mark === 'check' && <span className="text-green-900">✓</span>}
+        </span>
+        <LineMessage parsed={parsed} searchQuery={searchQuery} />
+      </span>
     </div>
   );
 }

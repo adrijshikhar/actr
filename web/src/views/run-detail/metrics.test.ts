@@ -147,8 +147,8 @@ describe('docker disk written and network helpers', () => {
       },
     };
     expect(computeDiskWritten(run as RunRecord, [])).toBe(Math.round(2.4 * gb));
-    expect(formatMetricBytesParts(275 * 1024 * 1024)).toEqual({ figure: '275.0', unit: 'MB' });
-    expect(formatMetricBytesParts(null)).toEqual({ figure: '—' });
+    expect(formatMetricBytesParts(275 * 1024 * 1024)).toEqual({ figure: '275', unit: 'MB' });
+    expect(formatMetricBytesParts(null)).toEqual({ figure: '--' });
   });
 });
 
@@ -160,12 +160,22 @@ describe('formatFailedStepSummary', () => {
       makeStep({ id: 's3', number: 3, status: 'success' }),
       makeStep({ id: 's4', number: 4, status: 'failed', exit_code: 1 }),
     ];
-    expect(formatFailedStepSummary('failed', steps)).toBe('Failed at step 4 of 4 · exit code 1');
+    expect(formatFailedStepSummary('failed', steps)).toBe('Failed at step 4 of 4, exit code 1');
   });
 
   it('returns null for non-failed runs or missing failed step', () => {
     const steps = [makeStep({ id: 's1', number: 1, status: 'success' })];
     expect(formatFailedStepSummary('success', steps)).toBeNull();
     expect(formatFailedStepSummary('failed', steps)).toBeNull();
+  });
+
+  it('shows nothing measured when the summary is all zero and there are no samples', () => {
+    const run = {
+      metrics_summary: { peak_cpu_percent: 0, peak_rss_bytes: 0, total_net_rx_bytes: 0, total_net_tx_bytes: 0, total_disk_written_bytes: 0 },
+    } as unknown as RunRecord;
+    expect(computePeakCpu(run, [])).toBeNull();
+    expect(computePeakRss(run, [])).toBeNull();
+    expect(computeNetworkIo(run, [])).toBeNull();
+    expect(computeDiskWritten(run, [])).toBeNull();
   });
 });

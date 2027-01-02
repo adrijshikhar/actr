@@ -1,15 +1,17 @@
 import * as React from 'react';
-import type { RunnerEventFilters } from './runnerEventsApi';
-import { INITIAL_RUNNER_LOG, RunnerLogSession } from './runnerLogSession';
+import type { LogEntry } from './logBuffer';
+import { initialLog, LogSession, type LogSource } from './logSession';
 
-export function useRunnerLog(filters: RunnerEventFilters, visible: boolean) {
+/** `source` must be a constant. Search waits 250 ms; other filters apply at once. */
+export function useLog<E extends LogEntry, F extends { q: string }>(source: LogSource<E, F>, filters: F, visible: boolean) {
   const [query, setQuery] = React.useState(filters.q);
   const [version, reload] = React.useReducer((n: number) => n + 1, 0);
-  const [state, setState] = React.useState(INITIAL_RUNNER_LOG);
+  const [state, setState] = React.useState(() => initialLog(source));
   const latestState = React.useRef(state);
-  const session = React.useRef<RunnerLogSession | null>(null);
+  const session = React.useRef<LogSession<E, F> | null>(null);
   const onScreen = React.useRef(visible);
-  const { runner, level, q } = filters;
+  const { q } = filters;
+  const key = JSON.stringify(filters);
 
   React.useEffect(() => {
     const timeout = setTimeout(() => setQuery(q), 250);
@@ -18,7 +20,7 @@ export function useRunnerLog(filters: RunnerEventFilters, visible: boolean) {
 
   React.useEffect(() => {
     if (q !== query) return;
-    const active = new RunnerLogSession({ q, runner, level }, latestState.current, (next) => {
+    const active = new LogSession(source, JSON.parse(key) as F, latestState.current, (next) => {
       latestState.current = next;
       setState(next);
     });
@@ -29,7 +31,7 @@ export function useRunnerLog(filters: RunnerEventFilters, visible: boolean) {
       active.stop();
       session.current = null;
     };
-  }, [q, query, runner, level, version]);
+  }, [source, q, query, key, version]);
 
   React.useEffect(() => {
     onScreen.current = visible;

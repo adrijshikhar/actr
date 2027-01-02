@@ -1,9 +1,7 @@
 import { cn } from '@/lib/utils';
 
-const RIBBON_PATH =
-  'M13.75 6.57H18.25L23.4 15.49H18.9L16 10.47L9.88 21.07H11.39L13.75 19.71H18.25L21.01 21.3L19.06 24.68L16 22.91L11.64 25.43H7.14L5 21.73Z';
-const CHEVRON_PATH =
-  'M19.76 16.99H24.26L27 21.73L24.86 25.43H20.36L22.5 21.73Z';
+const BODY_PATH = 'M1 0H4V1H1ZM4 1H5V4H4V3H1V2H4ZM0 3H1V4H0ZM1 4H4V5H1Z';
+const PIXEL_PATH = 'M4 4H5V5H4Z';
 
 export interface ActrLogoProps {
   kind?: 'mark' | 'lockup';
@@ -11,37 +9,23 @@ export interface ActrLogoProps {
   className?: string;
 }
 
-export function ActrLogo({ kind = 'mark', size = 28, className }: ActrLogoProps) {
-  const safeSize = Math.max(16, size);
-  const mark = (
-    <svg
-      width={safeSize}
-      height={safeSize}
-      viewBox="0 0 32 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      role="img"
-      aria-label="actr"
-      className="flex-shrink-0 select-none text-actr-heading"
-    >
-      <path d={RIBBON_PATH} fill="currentColor" />
-      <path d={CHEVRON_PATH} className="fill-actr-accent" />
-    </svg>
-  );
-
-  if (kind === 'mark') {
-    return <span className={cn('inline-flex items-center', className)}>{mark}</span>;
-  }
-
+export function ActrLogo({ kind = 'mark', size = 20, className }: ActrLogoProps) {
+  // A multiple of 5 keeps every pixel of the 5×5 mark sharp.
+  const sharpSize = Math.max(15, Math.floor(size / 5) * 5);
   return (
-    <span className={cn('inline-flex items-center gap-2.5 min-w-0 select-none', className)}>
-      {mark}
-      <span className="text-[14px] leading-[20px] font-semibold tracking-tight text-actr-heading">
-        actr
-      </span>
-      <span className="text-[12px] leading-[16px] font-medium text-actr-muted-text bg-actr-muted px-1.5 py-0.5 rounded-actr-sm flex-shrink-0">
-        web
-      </span>
+    <span className={cn('inline-flex min-w-0 select-none items-center gap-2', className)}>
+      <svg
+        width={sharpSize}
+        height={sharpSize}
+        viewBox="0 0 5 5"
+        role="img"
+        aria-label="actr"
+        className="flex-shrink-0"
+      >
+        <path d={BODY_PATH} className="fill-gray-1000" />
+        <path d={PIXEL_PATH} className="fill-blue-700" />
+      </svg>
+      {kind === 'lockup' && <span className="heading-16 text-gray-1000">actr</span>}
     </span>
   );
 }

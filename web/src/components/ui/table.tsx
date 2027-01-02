@@ -17,7 +17,7 @@ const TableHeader = React.forwardRef<
   <thead
     ref={ref}
     className={cn(
-      'h-9 border-b border-actr-border bg-actr-secondary text-[12px] leading-[16px] font-medium text-actr-chart-axis',
+      'label-14 h-10 border-b font-medium text-gray-900',
       className
     )}
     {...props}
@@ -29,7 +29,7 @@ const TableBody = React.forwardRef<
   HTMLTableSectionElement,
   React.HTMLAttributes<HTMLTableSectionElement>
 >(({ className, ...props }, ref) => (
-  <tbody ref={ref} className={cn('divide-y divide-actr-border', className)} {...props} />
+  <tbody ref={ref} className={cn('divide-y divide-gray-400', className)} {...props} />
 ));
 TableBody.displayName = 'TableBody';
 
@@ -40,9 +40,9 @@ const TableRow = React.forwardRef<
   <tr
     ref={ref}
     className={cn(
-      'h-[47px] text-[12px] leading-[16px] text-actr-fg transition-colors duration-100',
+      'label-14 h-11 text-gray-1000 transition-colors duration-100',
       interactive &&
-        'cursor-pointer hover:bg-actr-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-actr-accent',
+        'cursor-pointer hover:bg-gray-100 focus-visible:-outline-offset-2',
       className
     )}
     {...props}
@@ -56,7 +56,7 @@ const TableHead = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <th
     ref={ref}
-    className={cn('px-4 font-medium whitespace-nowrap align-middle', className)}
+    className={cn('whitespace-nowrap px-2 align-middle font-medium first:pl-6 last:pr-6', className)}
     {...props}
   />
 ));
@@ -66,7 +66,7 @@ const TableCell = React.forwardRef<
   HTMLTableCellElement,
   React.TdHTMLAttributes<HTMLTableCellElement>
 >(({ className, ...props }, ref) => (
-  <td ref={ref} className={cn('px-4 align-middle', className)} {...props} />
+  <td ref={ref} className={cn('px-2 align-middle first:pl-6 last:pr-6', className)} {...props} />
 ));
 TableCell.displayName = 'TableCell';
 

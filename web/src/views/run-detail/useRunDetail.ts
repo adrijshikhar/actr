@@ -179,23 +179,24 @@ function useTerminalRefresh(
   useEffect(() => () => { if (timerRef.current !== null) clearTimeout(timerRef.current); }, []);
 }
 
-function usePhoneFailedStepAutoSelect(
-  isPhone: boolean,
+// Decided once, when the run is first shown: a run that fails while it is read does not jump.
+function useOpenOnFailedStep(
   runStatus: string | undefined,
   steps: StepMetadata[],
-  selectedStepId: string | null,
-  userSelectedRef: React.MutableRefObject<boolean>,
+  decidedRef: React.MutableRefObject<boolean>,
   setSelectedStepId: (id: string | null) => void
 ) {
   useEffect(() => {
-    if (!isPhone || userSelectedRef.current || selectedStepId !== null) return;
-    if (normalizeStatus(runStatus) !== 'failed' || steps.length === 0) return;
-    const failed = findFailedStep(steps);
-    if (failed?.step.id) setSelectedStepId(failed.step.id);
-  }, [isPhone, runStatus, steps, selectedStepId, userSelectedRef, setSelectedStepId]);
+    if (decidedRef.current || !runStatus) return;
+    const failed = normalizeStatus(runStatus) === 'failed';
+    if (failed && steps.length === 0) return;
+    decidedRef.current = true;
+    const step = failed ? findFailedStep(steps)?.step : undefined;
+    if (step?.id) setSelectedStepId(step.id);
+  }, [runStatus, steps, decidedRef, setSelectedStepId]);
 }
 
-export function useRunDetail(runId: string | null, isPhone: boolean) {
+export function useRunDetail(runId: string | null) {
   const [run, setRun] = useState<RunRecord | null>(null);
   const [steps, setSteps] = useState<StepMetadata[]>([]);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
@@ -266,7 +267,7 @@ export function useRunDetail(runId: string | null, isPhone: boolean) {
   }, [runId, refreshRunLogs]);
 
   useEffect(() => { void loadRunData(); }, [loadRunData]);
-  usePhoneFailedStepAutoSelect(isPhone, runStatus, steps, selectedStepId, userSelectedStepRef, setSelectedStepId);
+  useOpenOnFailedStep(runStatus, steps, userSelectedStepRef, setSelectedStepId);
   useTerminalRefresh(runId, runStatus, loadRunData);
   useLiveStreamEffect(runId, runStatus, appendLog, reloadLogs, setRun, setSteps, setMetrics, setStreamOpen);
 

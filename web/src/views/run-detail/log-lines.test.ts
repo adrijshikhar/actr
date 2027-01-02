@@ -3,16 +3,12 @@ import { formatClockTime } from '@/lib/format';
 import { parseAnsiLine, parseLogLine } from './log-lines';
 
 describe('parseLogLine', () => {
-  it('formats leading UTC timestamp for desktop and phone', () => {
+  it('formats the leading timestamp as a clock time', () => {
     const raw = '2027-01-01T13:59:12Z Verified Go version: 1.27.4';
     const utcParsed = parseLogLine(raw, 'utc');
-    expect(utcParsed.timestampDesktop).toBe('2027-01-01T13:59:12Z');
-    expect(utcParsed.timestampPhone).toBe('13:59:12');
+    expect(utcParsed.time).toBe('13:59:12');
     expect(utcParsed.plainMessage).toBe('Verified Go version: 1.27.4');
-
-    const localParsed = parseLogLine(raw, 'local');
-    expect(localParsed.timestampPhone).toBe(formatClockTime('2027-01-01T13:59:12Z', 'local'));
-    expect(localParsed.timestampDesktop).toContain(localParsed.timestampPhone!);
+    expect(parseLogLine(raw, 'local').time).toBe(formatClockTime('2027-01-01T13:59:12Z', 'local'));
   });
 
   it('classifies failed lines and subsequent Go test error detail lines as error', () => {
@@ -34,7 +30,7 @@ describe('parseLogLine', () => {
     expect(okLine.kind).toBe('success');
 
     const segments = parseAnsiLine('\u001b[31merror\u001b[0m');
-    expect(segments[0]?.style?.color).toBe('var(--actr-err)');
+    expect(segments[0]?.style?.color).toBe('var(--ds-red-900)');
   });
   it('keeps truecolor component values separate from error detection', () => {
     const parsed = parseLogLine('\u001b[38;2;31;90;100mcolor sample\u001b[0m', 'utc');
@@ -43,4 +39,10 @@ describe('parseLogLine', () => {
     expect(parseAnsiLine('\u001b[38;2;360;90;100minvalid color')[0]?.style?.color).toBeUndefined();
   });
 
+
+  it('puts the text of a coloured check line at the same place as other lines', () => {
+    const line = parseLogLine('\u001b[32m✓\u001b[0m  sandbox ready', 'utc');
+    expect(line.mark).toBe('check');
+    expect(line.segments.map((seg) => seg.text).join('')).toBe('sandbox ready');
+  });
 });

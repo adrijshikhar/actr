@@ -1,120 +1,75 @@
-import { Clock, Cpu, MemoryStick } from 'lucide-react';
-import { SkeletonBlock } from '@/components/ui/empty-state';
+import { Clock, Cpu, Lock, MemoryStick, type LucideIcon } from 'lucide-react';
+import { Skeleton } from '@/components/ui/controls';
 import { useAppContext } from '@/context/AppContext';
-import { isStoppedServiceState } from '@/lib/daemon';
-import { formatBytes, formatClockTime, formatDuration } from '@/lib/format';
+import { formatClockTime, formatDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { useShellState, type DaemonState } from './useShellState';
 
-type DaemonState = 'running' | 'stopping' | 'stopped' | 'unknown';
+const BAR = 'label-12 flex h-10 shrink-0 items-center gap-6 overflow-hidden whitespace-nowrap border-t px-6 text-gray-900 tabular-nums select-none';
 
-function resolveDaemonState(connected?: boolean, service?: string): DaemonState {
-  if (service === 'stopping') return 'stopping';
-  if (connected || service === 'running') return 'running';
-  return isStoppedServiceState(service) ? 'stopped' : 'unknown';
+const DAEMON: Record<DaemonState, { dot: string; label: string }> = {
+  running: { dot: 'bg-green-700', label: 'Daemon running' },
+  stopping: { dot: 'bg-amber-700', label: 'Daemon stopping' },
+  stopped: { dot: 'bg-red-700', label: 'Daemon stopped' },
+  unknown: { dot: 'bg-gray-700', label: 'Daemon --' },
+};
+
+const GIB = 1024 ** 3;
+
+function memoryText(used?: number, total?: number): string {
+  if (typeof used !== 'number' || !total) return '--';
+  return `${(used / GIB).toFixed(1)} of ${Math.round(total / GIB)} GB`;
 }
 
-function formatStatusMetrics(
-  status: ReturnType<typeof useAppContext>['status'],
-  daemonState: DaemonState
-) {
-  const uptimeText = daemonState === 'running' ? formatDuration(status?.uptime_seconds) : '—';
-  const cpuText =
-    typeof status?.host_cpu === 'number' && Number.isFinite(status.host_cpu)
-      ? `${status.host_cpu.toFixed(1)}%`
-      : '—';
-  const memText =
-    status?.host_mem_total && status.host_mem_total > 0
-      ? `${formatBytes(status.host_mem_used)} / ${formatBytes(status.host_mem_total)}`
-      : '—';
-  return { uptimeText, cpuText, memText };
+function jobsText(count: number): string {
+  if (count === 0) return 'No active jobs';
+  return `${count} active ${count === 1 ? 'job' : 'jobs'}`;
 }
 
-function DaemonDotLabel({ state }: { state: DaemonState }) {
-  const dotClass =
-    state === 'running'
-      ? 'bg-actr-ok-solid'
-      : state === 'stopped'
-        ? 'bg-actr-err-solid'
-        : 'bg-actr-muted-text';
-  const label =
-    state === 'running'
-      ? 'Daemon running'
-      : state === 'stopped'
-        ? 'Daemon stopped'
-        : state === 'stopping' ? 'Daemon stopping' : 'Daemon —';
+function Item({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-actr-fg">
-      <span className={cn('h-2 w-2 rounded-full flex-shrink-0', dotClass)} aria-hidden="true" />
-      <span>{label}</span>
+    <span className="inline-flex items-center gap-1.5">
+      <Icon className="h-4 w-4" aria-hidden="true" />
+      <span>{text}</span>
     </span>
   );
 }
 
-function StatusBarLive(props: {
-  daemonState: DaemonState;
-  uptimeText: string;
-  cpuText: string;
-  memText: string;
-  activeJobsCount: number;
-  lastRefreshed: Date | null;
-}) {
+function LoadingBar() {
   return (
-    <footer className="flex h-9 flex-shrink-0 items-center justify-between border-t border-actr-border bg-actr-surface px-4 text-[11px] leading-[16px] text-actr-muted-text tabular-nums select-none">
-      <div className="flex items-center gap-4 min-w-0">
-        <DaemonDotLabel state={props.daemonState} />
-        <span className="hidden md:inline-flex items-center gap-1">
-          <Clock className="h-3 w-3 text-actr-chart-axis" aria-hidden="true" />
-          <span>Uptime: {props.uptimeText}</span>
-        </span>
-        <span className="hidden md:inline-flex items-center gap-1">
-          <Cpu className="h-3 w-3 text-actr-chart-axis" aria-hidden="true" />
-          <span>CPU: {props.cpuText}</span>
-        </span>
-        <span className="hidden md:inline-flex items-center gap-1">
-          <MemoryStick className="h-3 w-3 text-actr-chart-axis" aria-hidden="true" />
-          <span>Mem: {props.memText}</span>
-        </span>
-      </div>
-      <div className="flex items-center gap-4 flex-shrink-0">
-        <span>Jobs: {props.daemonState === 'running' ? `${props.activeJobsCount} active` : '—'}</span>
-        <span className="hidden md:inline">Refreshed: {formatClockTime(props.lastRefreshed, 'local')}</span>
-      </div>
+    <footer className={BAR}>
+      {['w-28', 'w-16', 'w-[72px]', 'w-36'].map((width) => <Skeleton key={width} className={cn('h-3', width)} />)}
+      <div className="flex-1" />
+      <Skeleton className="h-3 w-20" />
+      <Skeleton className="h-3 w-[120px]" />
     </footer>
   );
 }
 
 export function StatusBar() {
-  const { status, serviceStatus, runs, isLoading, isUnauthorized, lastRefreshed } = useAppContext();
+  const { status, isLoading, isUnauthorized, lastRefreshed } = useAppContext();
+  const { daemon, activeJobs } = useShellState();
 
   if (isUnauthorized) {
-    return (
-      <footer className="flex h-9 flex-shrink-0 items-center border-t border-actr-border bg-actr-surface px-4 text-[11px] leading-[16px] text-actr-muted-text select-none">
-        Not authorized
-      </footer>
-    );
+    return <footer className={BAR}><Item icon={Lock} text="Not authorized" /></footer>;
   }
-  if (isLoading) {
-    return (
-      <footer className="flex h-9 flex-shrink-0 items-center justify-between border-t border-actr-border bg-actr-surface px-4 select-none">
-        <SkeletonBlock className="h-3.5 w-48" />
-        <SkeletonBlock className="h-3.5 w-24" />
-      </footer>
-    );
-  }
+  if (isLoading) return <LoadingBar />;
 
-  const daemonState = resolveDaemonState(status?.daemon_connected, serviceStatus?.status);
-  const activeJobsCount = Math.max(
-    status?.active_jobs ?? 0,
-    runs.filter((r) => r.status === 'running' || r.status === 'in_progress').length
-  );
-  const metrics = formatStatusMetrics(status, daemonState);
+  const up = daemon === 'running' || daemon === 'stopping';
+  const cpu = Number.isFinite(status?.host_cpu) ? `${status?.host_cpu?.toFixed(1)}%` : '--';
 
   return (
-    <StatusBarLive
-      daemonState={daemonState}
-      {...metrics}
-      activeJobsCount={activeJobsCount}
-      lastRefreshed={lastRefreshed}
-    />
+    <footer className={BAR}>
+      <span className="inline-flex items-center gap-1.5">
+        <span className={cn('h-2 w-2 rounded-full', DAEMON[daemon].dot)} aria-hidden="true" />
+        <span>{DAEMON[daemon].label}</span>
+      </span>
+      {up && <Item icon={Clock} text={`Up ${status?.uptime_seconds ? formatDuration(status.uptime_seconds) : '--'}`} />}
+      <Item icon={Cpu} text={`CPU ${cpu}`} />
+      <Item icon={MemoryStick} text={`Memory ${memoryText(status?.host_mem_used, status?.host_mem_total)}`} />
+      <div className="flex-1" />
+      {up && <span>{jobsText(activeJobs)}</span>}
+      <span>Refreshed {lastRefreshed ? formatClockTime(lastRefreshed, 'local') : '--'}</span>
+    </footer>
   );
 }

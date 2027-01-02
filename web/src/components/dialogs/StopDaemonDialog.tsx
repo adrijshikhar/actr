@@ -4,14 +4,8 @@ import { daemonFailureMessage, getDaemonFailure, runDaemonAction, type DaemonAct
 import { isRunningStatus } from '@/lib/status';
 import { useOptionalAppContext } from '@/views/secrets/helpers';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { CancelButton } from './CancelButton';
+import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 
 export interface StopDaemonDialogProps {
   open?: boolean;
@@ -20,6 +14,7 @@ export interface StopDaemonDialogProps {
   onStopSuccess?: () => void | Promise<void>;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  isPhone?: boolean;
 }
 
 export function shouldConfirmStop(activeJobs: number): boolean {
@@ -85,24 +80,20 @@ function useStopDaemonAction(opts: {
 function StopDialogBody({ activeJobs, stopping, error }: { activeJobs: number; stopping: boolean; error: string | null }) {
   const jobsLine = formatInterruptedJobsLine(activeJobs);
   return (
-    <DialogDescription asChild>
-      <div className="space-y-2 pt-1">
-        <div className="space-y-1">
-          {jobsLine && <p className="text-[13px] leading-[20px] font-semibold text-actr-heading">{jobsLine}</p>}
-          <p className="text-[13px] leading-[20px] text-actr-muted-text">Live log streams will disconnect.</p>
+    <div className="copy-14 flex flex-col gap-2 text-gray-900">
+      {jobsLine && <p className="font-medium text-gray-1000">{jobsLine}</p>}
+      <p>Live log streams will disconnect.</p>
+      {stopping && (
+        <div>
+          <p className="flex items-center gap-2 font-medium text-gray-1000">
+            <LoaderCircle className="h-4 w-4 animate-spin text-gray-900" aria-hidden="true" />
+            <span>Stopping</span>
+          </p>
+          <p className="copy-13">This can take up to 30 seconds.</p>
         </div>
-        {stopping && (
-          <div className="space-y-1 pt-1">
-            <div className="flex items-center gap-2 text-[13px] leading-[20px] font-medium text-actr-heading">
-              <LoaderCircle className="h-4 w-4 animate-spin text-actr-muted-text" aria-hidden="true" />
-              <span>Stopping</span>
-            </div>
-            <p className="text-[12px] leading-[16px] text-actr-muted-text">This can take up to 30 seconds.</p>
-          </div>
-        )}
-        {error && <p role="alert" className="text-[12px] leading-[16px] text-actr-err">{error}</p>}
-      </div>
-    </DialogDescription>
+      )}
+      {error && <p role="alert" className="copy-13 text-red-900">{error}</p>}
+    </div>
   );
 }
 
@@ -123,13 +114,12 @@ export function StopDaemonDialog({
   onStopSuccess,
   pollIntervalMs = 1000,
   timeoutMs = 30000,
+  isPhone: isPhoneProp,
 }: StopDaemonDialogProps) {
   const ctx = useOptionalAppContext();
   const open = openProp ?? ctx?.stopModalOpen ?? false;
   const setOpen = onOpenChangeProp ?? ctx?.setStopModalOpen;
-  const isPhone = ctx?.isPhone ?? false;
-  const cancelBtnRef = React.useRef<HTMLButtonElement | null>(null);
-  const trigger = React.useRef<HTMLElement | null>(null);
+  const isPhone = isPhoneProp ?? ctx?.isPhone ?? false;
   const activeJobs = useResolvedActiveJobs(activeJobsProp);
 
   const onSuccess = async () => {
@@ -138,36 +128,24 @@ export function StopDaemonDialog({
   };
   const { stopping, error, confirmStop } = useStopDaemonAction({ open, pollIntervalMs, timeoutMs, onSuccess, stop: ctx?.handleStopDaemon });
   const handleOpenChange = (next: boolean) => { if (!next && stopping) return; setOpen?.(next); };
-  const btnSize = isPhone ? 'phone' : 'default';
+  const size = isPhone ? 'large' : 'medium';
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        onOpenAutoFocus={(event) => {
-          trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          event.preventDefault();
-          cancelBtnRef.current?.focus();
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          trigger.current?.focus();
-        }}
-        onEscapeKeyDown={(e) => { if (stopping) e.preventDefault(); }}
-        onPointerDownOutside={(e) => { if (stopping) e.preventDefault(); }}
-      >
-        <DialogHeader>
-          <DialogTitle>Stop the daemon?</DialogTitle>
-          <StopDialogBody activeJobs={activeJobs} stopping={stopping} error={error} />
-        </DialogHeader>
-        <DialogFooter>
-          <Button ref={cancelBtnRef} type="button" variant="outline" size={btnSize} disabled={stopping} onClick={() => handleOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button type="button" variant="danger" size={btnSize} pending={stopping} pendingLabel="Stopping…" disabled={stopping} onClick={() => void confirmStop()}>
+    <ResponsiveDialog
+      isPhone={isPhone}
+      open={open}
+      onOpenChange={handleOpenChange}
+      title="Stop the daemon?"
+      footer={
+        <>
+          <CancelButton size={size} disabled={stopping} onClick={() => handleOpenChange(false)} />
+          <Button variant="error" size={size} pending={stopping} pendingLabel="Stopping…" onClick={() => void confirmStop()}>
             Stop daemon
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <StopDialogBody activeJobs={activeJobs} stopping={stopping} error={error} />
+    </ResponsiveDialog>
   );
 }

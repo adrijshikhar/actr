@@ -36,13 +36,20 @@ export function normalizeStepCpu(rawCpu: number, cores?: number): number {
   return Math.min(100, cores && cores > 0 ? rawCpu / cores : rawCpu);
 }
 
+// The server sends a summary of zeros for a run without measurements.
+function measuredSummary(run: RunRecord | null, samples: TelemetrySample[]) {
+  const summary = run?.metrics_summary;
+  if (samples.length > 0 || (summary?.peak_rss_bytes ?? 0) > 0 || (summary?.peak_cpu_percent ?? 0) > 0) return summary;
+  return undefined;
+}
+
 export function computePeakCpu(
   run: RunRecord | null,
   samples: TelemetrySample[],
   knownCores?: number
 ): number | null {
   const cores = knownCores ?? extractCpuCoreCount(run, samples);
-  const summaryPeak = run?.metrics_summary?.peak_cpu_percent;
+  const summaryPeak = measuredSummary(run, samples)?.peak_cpu_percent;
   const hasSummary = typeof summaryPeak === 'number' && Number.isFinite(summaryPeak);
   if (!hasSummary && samples.length === 0) return null;
 
@@ -58,7 +65,7 @@ export function computePeakRss(
   run: RunRecord | null,
   samples: TelemetrySample[]
 ): number | null {
-  const summaryRss = run?.metrics_summary?.peak_rss_bytes;
+  const summaryRss = measuredSummary(run, samples)?.peak_rss_bytes;
   const hasSummary = typeof summaryRss === 'number' && Number.isFinite(summaryRss);
   if (!hasSummary && samples.length === 0) return null;
 
@@ -75,7 +82,7 @@ export function computeDiskWritten(
   samples: TelemetrySample[]
 ): number | null {
   if (run?.driver?.toLowerCase() === 'docker') return null;
-  const summaryDisk = run?.metrics_summary?.total_disk_written_bytes;
+  const summaryDisk = measuredSummary(run, samples)?.total_disk_written_bytes;
   if (typeof summaryDisk === 'number' && Number.isFinite(summaryDisk) && summaryDisk > 0) {
     return summaryDisk;
   }
@@ -93,7 +100,7 @@ export function computeNetworkIo(
   run: RunRecord | null,
   samples: TelemetrySample[]
 ): number | null {
-  const summary = run?.metrics_summary;
+  const summary = measuredSummary(run, samples);
   if (summary) {
     const total = (summary.total_net_rx_bytes || 0) + (summary.total_net_tx_bytes || 0);
     if (total > 0) return total;
@@ -130,7 +137,7 @@ export function formatMetricBytesParts(
   bytes: number | null | undefined
 ): { figure: string; unit?: string } {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
-    return { figure: '—' };
+    return { figure: '--' };
   }
   if (bytes === 0) return { figure: '0', unit: 'B' };
   const k = 1024;
@@ -140,7 +147,7 @@ export function formatMetricBytesParts(
     return { figure: String(Math.round(bytes)), unit: 'B' };
   }
   return {
-    figure: (bytes / Math.pow(k, idx)).toFixed(1),
+    figure: String(parseFloat((bytes / Math.pow(k, idx)).toFixed(1))),
     unit: units[idx],
   };
 }
@@ -171,7 +178,7 @@ export function formatFailedStepSummary(
   const stepNum = found.step.number > 0 ? found.step.number : found.index + 1;
   const base = `Failed at step ${stepNum} of ${steps.length}`;
   if (typeof found.step.exit_code === 'number' && found.step.exit_code !== 0) {
-    return `${base} · exit code ${found.step.exit_code}`;
+    return `${base}, exit code ${found.step.exit_code}`;
   }
   return base;
 }

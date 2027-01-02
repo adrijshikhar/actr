@@ -16,16 +16,20 @@ import {
   subscribeSystemTheme,
   type ThemePreference,
 } from '@/lib/theme';
+import type { UpdatePolicy, UpdateStatus } from '@/lib/settings-api';
+import type { UpdateAway } from './useUpdate';
 import type { ToastItem, ToastItemInput } from '@/lib/toast-queue';
 import { useDashboardData } from './useDashboardData';
 import { useIsPhone, useToastController } from './useToastController';
+import { useUpdate } from './useUpdate';
 
-export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'history' | 'secrets' | 'run-detail';
+export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
 export type SettingsSection = 'general' | 'daemon' | 'updates' | 'storage' | 'shortcuts' | 'help';
 
 export interface AppShellSlots {
   renderSettingsDialog?: () => React.ReactNode;
   renderStopDialog?: () => React.ReactNode;
+  renderDaemonLog?: () => React.ReactNode;
   renderToastViewport?: () => React.ReactNode;
 }
 
@@ -59,6 +63,9 @@ export interface AppContextValue {
   settingsSection: SettingsSection | null;
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
+  daemonLogOpen: boolean;
+  openDaemonLog: () => void;
+  closeDaemonLog: () => void;
   stopModalOpen: boolean;
   setStopModalOpen: (open: boolean) => void;
   serviceActionPending: boolean;
@@ -66,7 +73,14 @@ export interface AppContextValue {
   handleStopDaemon: (options?: DaemonActionOptions) => Promise<DaemonFailure | undefined>;
   handleRestartDaemon: (options?: DaemonActionOptions) => Promise<DaemonFailure | undefined>;
   updateAvailable: boolean;
-  setUpdateAvailable: (available: boolean) => void;
+  update: UpdateStatus | null;
+  updateFailed: boolean;
+  updateAway: UpdateAway;
+  reloadUpdate: () => Promise<void>;
+  checkUpdate: () => Promise<boolean>;
+  installUpdate: (when: 'now' | 'idle') => Promise<void>;
+  cancelUpdate: () => Promise<void>;
+  setUpdatePolicy: (policy: UpdatePolicy) => Promise<void>;
   theme: ThemePreference;
   setTheme: (next: ThemePreference) => void;
   logTimes: LogTimeMode;
@@ -81,6 +95,16 @@ export interface AppContextValue {
 
 const AppContext = React.createContext<AppContextValue | null>(null);
 
+function describeFailure(error: unknown): DaemonFailure {
+  const failure = getDaemonFailure(error);
+  // The toast has a View log button, so the text names the log and not its file.
+  return failure.title === STOPPED_AFTER_START
+    ? { ...failure, description: 'The daemon log shows the cause.' }
+    : failure;
+}
+
+const STOPPED_AFTER_START = 'It started and then stopped';
+
 const SERVICE_SUCCESS: Record<DaemonAction, string> = {
   start: 'Daemon started', stop: 'Daemon stopped', restart: 'Daemon restarted',
 };
@@ -88,7 +112,8 @@ const SERVICE_SUCCESS: Record<DaemonAction, string> = {
 function useServiceActions(
   pollGlobal: () => Promise<boolean>,
   setServiceStatus: (s: ServiceStatusResponse | null) => void,
-  pushToast: (t: ToastItemInput) => void
+  pushToast: (t: ToastItemInput) => void,
+  openDaemonLog: () => void
 ) {
   const [serviceActionPending, setPending] = React.useState(false);
   const busy = React.useRef(false);
@@ -106,11 +131,14 @@ function useServiceActions(
       if (options?.signal?.aborted) return;
       void pollGlobal();
       const unauthorized = isUnauthorizedError(error);
-      const failure = unauthorized ? { title: 'Access token needed' } : getDaemonFailure(error);
+      const failure = unauthorized ? { title: 'Access token needed' } : describeFailure(error);
       if (!options?.showFailureInline?.()) {
+        const retry = { label: 'Try again', onClick: () => void performAction(action) };
         pushToast({
           id: `daemon-${action}-error-${Date.now()}`, kind: 'error', ...failure,
-          action: unauthorized ? undefined : { label: 'Try again', onClick: () => void performAction(action) },
+          ...(failure.title === STOPPED_AFTER_START
+            ? { actions: [{ label: 'View log', onClick: openDaemonLog }, retry] }
+            : { action: unauthorized ? undefined : retry }),
         });
       }
       return failure;
@@ -118,7 +146,7 @@ function useServiceActions(
       busy.current = false;
       setPending(false);
     }
-  }, [pollGlobal, pushToast, setServiceStatus]);
+  }, [pollGlobal, pushToast, setServiceStatus, openDaemonLog]);
 
   return {
     serviceActionPending,
@@ -158,8 +186,10 @@ function useNavigationState() {
   const [historyInitialEndedSince, setHistoryInitialEndedSince] = React.useState<string | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection | null>(null);
   const [stopModalOpen, setStopModalOpen] = React.useState(false);
+  const [daemonLogOpen, setDaemonLogOpen] = React.useState(false);
+  const openDaemonLog = React.useCallback(() => setDaemonLogOpen(true), []);
+  const closeDaemonLog = React.useCallback(() => setDaemonLogOpen(false), []);
   const [externalDialogOpen, setExternalDialogOpen] = React.useState(false);
-  const [updateAvailable, setUpdateAvailable] = React.useState(false);
 
   const openRunDetail = React.useCallback((runId: string) => {
     setActiveRunId(runId);
@@ -184,8 +214,8 @@ function useNavigationState() {
     activeTab, setActiveTab, activeRunId, openRunDetail,
     historyInitialStatus, historyInitialEndedSince, openHistoryWithStatus,
     settingsSection, openSettings, closeSettings,
+    daemonLogOpen, openDaemonLog, closeDaemonLog,
     stopModalOpen, setStopModalOpen, externalDialogOpen, setExternalDialogOpen,
-    updateAvailable, setUpdateAvailable,
   };
 }
 
@@ -196,8 +226,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isPhone = useIsPhone();
   const anyDialogOpen = Boolean(nav.settingsSection) || nav.stopModalOpen || nav.externalDialogOpen;
   const { visibleToasts, pushToast, dismissToast } = useToastController(anyDialogOpen, isPhone);
-  const data = useDashboardData(pushToast);
-  const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast);
+  const { pushDataToast, ...updates } = useUpdate(pushToast, nav.openSettings);
+  const data = useDashboardData(pushDataToast);
+  const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast, nav.openDaemonLog);
   const prefs = useThemeState();
 
   const { refreshRunners, refreshRuns, refreshSecrets, pollGlobal } = data;
@@ -221,7 +252,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [pollGlobal]);
 
   const value: AppContextValue = {
-    ...data, ...service, ...prefs, ...nav,
+    ...data, ...service, ...prefs, ...nav, ...updates,
     isRefreshing, refreshHandlerRef, refreshAll,
     visibleToasts, pushToast, dismissToast, anyDialogOpen, isPhone,
   };

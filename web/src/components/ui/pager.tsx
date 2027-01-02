@@ -1,5 +1,6 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Button } from './button';
+import { ChevronLeft } from '@/components/animate-ui/icons/chevron-left';
+import { ChevronRight } from '@/components/animate-ui/icons/chevron-right';
+import { IconButton } from './button';
 import { cn } from '@/lib/utils';
 
 export interface PagerProps {
@@ -21,34 +22,16 @@ export function Pager({ page, pageSize, total, itemLabel = 'runs', onPageChange,
   return (
     <div
       className={cn(
-        'flex h-[57px] items-center justify-between border-t border-actr-border px-4 text-[11px] leading-[16px] text-actr-muted-text tabular-nums select-none',
+        'label-14 flex h-14 select-none items-center justify-between border-t px-4 tabular-nums text-gray-900 md:px-6',
         className
       )}
     >
       <span>{summary}</span>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-4">
         <span>Page {safePage} of {totalPages}</span>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-11 w-11 md:h-8 md:w-8"
-            aria-label="Previous"
-            disabled={safePage <= 1}
-            onClick={() => onPageChange(safePage - 1)}
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-11 w-11 md:h-8 md:w-8"
-            aria-label="Next"
-            disabled={safePage >= totalPages}
-            onClick={() => onPageChange(safePage + 1)}
-          >
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </Button>
+        <div className="flex items-center gap-2">
+          <IconButton label="Previous" icon={ChevronLeft} disabled={safePage <= 1} onClick={() => onPageChange(safePage - 1)} />
+          <IconButton label="Next" icon={ChevronRight} disabled={safePage >= totalPages} onClick={() => onPageChange(safePage + 1)} />
         </div>
       </div>
     </div>

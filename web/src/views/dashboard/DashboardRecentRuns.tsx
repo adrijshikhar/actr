@@ -1,72 +1,76 @@
+import * as React from 'react';
 import { ChevronRight, Info } from 'lucide-react';
 import type { RunRecord } from '@/lib/api';
 import { formatRelativeTime, formatRunDuration } from '@/lib/format';
-import { getStatusMeta } from '@/lib/status';
-import { StatusBadge } from '@/components/ui/badge';
-import { ActionLink, Card } from '@/components/ui/card';
-import { CommandCopy } from '@/components/ui/controls';
-import { EmptyState, SkeletonBlock, SkeletonRow } from '@/components/ui/empty-state';
+import { ReloadButton } from '@/components/ui/button';
+import { ActionLink, Card, CardHead } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/controls';
+import { RowFade } from '@/components/ui/motion';
 import { StatusIcon } from '@/components/ui/status-icon';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip } from '@/components/ui/tooltip';
+import { FirstStartState, NoRunsState } from './DashboardEmptyState';
 
 export interface DashboardRecentRunsProps {
   runs: RunRecord[];
   isLoading: boolean;
   isUnauthorized: boolean;
   isFirstStart: boolean;
-  isPhone: boolean;
   onSelectRun: (runId: string) => void;
   onViewAll: () => void;
   onGetStarted: () => void;
+  onReload: () => void | Promise<void>;
 }
 
 const DRIVER_TOOLTIP =
   'host runs the steps on this computer. docker runs them in a container.';
 
+// Status, Run ID, Workflow (2 columns), Repository, Driver, Duration, Started, chevron.
+// Widths are the drawn width plus the 8 px cell padding (24 at the ends); the three
+// unset columns share the rest equally, which gives Workflow twice the Repository.
+const COLUMN_WIDTHS = ['w-[88px]', 'w-[112px]', '', '', '', 'w-[104px]', 'w-[104px]', 'w-[104px]', 'w-12'];
+const SKELETON_WIDTHS = ['w-4', 'w-16', 'w-[180px]', 'w-[88px]', 'w-10', 'w-12', 'w-14', 'w-4'];
+
 function DriverHeader() {
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="inline-flex items-center gap-1.5">
       <span>Driver</span>
       <Tooltip content={DRIVER_TOOLTIP} mode="explanation">
         <button
           type="button"
           aria-label="Driver info"
-          className="hidden md:inline-flex h-4 w-4 items-center justify-center rounded-full text-actr-muted-text hover:text-actr-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent"
+          className="hit-44 inline-flex h-4 w-4 items-center justify-center rounded-full hover:text-gray-1000"
         >
-          <Info className="h-3.5 w-3.5" aria-hidden="true" />
+          <Info className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
       </Tooltip>
     </span>
   );
 }
 
-function RecentRunsTableHeader() {
+function RunsHeader() {
   return (
-    <TableHeader>
+    <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:h-10 [&_th]:bg-background-100 [&_th]:shadow-[inset_0_-1px_0_var(--ds-gray-400)]">
       <tr>
-        <TableHead className="w-[72px]">Status</TableHead>
+        <TableHead>Status</TableHead>
         <TableHead>Run ID</TableHead>
-        <TableHead>Workflow / Target</TableHead>
+        <TableHead colSpan={2}>Workflow</TableHead>
         <TableHead>Repository</TableHead>
-        <TableHead>
-          <DriverHeader />
-        </TableHead>
+        <TableHead><DriverHeader /></TableHead>
         <TableHead>Duration</TableHead>
         <TableHead>Started</TableHead>
-        <TableHead className="text-right">Action</TableHead>
+        <TableHead><span className="sr-only">Open</span></TableHead>
       </tr>
     </TableHeader>
   );
 }
 
-function DesktopRunRow({ run, onSelectRun }: { run: RunRecord; onSelectRun: (id: string) => void }) {
-  const meta = getStatusMeta(run.status);
-  const workflowName = run.workflow || run.name || 'default';
-  const repoName = run.repo_alias || run.repo || '—';
-
+function RunRow({ run, onSelectRun, ...props }: { run: RunRecord; onSelectRun: (id: string) => void; className?: string }) {
+  const workflow = run.workflow || run.name || 'default';
+  const repo = run.repo_alias || run.repo || '--';
   return (
     <TableRow
+      {...props}
       interactive
       tabIndex={0}
       onClick={() => onSelectRun(run.id)}
@@ -74,158 +78,101 @@ function DesktopRunRow({ run, onSelectRun }: { run: RunRecord; onSelectRun: (id:
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectRun(run.id); }
       }}
     >
-      <TableCell className="w-[72px]">
-        <Tooltip content={meta.label}>
-          <span className="inline-flex items-center"><StatusIcon status={run.status} size={16} /></span>
-        </Tooltip>
-      </TableCell>
-      <TableCell className="font-mono font-semibold text-actr-heading whitespace-nowrap">{run.id.slice(0, 8)}</TableCell>
-      <TableCell className="max-w-[220px]">
-        <span className="block truncate font-medium text-actr-heading" title={workflowName}>{workflowName}</span>
-      </TableCell>
-      <TableCell className="max-w-[180px]">
-        <span className="block truncate text-actr-muted-text" title={repoName}>{repoName}</span>
-      </TableCell>
-      <TableCell className="text-[11px] leading-[16px] text-actr-muted-text whitespace-nowrap">{run.driver || '—'}</TableCell>
-      <TableCell className="tabular-nums text-actr-muted-text whitespace-nowrap">{formatRunDuration(run)}</TableCell>
-      <TableCell className="text-[11px] leading-[16px] text-actr-muted-text tabular-nums whitespace-nowrap">{formatRelativeTime(run.started_at)}</TableCell>
-      <TableCell className="text-right whitespace-nowrap">
-        <span className="inline-flex items-center justify-end gap-0.5 text-[11px] leading-[16px] font-medium text-actr-accent-text">
-          <span>View</span>
-          <ChevronRight className="h-3 w-3" aria-hidden="true" />
-        </span>
-      </TableCell>
+      <TableCell><StatusIcon status={run.status} /></TableCell>
+      <TableCell className="label-13-mono whitespace-nowrap text-gray-900">{run.id.slice(0, 8)}</TableCell>
+      <TableCell colSpan={2} className="truncate font-medium" title={workflow}>{workflow}</TableCell>
+      <TableCell className="truncate text-gray-900" title={repo}>{repo}</TableCell>
+      <TableCell className="truncate text-gray-900">{run.driver || '--'}</TableCell>
+      <TableCell className="whitespace-nowrap tabular-nums text-gray-900">{formatRunDuration(run)}</TableCell>
+      <TableCell className="whitespace-nowrap tabular-nums text-gray-900">{formatRelativeTime(run.started_at)}</TableCell>
+      <TableCell><ChevronRight className="h-4 w-4 text-gray-900" strokeWidth={1.5} aria-hidden="true" /></TableCell>
     </TableRow>
   );
 }
 
-function PhoneRunRows({
-  runs,
-  isLoading,
-  onSelectRun,
-}: {
-  runs: RunRecord[];
-  isLoading: boolean;
-  onSelectRun: (id: string) => void;
-}) {
-  if (isLoading) {
-    return (
-      <div className="divide-y divide-actr-border">
-        {Array.from({ length: 6 }).map((_, idx) => (
-          <div key={idx} className="space-y-2 px-4 py-3">
-            <SkeletonBlock className="h-5 w-44" />
-            <SkeletonBlock className="h-3.5 w-32" />
-          </div>
-        ))}
-      </div>
-    );
-  }
+function LoadingRows() {
   return (
-    <div className="divide-y divide-actr-border">
-      {runs.map((run) => {
-        const workflowName = run.workflow || run.name || 'default';
-        const repoName = run.repo_alias || run.repo || '—';
-        return (
-          <button
-            key={run.id}
-            type="button"
-            onClick={() => onSelectRun(run.id)}
-            className="flex w-full min-h-[64px] flex-col justify-center gap-1 px-4 py-2.5 text-left transition-colors hover:bg-actr-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-actr-accent cursor-pointer"
-          >
-            <div className="flex items-center gap-2 min-w-0 w-full">
-              <StatusBadge status={run.status} />
-              <span className="text-[13px] leading-[20px] font-medium text-actr-heading truncate">
-                {workflowName}
-              </span>
-            </div>
-            <div className="text-[12px] leading-[18px] text-actr-muted-text truncate w-full tabular-nums">
-              {repoName} · {formatRunDuration(run)} · {formatRelativeTime(run.started_at)}
-            </div>
-          </button>
-        );
-      })}
+    <>
+      {Array.from({ length: 7 }, (_, row) => (
+        <TableRow key={row}>
+          {SKELETON_WIDTHS.map((width, idx) => (
+            <TableCell key={idx} colSpan={idx === 2 ? 2 : 1}>
+              <Skeleton className={`h-3 max-w-full ${width}`} />
+            </TableCell>
+          ))}
+        </TableRow>
+      ))}
+    </>
+  );
+}
+
+/** A row that was not there at the first load fades in; the answer for an id never changes. */
+function useIsNewRow(runs: RunRecord[], isLoading: boolean) {
+  const first = React.useRef<Set<string> | null>(null);
+  if (!isLoading && !first.current) first.current = new Set(runs.map((run) => run.id));
+  return (id: string) => Boolean(first.current) && !first.current?.has(id);
+}
+
+function RunsTable({ runs, isLoading, onSelectRun }: Pick<DashboardRecentRunsProps, 'runs' | 'isLoading' | 'onSelectRun'>) {
+  const isNew = useIsNewRow(runs, isLoading);
+  return (
+    // The card body scrolls, not the table's own wrapper, so that the header can stick.
+    <div className="min-h-0 flex-1 overflow-auto [&>div]:overflow-visible">
+      <Table className="min-w-[800px] table-fixed">
+        <colgroup>
+          {COLUMN_WIDTHS.map((width, idx) => <col key={idx} className={width} />)}
+        </colgroup>
+        <RunsHeader />
+        <TableBody>
+          {isLoading ? (
+            <LoadingRows />
+          ) : (
+            runs.map((run) => {
+              const row = <RunRow key={run.id} run={run} onSelectRun={onSelectRun} />;
+              return isNew(run.id) ? <RowFade key={run.id}>{row}</RowFade> : row;
+            })
+          )}
+        </TableBody>
+      </Table>
     </div>
   );
 }
 
-function RecentRunsEmptyState({
-  isFirstStart,
-  onGetStarted,
-}: {
-  isFirstStart: boolean;
-  onGetStarted: () => void;
-}) {
-  if (isFirstStart) {
-    return (
-      <EmptyState
-        title="Connect a repository"
-        description="Run this in the folder of the repository:"
-        action={
-          <div className="flex flex-col items-center gap-3">
-            <CommandCopy command="actr register" />
-            <ActionLink label="Get started" onClick={onGetStarted} />
-          </div>
-        }
-      />
-    );
-  }
-  return (
-    <EmptyState
-      title="No runs yet"
-      description={
-        <>
-          Push to a connected repository, or start a workflow that has{' '}
-          <code className="inline-code">runs-on: self-hosted</code>
-        </>
-      }
-      action={<ActionLink label="Get started" onClick={onGetStarted} />}
-    />
-  );
-}
-
-function RecentRunsBody(props: DashboardRecentRunsProps & { recentRuns: RunRecord[] }) {
-  const { recentRuns, isLoading, isUnauthorized, isFirstStart, isPhone, onSelectRun, onGetStarted } = props;
-
+function RunsBody(props: DashboardRecentRunsProps) {
+  const { runs, isLoading, isUnauthorized, isFirstStart, onGetStarted } = props;
   if (isUnauthorized) {
+    return <div className="label-14 flex flex-1 items-center justify-center text-gray-900">--</div>;
+  }
+  if (!isLoading && runs.length === 0) {
     return (
-      <div className="flex min-h-[160px] items-center justify-center text-[13px] leading-[20px] text-actr-muted-text">
-        —
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="my-auto">
+          {isFirstStart ? <FirstStartState isPhone={false} onGetStarted={onGetStarted} /> : <NoRunsState onGetStarted={onGetStarted} />}
+        </div>
       </div>
     );
   }
-  if (!isLoading && recentRuns.length === 0) {
-    return <RecentRunsEmptyState isFirstStart={isFirstStart} onGetStarted={onGetStarted} />;
-  }
-  if (isPhone) {
-    return <PhoneRunRows runs={recentRuns} isLoading={isLoading} onSelectRun={onSelectRun} />;
-  }
-  return (
-    <Table>
-      <RecentRunsTableHeader />
-      <TableBody>
-        {isLoading
-          ? Array.from({ length: 6 }).map((_, idx) => <SkeletonRow key={idx} columns={8} />)
-          : recentRuns.map((run) => (
-              <DesktopRunRow key={run.id} run={run} onSelectRun={onSelectRun} />
-            ))}
-      </TableBody>
-    </Table>
-  );
+  return <RunsTable runs={runs} isLoading={isLoading} onSelectRun={props.onSelectRun} />;
 }
 
 export function DashboardRecentRuns(props: DashboardRecentRunsProps) {
-  const recentRuns = props.runs.slice(0, 10);
-  const showViewAll = !props.isLoading && !props.isUnauthorized && recentRuns.length > 0;
-
+  const runs = props.runs.slice(0, 10);
+  const showTools = !props.isUnauthorized && (props.isLoading || runs.length > 0);
   return (
-    <Card className="p-0 overflow-hidden">
-      <div className="flex items-center justify-between border-b border-actr-border px-4 py-3">
-        <h2 className="text-[15px] leading-[22px] font-semibold text-actr-heading">
-          Recent runs
-        </h2>
-        {showViewAll && <ActionLink label="View all" onClick={props.onViewAll} />}
-      </div>
-      <RecentRunsBody {...props} recentRuns={recentRuns} />
+    <Card className="flex min-h-[200px] flex-1 flex-col overflow-hidden p-0 md:p-0 [contain:size]">
+      <CardHead
+        className="shrink-0"
+        title="Recent runs"
+        right={
+          showTools && (
+            <>
+              <ActionLink label="View all" onClick={props.onViewAll} />
+              <ReloadButton disabled={props.isLoading} onReload={props.onReload} />
+            </>
+          )
+        }
+      />
+      <RunsBody {...props} runs={runs} />
     </Card>
   );
 }

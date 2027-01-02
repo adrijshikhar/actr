@@ -1,135 +1,20 @@
+@import './tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  /* Light theme colour roles (DESIGN.md) */
-  :root {
-    --actr-bg: #fafafa;
-    --actr-surface: #ffffff;
-    --actr-secondary: #f2f2f2;
-    --actr-muted: #eaeaea;
-    --actr-border: #e5e5e5;
-    --actr-border-strong: #c9c9c9;
-    --actr-input: #737373;
-    --actr-heading: #000000;
-    --actr-fg: #171717;
-    --actr-muted-text: #595959;
-    --actr-primary-fill: #171717;
-    --actr-primary-fg: #fafafa;
-    --actr-accent: #0070f3;
-    --actr-accent-text: #005cc5;
-    --actr-selection: #e6f0ff;
-    --actr-ok: #127345;
-    --actr-ok-solid: #1a8e56;
-    --actr-ok-bg: #e8f6ee;
-    --actr-warn: #9c4b00;
-    --actr-warn-solid: #c76c00;
-    --actr-warn-bg: #fff4e5;
-    --actr-err: #c0232b;
-    --actr-err-solid: #dc2f36;
-    --actr-err-bg: #fdecee;
-    --actr-err-fill: #c41e26;
-    --actr-err-fill-hover: #a01a20;
-    --actr-accent-line: #a6ccfc;
-    --actr-ok-line: #aed9c3;
-    --actr-warn-line: #efcea5;
-    --actr-err-line: #f4b7ba;
-    --actr-chart-axis: #595959;
-    --actr-chart-net: #6d3ec4;
-    --actr-backdrop: rgba(0, 0, 0, 0.6);
-    --actr-switch-knob: #fefefe;
-
-    /* Legacy variables kept temporarily for untouched Phase 2 views */
-    --background: 0 0% 0%;
-    --foreground: 0 0% 93%;
-    --card: 0 0% 4%;
-    --card-foreground: 0 0% 93%;
-    --popover: 0 0% 4%;
-    --popover-foreground: 0 0% 93%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 9%;
-    --secondary: 0 0% 7%;
-    --secondary-foreground: 0 0% 93%;
-    --muted: 0 0% 10%;
-    --muted-foreground: 0 0% 65%;
-    --accent: 0 0% 10%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 358 75% 59%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 19%;
-    --input: 0 0% 15%;
-    --ring: 212 100% 48%;
-    --radius: 0.375rem;
-    --ds-red-bg: rgba(229, 72, 77, 0.12);
-    --ds-red-border: rgba(229, 72, 77, 0.28);
-    --ds-red-solid: #e5484d;
-    --ds-red-text: #ff6369;
-    --ds-amber-bg: rgba(245, 166, 35, 0.12);
-    --ds-amber-border: rgba(245, 166, 35, 0.28);
-    --ds-amber-solid: #f5a623;
-    --ds-amber-text: #ff9900;
-    --ds-green-bg: rgba(46, 160, 67, 0.12);
-    --ds-green-border: rgba(46, 160, 67, 0.28);
-    --ds-green-solid: #30a46c;
-    --ds-green-text: #46a758;
-    --ds-blue-bg: rgba(0, 112, 243, 0.12);
-    --ds-blue-border: rgba(0, 112, 243, 0.28);
-    --ds-blue-solid: #0070f3;
-    --ds-blue-text: #52a8ff;
-    --ds-meter-healthy: #454545;
-  }
-
-  /* Dark theme colour roles (DESIGN.md) */
-  :root[data-theme="dark"],
-  :root.dark {
-    --actr-bg: #000000;
-    --actr-surface: #0a0a0a;
-    --actr-secondary: #111111;
-    --actr-muted: #1a1a1a;
-    --actr-border: #303030;
-    --actr-border-strong: #4a4a4a;
-    --actr-input: #6e6e6e;
-    --actr-heading: #ffffff;
-    --actr-fg: #ededed;
-    --actr-muted-text: #a6a6a6;
-    --actr-primary-fill: #fafafa;
-    --actr-primary-fg: #171717;
-    --actr-accent: #0070f3;
-    --actr-accent-text: #52a8ff;
-    --actr-selection: #0a2240;
-    --actr-ok: #46a758;
-    --actr-ok-solid: #30a46c;
-    --actr-ok-bg: #0d1f14;
-    --actr-warn: #ff9900;
-    --actr-warn-solid: #f5a623;
-    --actr-warn-bg: #241908;
-    --actr-err: #ff6369;
-    --actr-err-solid: #e5484d;
-    --actr-err-bg: #281113;
-    --actr-err-fill: #d12d34;
-    --actr-err-fill-hover: #b02029;
-    --actr-accent-line: #073872;
-    --actr-ok-line: #17442d;
-    --actr-warn-line: #5f4010;
-    --actr-err-line: #5d2023;
-    --actr-chart-axis: #8c8c8c;
-    --actr-chart-net: #a78bfa;
-    --actr-backdrop: rgba(0, 0, 0, 0.6);
-    --actr-switch-knob: #fefefe;
-  }
-
   * {
-    border-color: var(--actr-border);
+    border-color: var(--ds-gray-400);
     scrollbar-width: thin;
-    scrollbar-color: var(--actr-border) transparent;
+    scrollbar-color: var(--ds-gray-400) transparent;
   }
 
   html,
   body {
-    background-color: var(--actr-bg);
-    color: var(--actr-fg);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--ds-background-200);
+    color: var(--ds-gray-1000);
   }
 
   ::-webkit-scrollbar {
@@ -140,16 +25,16 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: var(--actr-border);
+    background: var(--ds-gray-400);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: var(--actr-border-strong);
+    background: var(--ds-gray-400);
   }
 
   ::selection {
-    background-color: var(--actr-selection);
-    color: var(--actr-heading);
+    background-color: var(--ds-blue-200);
+    color: var(--ds-gray-1000);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -165,12 +50,170 @@
 }
 
 @layer components {
-  .actr-focus-ring {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-bg;
+  /* Geist type classes */
+  .heading-32 {
+    font-size: 32px;
+    line-height: 40px;
+    font-weight: 600;
+    letter-spacing: -1.28px;
+  }
+  .heading-24 {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 600;
+    letter-spacing: -0.96px;
+  }
+  .heading-20 {
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 600;
+    letter-spacing: -0.4px;
+  }
+  .heading-16 {
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    letter-spacing: -0.32px;
+  }
+  .heading-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    letter-spacing: -0.28px;
+  }
+  .button-16 {
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 500;
+  }
+  .button-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+  }
+  .button-12 {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+  }
+  .label-18 {
+    font-size: 18px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .label-16 {
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .label-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .label-13 {
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 400;
+  }
+  .label-12 {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+  }
+  .copy-16 {
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 400;
+  }
+  .copy-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .copy-13 {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 400;
+  }
+  .label-14-mono {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
+  }
+  .label-13-mono {
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
+  }
+  .label-12-mono {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
+  }
+  .copy-13-mono {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
   }
 
-  /* Temporary Phase 2 compatibility helper for untouched views */
-  .inline-code {
-    @apply px-1.5 py-0.5 rounded-actr-sm bg-actr-secondary text-actr-fg border border-actr-border font-mono text-[11px] break-all;
+  /* Keyboard focus on every control */
+  :focus-visible {
+    outline: 2px solid var(--ds-blue-700);
+    outline-offset: 2px;
+  }
+
+  /* Text fields: the second pixel is an inset shadow, so the text does not move */
+  .field {
+    border: 1px solid var(--ds-gray-400);
+    background-color: var(--ds-background-100);
+    color: var(--ds-gray-1000);
+  }
+  .field::placeholder {
+    color: var(--ds-gray-900);
+  }
+  .field:focus-visible {
+    outline: none;
+    border-color: var(--ds-gray-1000);
+    box-shadow: inset 0 0 0 1px var(--ds-gray-1000);
+  }
+  .field[aria-invalid='true'] {
+    border-color: var(--ds-red-900);
+    box-shadow: inset 0 0 0 1px var(--ds-red-900);
+  }
+  .field:disabled {
+    background-color: var(--ds-gray-100);
+    color: var(--ds-gray-700);
+    cursor: not-allowed;
+  }
+
+  /* Phone: 44 px hit area for a control that is drawn smaller */
+  @media (max-width: 767px) {
+    .hit-44 {
+      position: relative;
+    }
+    .hit-44::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
+  }
+
+  /* The tint of a new row fades out (RowFade). Animate UI has no colour effect for this. */
+  .row-new {
+    animation: actr-row-tint 1.2s ease-out;
+  }
+  @keyframes actr-row-tint {
+    from {
+      background-color: var(--ds-gray-200);
+    }
   }
 }

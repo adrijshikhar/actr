@@ -1,42 +1,51 @@
 import * as React from 'react';
-import { Slot } from '@radix-ui/react-slot';
+import { AnimateIcon } from '@animate-ui/react/icons';
+import { Slot } from 'radix-ui';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle } from '@/components/animate-ui/icons/loader-circle';
+import { RefreshCw } from '@/components/animate-ui/icons/refresh-cw';
 import { cn } from '@/lib/utils';
+import { Tooltip } from './tooltip';
+
+const PRIMARY = 'bg-gray-1000 text-background-100 hover:opacity-90';
+const SECONDARY =
+  'border border-gray-400 bg-background-100 text-gray-1000 hover:bg-gray-100 active:bg-gray-200';
+const TERTIARY = 'bg-transparent text-gray-1000 hover:bg-gray-100 active:bg-gray-200';
+const ERROR = 'bg-red-800 text-white hover:bg-red-700';
+const SMALL = 'button-14 h-8 gap-1.5 rounded-md px-3';
+const LARGE = 'button-16 h-10 gap-2 rounded-lg px-5';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-actr font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-bg disabled:pointer-events-none disabled:opacity-50 cursor-pointer select-none',
+  'hit-44 inline-flex select-none items-center justify-center whitespace-nowrap transition-colors duration-150 cursor-pointer disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {
-        primary: 'bg-actr-primary-fill text-actr-primary-fg hover:opacity-90 active:opacity-90',
-        outline:
-          'border border-actr-border-strong bg-actr-surface text-actr-fg hover:bg-actr-muted active:bg-actr-muted',
-        ghost:
-          'bg-transparent text-actr-muted-text hover:bg-actr-muted hover:text-actr-fg active:bg-actr-muted',
-        danger: 'bg-actr-err-fill text-white hover:bg-actr-err-fill-hover active:bg-actr-err-fill-hover',
-        // Temporary Phase 2 compatibility aliases
-        default: 'bg-actr-primary-fill text-actr-primary-fg hover:opacity-90 active:opacity-90',
-        destructive:
-          'bg-actr-err-fill text-white hover:bg-actr-err-fill-hover active:bg-actr-err-fill-hover',
-        secondary:
-          'border border-actr-border-strong bg-actr-surface text-actr-fg hover:bg-actr-muted active:bg-actr-muted',
-        link: 'bg-transparent text-actr-accent-text hover:underline p-0 h-auto',
+        primary: PRIMARY,
+        secondary: SECONDARY,
+        tertiary: TERTIARY,
+        error: ERROR,
+        // old names, remove when no view uses them
+        default: PRIMARY,
+        outline: SECONDARY,
+        ghost: TERTIARY,
+        danger: ERROR,
+        destructive: ERROR,
+        link: 'button-14 h-auto bg-transparent p-0 text-blue-900 hover:underline',
       },
       size: {
-        default: 'h-8 px-3 text-[12px] leading-[16px]',
-        phone: 'h-11 px-4 text-[13px] leading-[20px]',
-        icon: 'h-8 w-8 p-0',
-        'icon-phone': 'h-11 w-11 p-0',
-        // Temporary Phase 2 compatibility aliases
-        sm: 'h-8 px-3 text-[12px] leading-[16px]',
-        lg: 'h-10 px-4 text-[13px] leading-[20px]',
+        small: SMALL,
+        medium: 'button-14 h-9 gap-1.5 rounded-md px-4',
+        large: LARGE,
+        // old names, remove when no view uses them
+        default: SMALL,
+        sm: SMALL,
+        lg: LARGE,
+        phone: LARGE,
+        icon: 'h-8 w-8 rounded-md p-0',
+        'icon-phone': 'h-10 w-10 rounded-lg p-0',
       },
     },
-    defaultVariants: {
-      variant: 'primary',
-      size: 'default',
-    },
+    defaultVariants: { variant: 'primary', size: 'medium' },
   }
 );
 
@@ -48,56 +57,140 @@ export interface ButtonProps
   pendingLabel?: string;
 }
 
+// The invisible copy keeps the width while the button is pending.
+function PendingContent({ label, children }: { label?: string; children: React.ReactNode }) {
+  const layer = 'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5';
+  return (
+    <span className="inline-grid place-items-center">
+      <span className={cn(layer, 'invisible')} aria-hidden="true">
+        {children}
+      </span>
+      <span className={layer}>
+        <LoaderCircle animate loop size={16} strokeWidth={1.5} className="flex-shrink-0" aria-hidden="true" />
+        {label ? <span>{label}</span> : children}
+      </span>
+    </span>
+  );
+}
+
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
-    {
-      className,
-      variant,
-      size,
-      asChild = false,
-      pending = false,
-      pendingLabel,
-      disabled,
-      children,
-      type = 'button',
-      ...props
-    },
+    { className, variant, size, asChild = false, pending = false, pendingLabel, disabled, children, type = 'button', ...props },
     ref
   ) => {
+    const classes = cn(buttonVariants({ variant, size, className }));
     if (asChild) {
       return (
-        <Slot className={cn(buttonVariants({ variant, size, className }))} ref={ref} {...props}>
+        <Slot.Root className={classes} ref={ref} {...props}>
           {children}
-        </Slot>
+        </Slot.Root>
       );
     }
-
+    // Hover plays the animated icons inside once; still icons stay still.
     return (
-      <button
-        type={type}
-        ref={ref}
-        disabled={disabled || pending}
-        aria-busy={pending || undefined}
-        className={cn(buttonVariants({ variant, size, className }))}
-        {...props}
-      >
-        {pending ? (
-          <span className="inline-grid place-items-center">
-            <span className="col-start-1 row-start-1 invisible inline-flex items-center justify-center gap-1.5" aria-hidden="true">
-              {children}
-            </span>
-            <span className="col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5">
-              <LoaderCircle className="h-3.5 w-3.5 animate-spin flex-shrink-0" aria-hidden="true" />
-              {pendingLabel ? <span>{pendingLabel}</span> : children}
-            </span>
-          </span>
-        ) : (
-          children
-        )}
-      </button>
+      <AnimateIcon animateOnHover asChild>
+        <button
+          type={type}
+          ref={ref}
+          disabled={disabled || pending}
+          aria-busy={pending || undefined}
+          className={classes}
+          {...props}
+        >
+          {pending ? <PendingContent label={pendingLabel}>{children}</PendingContent> : children}
+        </button>
+      </AnimateIcon>
     );
   }
 );
 Button.displayName = 'Button';
 
-export { Button, buttonVariants };
+/** A Lucide icon or an animated one from `components/animate-ui/icons`. */
+export type ButtonIcon = React.ComponentType<{
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+  'aria-hidden'?: boolean | 'true';
+}>;
+
+export interface IconButtonProps
+  extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
+  /** Accessible name and tooltip. */
+  label: string;
+  icon: ButtonIcon;
+  variant?: ButtonProps['variant'];
+  size?: 'default' | 'phone';
+  pending?: boolean;
+}
+
+const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
+  ({ label, icon: Icon, variant = 'secondary', size = 'default', pending = false, disabled, className, ...props }, ref) => {
+    const pixels = size === 'phone' ? 20 : 16;
+    return (
+      <Tooltip content={label}>
+        <Button
+          ref={ref}
+          variant={variant}
+          size={size === 'phone' ? 'icon-phone' : 'icon'}
+          aria-label={label}
+          aria-busy={pending || undefined}
+          disabled={disabled || pending}
+          className={cn('flex-shrink-0', className)}
+          {...props}
+        >
+          {pending ? (
+            <LoaderCircle animate loop size={pixels} strokeWidth={36 / pixels} aria-hidden="true" />
+          ) : (
+            <Icon size={pixels} strokeWidth={36 / pixels} aria-hidden="true" />
+          )}
+        </Button>
+      </Tooltip>
+    );
+  }
+);
+IconButton.displayName = 'IconButton';
+
+export interface ReloadButtonProps
+  extends Omit<IconButtonProps, 'label' | 'icon' | 'pending' | 'onClick'> {
+  onReload: () => void | Promise<void>;
+}
+
+type ReloadIconProps = React.ComponentProps<ButtonIcon>;
+const ReloadingContext = React.createContext(false);
+
+// Turns while it loads, and finishes the turn it is in.
+function ReloadIcon(props: ReloadIconProps) {
+  const running = React.useContext(ReloadingContext);
+  return <RefreshCw {...props} animation="rotate" animate={running} loop completeOnStop />;
+}
+
+function ReloadButton({ onReload, ...props }: ReloadButtonProps) {
+  const [running, setRunning] = React.useState(false);
+  // A ref, so that a second click in the same frame is also blocked.
+  const runningRef = React.useRef(false);
+  const handleClick = async () => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    setRunning(true);
+    try {
+      await onReload();
+    } finally {
+      runningRef.current = false;
+      setRunning(false);
+    }
+  };
+  return (
+    <ReloadingContext.Provider value={running}>
+      <IconButton
+        label="Reload"
+        icon={ReloadIcon}
+        onClick={() => void handleClick()}
+        aria-busy={running || undefined}
+        aria-disabled={running || undefined}
+        {...props}
+      />
+    </ReloadingContext.Provider>
+  );
+}
+
+export { Button, IconButton, ReloadButton, buttonVariants };

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import * as TabsPrimitive from '@radix-ui/react-tabs';
+import * as TabsPrimitive from '@animate-ui/react/primitives/radix-ui/tabs';
 import { cn } from '@/lib/utils';
 
 const Tabs = TabsPrimitive.Root;
@@ -11,7 +11,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      'inline-flex min-h-[50px] md:min-h-0 md:h-9 items-center rounded-actr border border-actr-border bg-actr-secondary p-0.5 text-actr-muted-text select-none',
+      'flex select-none gap-6 border-b px-4 md:px-0',
       className
     )}
     {...props}
@@ -26,11 +26,9 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      'inline-flex h-11 md:h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-actr-sm px-3 text-[12px] leading-[16px] font-medium transition-colors duration-150 cursor-pointer',
-      'text-actr-muted-text hover:bg-actr-muted hover:text-actr-fg',
-      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-secondary',
-      'disabled:pointer-events-none disabled:opacity-50',
-      'data-[state=active]:bg-actr-surface data-[state=active]:text-actr-fg',
+      'label-14 inline-flex h-11 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-0.5 text-gray-900 transition-colors duration-150 md:h-12',
+      'hover:bg-gray-100 disabled:pointer-events-none disabled:opacity-50',
+      'data-[state=active]:border-gray-1000 data-[state=active]:text-gray-1000',
       className
     )}
     {...props}
@@ -45,7 +43,7 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-bg',
+      'data-[state=inactive]:hidden',
       className
     )}
     {...props}

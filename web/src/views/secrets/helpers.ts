@@ -25,3 +25,14 @@ export function extractErrorMessage(err: unknown, fallback: string): string {
   }
   return fallback;
 }
+
+const PROVIDER_LABELS: Record<string, string> = {
+  keychain: 'macOS Keychain',
+  'encrypted-file': 'Encrypted file',
+  'aws-secrets-manager': 'AWS Secrets Manager',
+  'hashicorp-vault': 'HashiCorp Vault',
+};
+
+export function providerLabel(provider?: string): string {
+  return (provider && PROVIDER_LABELS[provider]) || provider || '--';
+}

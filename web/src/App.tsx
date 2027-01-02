@@ -1,9 +1,11 @@
+import { AnimateUIProvider } from '@animate-ui/react/provider';
 import { AppShell } from '@/components/shell/AppShell';
 import { StopDaemonDialog, shouldConfirmStop } from '@/components/dialogs/StopDaemonDialog';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import { AppToastViewport } from '@/components/toasts/AppToastViewport';
 import { AppProvider, useAppContext, type AppShellSlots, type NavTab } from '@/context/AppContext';
 import { isRunningStatus } from '@/lib/status';
+import { DaemonLogView } from '@/views/DaemonLogView';
 import {
   DashboardView,
   HistoryView,
@@ -48,6 +50,7 @@ function ActiveView() {
     case 'vitals':
       return <HostVitalsView status={status} runners={runners} onRefresh={ctx.refreshAll} />;
     case 'runners':
+    case 'runner-log':
       return <RunnersView runners={runners} onRefresh={ctx.refreshRunners} />;
     case 'history':
       return <HistoryView runs={runs} onSelectRun={openRunDetail} onRefresh={ctx.refreshRuns} />;
@@ -62,15 +65,18 @@ const APP_SLOTS: AppShellSlots = {
   renderSettingsDialog: () => <SettingsDialog />,
   renderStopDialog: () => <StopDaemonDialog />,
   renderToastViewport: () => <AppToastViewport />,
+  renderDaemonLog: () => <DaemonLogView />,
 };
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppShell slots={APP_SLOTS}>
-        <ActiveView />
-      </AppShell>
-    </AppProvider>
+    <AnimateUIProvider tempo={0.8} reducedMotion="user" checkAnimation="draw">
+      <AppProvider>
+        <AppShell slots={APP_SLOTS}>
+          <ActiveView />
+        </AppShell>
+      </AppProvider>
+    </AnimateUIProvider>
   );
 }
 

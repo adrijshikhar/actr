@@ -2,14 +2,14 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } fr
 import { ArrowDown } from 'lucide-react';
 import type { LogTimeMode } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { parseLogLine, stripAnsi, type ParsedLogLine } from '@/views/run-detail/log-lines';
+import { isEndGroupLine, parseLogLine, stripAnsi, type ParsedLogLine } from '@/views/run-detail/log-lines';
 import {
   LogEmptyState,
   LogLineRow,
   LogSearchBar,
-  LogToolbar,
   useLogViewerShortcuts,
 } from '@/views/run-detail/LogViewerParts';
+import { LogPhoneTools, LogToolbar } from '@/views/run-detail/LogToolbar';
 
 export { stripAnsi };
 
@@ -19,16 +19,15 @@ export interface LogViewerProps {
   isStreaming?: boolean;
   isWaiting?: boolean;
   className?: string;
-  height?: string | number;
+  /** The chosen step, shown in the head. */
   title?: string;
   emptyMessage?: string;
-  onClear?: () => void;
-  showLineNumbers?: boolean;
+  onReload?: () => void | Promise<void>;
   logTimes?: LogTimeMode;
   isPhone?: boolean;
 }
 
-const LINE_HEIGHT = 20;
+const LINE_HEIGHT = 22;
 const OVERSCAN = 15;
 
 function parseAllLogLines(logs: string[], logTimes: LogTimeMode): ParsedLogLine[] {
@@ -43,15 +42,12 @@ function parseAllLogLines(logs: string[], logTimes: LogTimeMode): ParsedLogLine[
   return result;
 }
 
-function findSearchMatches(parsedLines: ParsedLogLine[], query: string, isPhone: boolean): number[] {
+function findSearchMatches(parsedLines: ParsedLogLine[], query: string): number[] {
   if (!query.trim()) return [];
   const q = query.toLowerCase();
   const matches: number[] = [];
   parsedLines.forEach((line, idx) => {
-    if (
-      line.plainMessage.toLowerCase().includes(q) ||
-      ((isPhone ? line.timestampPhone : line.timestampDesktop)?.toLowerCase().includes(q) ?? false)
-    ) {
+    if (line.plainMessage.toLowerCase().includes(q) || line.time?.toLowerCase().includes(q)) {
       matches.push(idx);
     }
   });
@@ -92,7 +88,6 @@ function LogViewportBody({
   isStreaming,
   emptyMessage,
   isPhone,
-  showLineNumbers,
   searchQuery,
   matchSet,
   activeMatchLine,
@@ -105,7 +100,6 @@ function LogViewportBody({
   isStreaming: boolean;
   emptyMessage: string;
   isPhone: boolean;
-  showLineNumbers: boolean;
   searchQuery: string;
   matchSet: Set<number>;
   activeMatchLine?: number;
@@ -121,11 +115,11 @@ function LogViewportBody({
     const start = Math.max(0, end - 500);
     return (
       <div>
-        {start > 0 && <button className="p-3 text-actr-accent-text" onClick={() => setPhonePage((p) => p + 1)}>Earlier lines</button>}
-        {phonePage > 0 && <button className="p-3 text-actr-accent-text" onClick={() => setPhonePage((p) => p - 1)}>Later lines</button>}
+        {start > 0 && <button className="label-14 min-h-11 px-4 text-blue-900" onClick={() => setPhonePage((p) => p + 1)}>Earlier lines</button>}
+        {phonePage > 0 && <button className="label-14 min-h-11 px-4 text-blue-900" onClick={() => setPhonePage((p) => p - 1)}>Later lines</button>}
         {parsedLines.slice(start, end).map((parsed, offset) => {
           const idx = start + offset;
-          return <LogLineRow key={idx} lineIdx={idx} parsed={parsed} showLineNumbers={false} isPhone={true} searchQuery={searchQuery} isMatch={matchSet.has(idx)} isCurrentMatch={activeMatchLine === idx} />;
+          return <LogLineRow key={idx} lineIdx={idx} parsed={parsed} isPhone searchQuery={searchQuery} isMatch={matchSet.has(idx)} isCurrentMatch={activeMatchLine === idx} />;
         })}
       </div>
     );
@@ -136,7 +130,7 @@ function LogViewportBody({
         {parsedLines.slice(startIndex, endIndex).map((parsed, offset) => {
           const idx = startIndex + offset;
           return (
-            <LogLineRow key={idx} lineIdx={idx} parsed={parsed} showLineNumbers={showLineNumbers} isPhone={false} searchQuery={searchQuery} isMatch={matchSet.has(idx)} isCurrentMatch={activeMatchLine === idx} />
+            <LogLineRow key={idx} lineIdx={idx} parsed={parsed} isPhone={false} searchQuery={searchQuery} isMatch={matchSet.has(idx)} isCurrentMatch={activeMatchLine === idx} />
           );
         })}
       </div>
@@ -144,7 +138,7 @@ function LogViewportBody({
   );
 }
 
-function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: boolean) {
+function useLogViewerController(rawLogs: string[], logTimes: LogTimeMode, isPhone: boolean) {
   const panelRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -159,10 +153,12 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
   const pendingPhoneMatch = useRef<number | null>(null);
   const previousMatch = useRef<{ query: string; index: number; matches: number[]; logs: string[]; isPhone: boolean } | null>(null);
   const lastScroll = useRef({ top: 0, lineCount: 0 });
+  // Lines, matches and eviction all count the shown lines.
+  const logs = useMemo(() => rawLogs.filter((line) => !isEndGroupLine(line ?? '')), [rawLogs]);
 
   const { containerHeight, setContainerHeight } = useContainerMetrics(containerRef, isFullscreen, isPhone);
   const parsedLines = useMemo(() => parseAllLogLines(logs, logTimes), [logs, logTimes]);
-  const searchMatches = useMemo(() => findSearchMatches(parsedLines, searchQuery, isPhone), [parsedLines, searchQuery, isPhone]);
+  const searchMatches = useMemo(() => findSearchMatches(parsedLines, searchQuery), [parsedLines, searchQuery]);
 
   useEffect(() => { setActiveMatchIndex(0); }, [searchQuery]);
   useEffect(() => { setPhonePage((page) => Math.min(page, Math.max(0, Math.ceil(parsedLines.length / 500) - 1))); }, [parsedLines.length]);
@@ -227,9 +223,8 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
 }
 
 export function LogViewer({
-  logs = [], isLoading = false, isStreaming = false, isWaiting = isStreaming, className,
-  emptyMessage = 'No log output recorded.', onClear, showLineNumbers = true,
-  logTimes = 'utc', isPhone = false,
+  logs = [], isLoading = false, isStreaming = false, isWaiting = isStreaming, className, title,
+  emptyMessage = 'No log output recorded.', onReload, logTimes = 'utc', isPhone = false,
 }: LogViewerProps) {
   const c = useLogViewerController(logs, logTimes, isPhone);
   const startIndex = Math.max(0, Math.floor(c.scrollTop / LINE_HEIGHT) - OVERSCAN);
@@ -238,6 +233,7 @@ export function LogViewer({
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); if (focusTimer.current) clearTimeout(focusTimer.current); }, []);
   const matchSet = useMemo(() => new Set(c.searchMatches), [c.searchMatches]);
+  const matchCount = Math.max(1, c.searchMatches.length);
 
   const handleCopy = async () => {
     try {
@@ -247,22 +243,39 @@ export function LogViewer({
       copyTimer.current = setTimeout(() => c.setCopied(false), 2000);
     } catch { /* Clipboard unavailable */ }
   };
+  const toggleSearch = () => {
+    c.setIsSearchOpen((p) => !p);
+    if (c.isSearchOpen) c.setSearchQuery('');
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    if (!c.isSearchOpen) focusTimer.current = setTimeout(() => c.searchInputRef.current?.focus(), 0);
+  };
+  const closeSearch = () => { c.setIsSearchOpen(false); c.setSearchQuery(''); c.panelRef.current?.focus(); };
+  const resume = () => {
+    if (!c.containerRef.current) return;
+    c.containerRef.current.scrollTop = c.containerRef.current.scrollHeight;
+    c.setIsStickyPinned(true);
+  };
+  const tools = { isSearchOpen: c.isSearchOpen, copied: c.copied, canCopy: logs.length > 0, onToggleSearch: toggleSearch, onCopy: () => void handleCopy() };
 
   return (
-    <div ref={c.panelRef} role="region" aria-label="Run log output" tabIndex={-1} className={cn('rounded-actr bg-actr-surface border border-actr-border flex flex-col overflow-hidden select-text focus:outline-none', c.isFullscreen ? 'fixed inset-0 z-50 rounded-none border-none bg-actr-bg h-screen w-screen' : 'h-full min-h-[280px]', className)}>
-      <LogToolbar lineCount={logs.length} isStreaming={isStreaming} isPhone={isPhone} isSearchOpen={c.isSearchOpen} isFullscreen={c.isFullscreen} copied={c.copied} onToggleSearch={() => { c.setIsSearchOpen((p) => !p); if (c.isSearchOpen) c.setSearchQuery(''); if (focusTimer.current) clearTimeout(focusTimer.current); if (!c.isSearchOpen) focusTimer.current = setTimeout(() => c.searchInputRef.current?.focus(), 0); }} onCopy={() => void handleCopy()} onClear={onClear} onToggleFullscreen={() => c.setIsFullscreen((p) => !p)} />
-      {c.isSearchOpen && (
-        <LogSearchBar inputRef={c.searchInputRef} query={c.searchQuery} matchCount={c.searchMatches.length} activeMatchIndex={c.activeMatchIndex} onChangeQuery={c.setSearchQuery} onPrev={() => c.setActiveMatchIndex((p) => (p - 1 + c.searchMatches.length) % Math.max(1, c.searchMatches.length))} onNext={() => c.setActiveMatchIndex((p) => (p + 1) % Math.max(1, c.searchMatches.length))} onClose={() => { c.setIsSearchOpen(false); c.setSearchQuery(''); c.panelRef.current?.focus(); }} />
+    <div ref={c.panelRef} role="region" aria-label="Run log output" tabIndex={-1} className={cn('flex select-text flex-col overflow-hidden bg-background-100 focus:outline-none', !isPhone && 'rounded-md border', c.isFullscreen ? 'fixed inset-0 z-50 h-screen w-screen rounded-none border-0' : 'min-h-0 flex-1', className)}>
+      {!isPhone && (
+        <LogToolbar {...tools} lineCount={c.parsedLines.length} title={title} isStreaming={isStreaming} onReload={onReload}
+          isFullscreen={c.isFullscreen} onToggleFullscreen={() => c.setIsFullscreen((p) => !p)} />
       )}
-      <div ref={c.containerRef} onScroll={c.handleScroll} className={cn('flex-1 overflow-y-auto bg-actr-surface relative select-text py-2', isPhone ? 'overflow-x-hidden' : 'overflow-x-auto')}>
-        <LogViewportBody phonePage={c.phonePage} setPhonePage={c.setPhonePage} parsedLines={c.parsedLines} isLoading={isLoading} isStreaming={isWaiting} emptyMessage={emptyMessage} isPhone={isPhone} showLineNumbers={showLineNumbers} searchQuery={c.searchQuery} matchSet={matchSet} activeMatchLine={c.searchMatches[c.activeMatchIndex]} startIndex={startIndex} endIndex={endIndex} />
-        {!c.isStickyPinned && logs.length > 10 && (
-          <button type="button" onClick={() => { if (c.containerRef.current) { c.containerRef.current.scrollTop = c.containerRef.current.scrollHeight; c.setIsStickyPinned(true); } }} className="sticky bottom-2 ml-auto mr-3 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-actr-secondary hover:bg-actr-muted border border-actr-border-strong text-actr-fg text-[12px] leading-[16px] font-sans font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent" aria-label="Resume autoscroll to bottom">
-            <ArrowDown className="w-3.5 h-3.5 text-actr-accent-text" />
+      {c.isSearchOpen && (
+        <LogSearchBar inputRef={c.searchInputRef} isPhone={isPhone} query={c.searchQuery} matchCount={c.searchMatches.length} activeMatchIndex={c.activeMatchIndex} onChangeQuery={c.setSearchQuery} onPrev={() => c.setActiveMatchIndex((p) => (p - 1 + c.searchMatches.length) % matchCount)} onNext={() => c.setActiveMatchIndex((p) => (p + 1) % matchCount)} onClose={closeSearch} />
+      )}
+      <div ref={c.containerRef} onScroll={c.handleScroll} className={cn('relative flex-1 select-text overflow-y-auto pt-2', isPhone ? 'overflow-x-hidden pb-20' : 'overflow-x-auto pb-2')}>
+        <LogViewportBody phonePage={c.phonePage} setPhonePage={c.setPhonePage} parsedLines={c.parsedLines} isLoading={isLoading} isStreaming={isWaiting} emptyMessage={emptyMessage} isPhone={isPhone} searchQuery={c.searchQuery} matchSet={matchSet} activeMatchLine={c.searchMatches[c.activeMatchIndex]} startIndex={startIndex} endIndex={endIndex} />
+        {!c.isStickyPinned && c.parsedLines.length > 10 && (
+          <button type="button" onClick={resume} className={cn('label-13 hit-44 sticky bottom-2 flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded-2xl border border-gray-400 bg-background-100 px-3 font-sans font-medium text-gray-1000 hover:bg-gray-100', isPhone ? 'ml-3' : 'ml-auto mr-3')} aria-label="Resume autoscroll to bottom">
+            <ArrowDown className="h-4 w-4" aria-hidden="true" />
             <span>Resume autoscroll</span>
           </button>
         )}
       </div>
+      {isPhone && <LogPhoneTools {...tools} />}
     </div>
   );
 }

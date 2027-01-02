@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,11 +39,29 @@ function makeRun(id: string, overrides: Partial<RunRecord> = {}): RunRecord {
   };
 }
 
+// The rolling digits render every digit of the column; the tests read the value.
+vi.mock('@/components/ui/rolling-count', () => ({
+  RollingCount: ({ value }: { value: number | null }) => <>{value ?? '--'}</>,
+}));
+
+const app = vi.hoisted(() => ({ ctx: null as Record<string, unknown> | null }));
+vi.mock('@/context/AppContext', () => ({
+  useAppContext: () => {
+    if (!app.ctx) throw new Error('no provider');
+    return app.ctx;
+  },
+}));
+
+function card(title: string): HTMLElement {
+  return screen.getByText(title, { exact: true }).closest<HTMLElement>('[class*="rounded-md"]')!;
+}
+
 const fetchMock = vi.fn();
 beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation(() => Promise.resolve(Response.json({ runs: [], total: 0 })));
   vi.stubGlobal('fetch', fetchMock);
+  app.ctx = null;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -91,7 +110,7 @@ describe('DashboardView metrics and recent runs', () => {
     );
 
     expect(screen.getByText('1/8')).toBeInTheDocument();
-    expect(screen.getByText('7 free')).toBeInTheDocument();
+    expect(card('Slots')).toHaveTextContent('7free');
     expect(screen.getByText('on 2 runners')).toBeInTheDocument();
     expect(screen.getByText('1 busy · 1 idle')).toBeInTheDocument();
     expect(screen.getByText('142')).toBeInTheDocument();
@@ -101,6 +120,11 @@ describe('DashboardView metrics and recent runs', () => {
     const rows = screen.getAllByRole('row');
     expect(rows).toHaveLength(11); // 1 header + 10 rows max
     expect(screen.getByRole('img', { name: 'Queued' })).toBeInTheDocument();
+    expect(screen.queryByText('Action')).not.toBeInTheDocument();
+    expect(screen.queryByText('View', { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Driver info' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Slots info' })).toBeInTheDocument();
 
     const failedTile = await screen.findByRole('button', { name: /Failed in 24 hours/i });
     expect(within(failedTile).getByText('137')).toBeInTheDocument();
@@ -112,7 +136,7 @@ describe('DashboardView metrics and recent runs', () => {
     expect(Math.abs(Date.now() - Date.parse(cutoff!) - 24 * 60 * 60 * 1000)).toBeLessThan(10_000);
     await user.click(failedTile);
     expect(onOpenHistoryWithStatus).toHaveBeenCalledWith('failed', cutoff);
-    expect(within(rows[1]).getAllByRole('cell')[4]).toHaveTextContent('—');
+    expect(within(rows[1]).getAllByRole('cell')[4]).toHaveTextContent('--');
 
     fireEvent.keyDown(rows[1], { key: 'Enter' });
     expect(onSelectRun).toHaveBeenCalledWith('run-1');
@@ -160,6 +184,11 @@ describe('DashboardView empty and first-start states', () => {
     expect(screen.getByText('Connect a repository')).toBeInTheDocument();
     expect(screen.getByText('actr register')).toBeInTheDocument();
     expect(screen.getByText('Stopped')).toBeInTheDocument();
+    expect(screen.getByText('Not running')).toBeInTheDocument();
+    expect(card('Slots')).toHaveTextContent('No runners');
+    expect(screen.queryByRole('button', { name: /Runners/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+    expect(card('Active jobs')).toHaveTextContent('--');
   });
 });
 
@@ -186,7 +215,7 @@ describe('DashboardView offline state', () => {
     expect(await screen.findByRole('button', { name: /Failed in 24 hours/i })).toBeInTheDocument();
   });
 
-  it('renders Daemon offline state keeping past runs and showing em-dash for slots and active jobs', () => {
+  it('renders Daemon offline state keeping past runs and showing -- for slots and active jobs', () => {
     render(
       <DashboardView
         status={{ ...BASE_STATUS, daemon_connected: false, active_jobs: 0 }}
@@ -202,6 +231,10 @@ describe('DashboardView offline state', () => {
     expect(screen.getByRole('img', { name: 'Slots unknown' })).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('Workflow offline-1')).toBeInTheDocument();
+    expect(card('Slots')).toHaveTextContent('No jobs run');
+    expect(card('Active jobs')).toHaveTextContent('--');
+    expect(screen.getByRole('button', { name: 'Manage' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start daemon' })).not.toBeInTheDocument();
   });
 });
 
@@ -210,7 +243,7 @@ describe('DashboardView 401 and loading states', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders Not signed in (401) state with em-dashes and no fake zeros', () => {
+  it('renders Not signed in (401) state with -- and no fake zeros', () => {
     render(
       <DashboardView
         status={null}
@@ -223,12 +256,15 @@ describe('DashboardView 401 and loading states', () => {
     );
 
     expect(screen.getByRole('img', { name: 'Slots unknown' })).toBeInTheDocument();
-    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
     expect(screen.queryByText('Running')).not.toBeInTheDocument();
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(7);
+    expect(screen.queryByText('—')).not.toBeInTheDocument();
+    // 4 cards, 4 counts, ring and runs body
+    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(10);
+    expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
   });
 
-  it('renders Loading skeletons and hides View all while loading', () => {
+  it('renders Loading skeletons with reload disabled', () => {
     render(
       <DashboardView
         status={null}
@@ -239,7 +275,65 @@ describe('DashboardView 401 and loading states', () => {
       />
     );
 
-    expect(screen.queryByRole('button', { name: /View all/i })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('row')).toHaveLength(7); // 1 header + 6 skeleton rows
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
+    expect(screen.getAllByRole('row')).toHaveLength(8); // 1 header + 7 skeleton rows
+  });
+});
+
+describe('DashboardView phone', () => {
+  const phone = (extra: Partial<React.ComponentProps<typeof DashboardView>> = {}) => {
+    const setActiveTab = vi.fn();
+    app.ctx = { isPhone: true, lastRefreshed: new Date(2027, 0, 1, 19, 30), setActiveTab, refreshRuns: vi.fn() };
+    render(
+      <DashboardView
+        status={BASE_STATUS}
+        runs={Array.from({ length: 8 }, (_, i) => makeRun(`p${i}`))}
+        runners={BASE_RUNNERS}
+        totalRunsCount={8}
+        serviceStatus={{ status: 'running' }}
+        onSelectRun={vi.fn()}
+        {...extra}
+      />
+    );
+    return { setActiveTab };
+  };
+
+  it('shows the slots card, two counts, 5 runs, host rows and the refresh time', async () => {
+    const user = userEvent.setup();
+    const { setActiveTab } = phone();
+
+    expect(screen.getByText('on 2 runners · 1 busy')).toBeInTheDocument();
+    expect(screen.getByText('Failed in 24 h')).toBeInTheDocument();
+    expect(screen.queryByText('Runs in history')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Workflow p/)).toHaveLength(5);
+    expect(screen.getByText('15.4 of 24 GB')).toBeInTheDocument();
+    expect(screen.getByText('22.0%')).toBeInTheDocument();
+    expect(screen.getByText('Refreshed 19:30:00')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /5 free|7 free/ }));
+    expect(setActiveTab).toHaveBeenCalledWith('runners');
+  });
+
+  it('says Not running when the daemon is stopped', () => {
+    phone({ status: { ...BASE_STATUS, daemon_connected: false }, serviceStatus: { status: 'stopped' } });
+
+    expect(screen.getByText('Not running')).toBeInTheDocument();
+    expect(screen.getByText('on 2 runners')).toBeInTheDocument();
+    expect(card('Active jobs')).toHaveTextContent('--');
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+  });
+
+  it('leaves everything to the shell note when not signed in', () => {
+    phone({ status: null, runs: [], runners: [], isUnauthorized: true });
+
+    expect(screen.queryByText('Slots')).not.toBeInTheDocument();
+    expect(screen.queryByText('Recent runs')).not.toBeInTheDocument();
+  });
+
+  it('shows only the connect card on first start', () => {
+    phone({ status: { ...BASE_STATUS, total_runners: 0, active_jobs: 0 }, runs: [], runners: [], totalRunsCount: 0 });
+
+    expect(screen.getByText('Run this on the computer, in the folder of the repository:')).toBeInTheDocument();
+    expect(screen.getByText('actr register')).toBeInTheDocument();
+    expect(screen.queryByText('Slots')).not.toBeInTheDocument();
   });
 });

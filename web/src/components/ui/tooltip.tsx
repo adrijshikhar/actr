@@ -1,8 +1,17 @@
 import * as React from 'react';
-import * as TooltipPrimitive from '@radix-ui/react-tooltip';
+import * as TooltipPrimitive from '@animate-ui/react/primitives/radix-ui/tooltip';
 import { cn } from '@/lib/utils';
 
-const TooltipProvider = TooltipPrimitive.Provider;
+const HasProvider = React.createContext(false);
+
+function TooltipProvider(props: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+  return (
+    <HasProvider.Provider value>
+      <TooltipPrimitive.Provider {...props} />
+    </HasProvider.Provider>
+  );
+}
+
 const TooltipRoot = TooltipPrimitive.Root;
 const TooltipTrigger = TooltipPrimitive.Trigger;
 
@@ -20,9 +29,10 @@ const TooltipContent = React.forwardRef<
       ref={ref}
       sideOffset={mode === 'explanation' ? 8 : sideOffset}
       className={cn(
-        'z-50 rounded-actr border border-actr-border-strong bg-actr-muted text-[12px] leading-[16px] text-actr-fg',
-        'animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
-        mode === 'explanation' ? 'w-[240px] px-3 py-2 text-left' : 'px-2.5 py-1.5',
+        'z-[70] rounded-md bg-gray-1000 px-3 py-2 text-background-100',
+        mode === 'explanation'
+          ? 'copy-13 w-[360px] max-w-[calc(100vw-32px)] text-left'
+          : 'label-13',
         className
       )}
       {...props}
@@ -46,7 +56,8 @@ function Tooltip({
   align = 'center',
   children,
 }: SimpleTooltipProps) {
-  return (
+  const hasProvider = React.useContext(HasProvider);
+  const root = (
     <TooltipRoot>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent mode={mode} side={side} align={align}>
@@ -54,6 +65,8 @@ function Tooltip({
       </TooltipContent>
     </TooltipRoot>
   );
+  // Parts with a built-in tooltip must also work where no provider is above them.
+  return hasProvider ? root : <TooltipProvider>{root}</TooltipProvider>;
 }
 
 export { TooltipProvider, TooltipRoot, TooltipTrigger, TooltipContent, Tooltip };

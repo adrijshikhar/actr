@@ -1,95 +1,98 @@
-import { AlertTriangle, Layers, Terminal } from 'lucide-react';
-import type { StepMetadata } from '@/lib/api';
-import { formatDuration } from '@/lib/format';
+import { useState } from 'react';
+import { ChevronDown, Layers } from 'lucide-react';
+import type { RunRecord, StepMetadata } from '@/lib/api';
+import { formatRunDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { ChipBadge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
+import { Drawer } from '@/components/ui/drawer';
 import { StatusIcon } from '@/components/ui/status-icon';
-import { isStepFailed } from './metrics';
+import { stepDuration, stepName, stepStatus } from './runText';
 
-export interface StepsPanelProps {
+export interface StepsProps {
   steps: StepMetadata[];
   selectedStepId: string | null;
   onSelectStep: (stepId: string | null) => void;
-  isPhone: boolean;
-  className?: string;
 }
 
-function StepRow({ step, index, selected, isPhone, onSelect }: {
-  step: StepMetadata; index: number; selected: boolean; isPhone: boolean; onSelect: () => void;
-}) {
-  const visualStatus = isStepFailed(step) ? 'failed' : step.status;
-  const label = step.name || `Step ${step.number || index + 1}`;
-  const durationText = typeof step.duration_sec === 'number' && step.duration_sec > 0 ? formatDuration(step.duration_sec) : '—';
-  const rowState = selected
-    ? 'bg-actr-secondary border-actr-border text-actr-heading'
-    : 'bg-transparent border-transparent text-actr-muted-text hover:bg-actr-secondary hover:text-actr-fg';
+interface StepRowProps {
+  icon: React.ReactNode;
+  name: string;
+  duration?: string;
+  selected: boolean;
+  isPhone: boolean;
+  oomKilled?: boolean;
+  onClick: () => void;
+}
 
+function StepRow({ icon, name, duration, selected, isPhone, oomKilled, onClick }: StepRowProps) {
   return (
     <button
       type="button"
       aria-pressed={selected}
-      onClick={onSelect}
+      onClick={onClick}
       className={cn(
-        'w-full flex items-center justify-between gap-2 px-3 rounded-actr border text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent',
-        isPhone ? 'min-h-[44px] py-2' : 'min-h-[38px] py-1.5',
-        rowState
+        'flex w-full flex-none cursor-pointer items-center gap-3 text-left focus-visible:-outline-offset-2',
+        isPhone ? 'h-[52px] border-t px-4' : 'h-10 rounded-md px-2',
+        selected ? (isPhone ? 'bg-gray-100' : 'bg-gray-200') : 'hover:bg-gray-100'
       )}
     >
-      <div className="flex items-center gap-2.5 min-w-0">
-        <StatusIcon status={visualStatus} size={14} decorative />
-        <div className="min-w-0">
-          <div className="text-[12px] leading-[16px] font-medium truncate" title={label}>{label}</div>
-          {step.oom_killed && (
-            <span className="inline-flex items-center gap-1 text-[11px] leading-[15px] text-actr-err">
-              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-              <span>OOM killed</span>
-            </span>
-          )}
-        </div>
-      </div>
-      <span className="text-[11px] leading-[16px] text-actr-muted-text tabular-nums flex-shrink-0">{durationText}</span>
+      {icon}
+      <span className={cn('min-w-0 flex-1 truncate text-gray-1000', isPhone ? 'label-16 font-medium' : 'label-14')} title={name}>{name}</span>
+      {oomKilled && <span className="label-12 flex-shrink-0 text-red-900">OOM killed</span>}
+      {duration && <span className={cn('flex-shrink-0 tabular-nums text-gray-900', isPhone ? 'label-14' : 'label-13')}>{duration}</span>}
     </button>
   );
 }
 
-function StepsHeader({ count }: { count: number }) {
+const ALL_ICON = <Layers className="h-4 w-4 flex-shrink-0 text-gray-900" strokeWidth={1.5} aria-hidden="true" />;
+
+function StepRows({ steps, selectedStepId, onSelectStep, isPhone, total }: StepsProps & { isPhone: boolean; total?: string }) {
   return (
-    <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-actr-border flex-shrink-0">
-      <div className="flex items-center gap-2 min-w-0">
-        <Layers className="h-4 w-4 text-actr-muted-text flex-shrink-0" aria-hidden="true" />
-        <h3 className="text-[15px] leading-[22px] font-semibold text-actr-heading">Steps</h3>
-      </div>
-      <ChipBadge kind="steps">{count} {count === 1 ? 'step' : 'steps'}</ChipBadge>
-    </div>
+    <>
+      <StepRow icon={ALL_ICON} name="All steps" duration={total} isPhone={isPhone}
+        selected={selectedStepId === null} onClick={() => onSelectStep(null)} />
+      {steps.map((step, index) => (
+        <StepRow key={step.id || index} icon={<StatusIcon status={stepStatus(step)} decorative />}
+          name={stepName(step, index)} duration={stepDuration(step)} oomKilled={step.oom_killed}
+          isPhone={isPhone} selected={selectedStepId === step.id} onClick={() => onSelectStep(step.id)} />
+      ))}
+      {steps.length === 0 && <p className="copy-14 p-4 text-center text-gray-900">No step metadata reported yet.</p>}
+    </>
   );
 }
 
-export function StepsPanel({ steps, selectedStepId, onSelectStep, isPhone, className }: StepsPanelProps) {
-  const allBtnClass = cn(
-    'w-full flex items-center gap-2.5 px-3 rounded-actr border text-left transition-colors duration-150 mb-1 flex-shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent',
-    isPhone ? 'h-11' : 'h-[34px]',
-    selectedStepId === null
-      ? 'bg-actr-secondary border-actr-border text-actr-heading'
-      : 'bg-transparent border-transparent text-actr-muted-text hover:bg-actr-secondary hover:text-actr-fg'
-  );
-
+export function StepsPanel(props: StepsProps) {
   return (
-    <Card className={cn('flex flex-col min-h-0 overflow-hidden', className)}>
-      <StepsHeader count={steps.length} />
-      <button type="button" aria-pressed={selectedStepId === null} onClick={() => onSelectStep(null)} className={allBtnClass}>
-        <Terminal className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-        <span className="text-[12px] leading-[16px] font-medium">All steps</span>
-      </button>
-      <div className="space-y-1 flex-1 min-h-0 overflow-y-auto">
-        {steps.length === 0 ? (
-          <div className="p-6 text-center text-[12px] leading-[18px] text-actr-muted-text">No step metadata reported yet.</div>
-        ) : (
-          steps.map((step, idx) => (
-            <StepRow key={step.id || idx} step={step} index={idx} selected={selectedStepId === step.id} isPhone={isPhone} onSelect={() => onSelectStep(step.id)} />
-          ))
-        )}
+    <Card className="flex max-h-[240px] flex-col overflow-hidden p-0 md:p-0 lg:max-h-none lg:min-h-0 lg:flex-1">
+      <h3 className="heading-14 flex h-12 flex-none items-center border-b px-4 text-gray-1000">Steps</h3>
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+        <StepRows {...props} isPhone={false} />
       </div>
     </Card>
+  );
+}
+
+/** Phone: a bar with the chosen step that opens the list in a drawer. */
+export function StepBar({ run, steps, selectedStepId, onSelectStep }: StepsProps & { run: RunRecord | null }) {
+  const [open, setOpen] = useState(false);
+  const index = steps.findIndex((step) => step.id === selectedStepId);
+  const chosen = index < 0 ? null : steps[index];
+  const total = run ? formatRunDuration(run) : '--';
+  const select = (stepId: string | null) => { onSelectStep(stepId); setOpen(false); };
+  return (
+    <>
+      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}
+        className="flex h-[52px] flex-none cursor-pointer items-center gap-3 border-b px-4 text-left focus-visible:-outline-offset-2">
+        {chosen ? <StatusIcon status={stepStatus(chosen)} decorative /> : ALL_ICON}
+        <span className="label-14 min-w-0 flex-1 truncate font-medium text-gray-1000">{chosen ? stepName(chosen, index) : 'All steps'}</span>
+        <span className="label-14 tabular-nums text-gray-900">{chosen ? stepDuration(chosen) : total}</span>
+        <ChevronDown className="h-4 w-4 flex-shrink-0 text-gray-900" aria-hidden="true" />
+      </button>
+      <Drawer open={open} onOpenChange={setOpen} title="Steps">
+        <div className="-mx-4 -mb-3 flex flex-col">
+          <StepRows steps={steps} selectedStepId={selectedStepId} onSelectStep={select} isPhone total={total} />
+        </div>
+      </Drawer>
+    </>
   );
 }

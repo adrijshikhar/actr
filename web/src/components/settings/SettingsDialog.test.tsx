@@ -77,18 +77,19 @@ describe('SettingsDialog navigation and Rule 4 exclusions', () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-  it('switches sections on desktop and excludes Updates and Storage', async () => {
+  it('switches sections on desktop', async () => {
     const user = userEvent.setup();
     render(<StatefulSettings />);
-    expect(screen.queryByText('Updates')).not.toBeInTheDocument();
-    expect(screen.queryByText('Storage')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Daemon' }));
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['General', 'Daemon', 'Updates', 'Storage', 'Shortcuts', 'Help']);
+    await user.click(screen.getByRole('tab', { name: 'Daemon' }));
     expect(screen.getByText('Connected to')).toBeInTheDocument();
-    expect(screen.queryByText('GitHub')).not.toBeInTheDocument();
+    expect(screen.getByText('GitHub')).toBeInTheDocument();
+    expect(screen.getByText('1 repository')).toBeInTheDocument();
+    expect(screen.queryByText(/is available/)).not.toBeInTheDocument();
     expect(screen.queryByText('Daemon socket')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Shortcuts' }));
+    await user.click(screen.getByRole('tab', { name: 'Shortcuts' }));
     expect(screen.getByText('On Windows and Linux, use Ctrl for the first key.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Help' }));
+    await user.click(screen.getByRole('tab', { name: 'Help' }));
     expect(screen.getByRole('link', { name: 'Documentation' })).toBeInTheDocument();
   });
 
@@ -96,14 +97,16 @@ describe('SettingsDialog navigation and Rule 4 exclusions', () => {
     const user = userEvent.setup();
     render(<StatefulSettings isPhone />);
     expect(screen.getByRole('tablist', { name: 'Settings sections' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'General' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Daemon' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Help' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Shortcuts' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['General', 'Daemon', 'Updates', 'Storage', 'Help']);
     screen.getByRole('tab', { name: 'General' }).focus();
     await user.keyboard('{ArrowRight}');
-    expect(screen.getByRole('tab', { name: 'Daemon' })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Daemon' })).toHaveFocus());
     expect(screen.getByText('This dashboard')).toBeInTheDocument();
+  });
+
+  it('marks Updates when a new version is there', () => {
+    renderSettings({ updateAvailable: true });
+    expect(screen.getByRole('tab', { name: /^Updates, update available/i })).toBeInTheDocument();
   });
 
   it('applies theme and log times immediately', async () => {
@@ -203,7 +206,7 @@ describe('SettingsDialog Daemon actions', () => {
     renderSettings({ settingsSection: 'daemon' });
     await user.click(screen.getByRole('button', { name: 'Restart' }));
     expect(await screen.findByText('Restart the daemon?')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
   });
 
   it('restarts directly when active jobs is 0 via stop -> service poll -> start -> check', async () => {
@@ -237,5 +240,85 @@ describe('SettingsDialog Daemon actions', () => {
     await user.click(screen.getByRole('button', { name: 'Start daemon' }));
     expect(await screen.findByText('The start command failed. The cause is in ~/.actr/web.log')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
+
+describe('SettingsDialog Daemon log, GitHub and failures', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  const stopped = { serviceStatus: { status: 'stopped' }, status: { ...BASE_STATUS, daemon_connected: false, active_jobs: 0 } };
+
+  it('opens the daemon log and keeps Settings open', async () => {
+    const user = userEvent.setup();
+    const openDaemonLog = vi.fn();
+    const { props } = renderSettings({ settingsSection: 'daemon', openDaemonLog });
+    expect(screen.getByText('What the daemon writes, without the output of jobs.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'View log' }));
+    expect(openDaemonLog).toHaveBeenCalledTimes(1);
+    expect(props.closeSettings).not.toHaveBeenCalled();
+  });
+
+  it('opens Runners from the GitHub row, and has no link when stopped', async () => {
+    const user = userEvent.setup();
+    const { props, unmount } = renderSettings({ settingsSection: 'daemon' });
+    await user.click(screen.getByRole('button', { name: 'Runners' }));
+    expect(props.setActiveTab).toHaveBeenCalledWith('runners');
+    expect(props.closeSettings).toHaveBeenCalled();
+    unmount();
+    renderSettings({ settingsSection: 'daemon', ...stopped });
+    expect(screen.getByText('Not connected')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Runners' })).not.toBeInTheDocument();
+  });
+
+  it('puts the red note in place of the log row when the daemon stops right after start', async () => {
+    const user = userEvent.setup();
+    const openDaemonLog = vi.fn();
+    renderSettings({
+      settingsSection: 'daemon', ...stopped, openDaemonLog,
+      handleStartDaemon: vi.fn().mockResolvedValue({ title: 'It started and then stopped', description: 'The daemon log shows the cause.' }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Start daemon' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('It started and then stopped. The daemon log shows the cause.');
+    expect(screen.queryByText('What the daemon writes, without the output of jobs.')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'View log' }));
+    expect(openDaemonLog).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no View log when the start command itself failed', async () => {
+    const user = userEvent.setup();
+    renderSettings({
+      settingsSection: 'daemon', ...stopped,
+      handleStartDaemon: vi.fn().mockResolvedValue({ title: 'The start command failed', description: 'The cause is in ~/.actr/web.log' }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Start daemon' }));
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'View log' })).not.toBeInTheDocument();
+  });
+});
+
+describe('SettingsDialog layers and focus', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each([false, true])('Esc closes only the Restart confirmation, then Settings (phone %s)', async (isPhone) => {
+    const user = userEvent.setup();
+    function Opener() {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open settings</button>
+          <SettingsDialog settingsSection={open ? 'daemon' : null} closeSettings={() => setOpen(false)}
+            serviceStatus={{ status: 'running' }} status={BASE_STATUS} runners={BASE_RUNNERS} runs={[]} isPhone={isPhone} />
+        </>
+      );
+    }
+    render(<Opener />);
+    await user.click(screen.getByRole('button', { name: 'Open settings' }));
+    expect(screen.getByRole('tab', { name: 'Daemon' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Restart' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restart' })).toHaveFocus());
+    expect(screen.queryByText('Restart the daemon?')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open settings' })).toHaveFocus());
   });
 });

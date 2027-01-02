@@ -14,6 +14,8 @@ export interface ToastItemInput {
   title: string;
   description?: string;
   action?: ToastAction;
+  /** Up to two small Secondary buttons (the retry toast). */
+  actions?: ToastAction[];
   priorityGroup?: ToastPriorityGroup;
   createdAt?: number;
 }

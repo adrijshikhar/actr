@@ -1,18 +1,15 @@
 import * as React from 'react';
-import { Activity, CircleX, History, Server } from 'lucide-react';
-import {
-  fetchRuns,
-  type RunnerInfo,
-  type RunRecord,
-  type ServiceStatusResponse,
-  type StatusResponse,
-} from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import { Note } from '@/components/ui/note';
+import type { RunnerInfo, RunRecord, ServiceStatusResponse, StatusResponse } from '@/lib/api';
 import { useAppContext, type SettingsSection } from '@/context/AppContext';
-import { CountTile } from '@/components/ui/card';
-import { TooltipProvider } from '@/components/ui/tooltip';
+import { FadeIn } from '@/components/ui/motion';
+import { DashboardCountTiles } from './dashboard/DashboardCountTiles';
 import { DashboardMetricGrid } from './dashboard/DashboardMetricCards';
+import { DashboardPhone } from './dashboard/DashboardPhone';
 import { DashboardRecentRuns } from './dashboard/DashboardRecentRuns';
-import { deriveDashboardState } from './dashboard/dashboardUtils';
+import { deriveCounts, deriveDashboardState } from './dashboard/dashboardUtils';
+import { useFailedRuns24h } from './dashboard/useFailedRuns24h';
 
 export interface DashboardViewProps {
   status: StatusResponse | null;
@@ -41,95 +38,6 @@ function useOptionalAppContext() {
   } catch {
     return null;
   }
-}
-
-const FAILED_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-function useFailedRuns24h(
-  enabled: boolean,
-  totalRunsCount: number | undefined,
-  activeJobs: number | undefined
-) {
-  const [failedRuns, setFailedRuns] = React.useState<{ total: number; endedSince: string } | null>(null);
-  const ctrlRef = React.useRef<AbortController | null>(null);
-
-  const refreshFailedRuns = React.useCallback(async () => {
-    if (!enabled) return;
-    ctrlRef.current?.abort();
-    const ctrl = new AbortController();
-    ctrlRef.current = ctrl;
-    const endedSince = new Date(Date.now() - FAILED_WINDOW_MS).toISOString();
-    try {
-      const { total } = await fetchRuns({ limit: 1, status: 'failed', ended_since: endedSince }, ctrl.signal);
-      if (!ctrl.signal.aborted) setFailedRuns({ total, endedSince });
-    } catch {
-      if (!ctrl.signal.aborted) setFailedRuns(null);
-    }
-  }, [enabled]);
-
-  React.useEffect(() => {
-    if (!enabled) {
-      setFailedRuns(null);
-      return;
-    }
-    void refreshFailedRuns();
-    const timer = setInterval(() => void refreshFailedRuns(), 60_000);
-    return () => {
-      clearInterval(timer);
-      ctrlRef.current?.abort();
-    };
-  }, [enabled, refreshFailedRuns, totalRunsCount, activeJobs]);
-
-  return { failedRuns, refreshFailedRuns };
-}
-
-function DashboardCountsGrid(props: {
-  activeJobsCount: number;
-  failedIn24h: number | undefined;
-  runnerCount: number;
-  totalRunsCount: number;
-  daemonRunning: boolean;
-  hasStatus: boolean;
-  isLoading: boolean;
-  isUnauthorized: boolean;
-  onOpenFailedHistory: () => void;
-}) {
-  const showFigures = !props.isUnauthorized && props.hasStatus;
-  const activeVal = showFigures && props.daemonRunning ? props.activeJobsCount : '—';
-  const failedVal = showFigures ? (props.failedIn24h ?? '—') : '—';
-  const runnersVal = showFigures ? props.runnerCount : '—';
-  const totalVal = showFigures ? props.totalRunsCount : '—';
-
-  return (
-    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
-      <CountTile
-        label="Active jobs"
-        figure={activeVal}
-        icon={<Activity className="h-4 w-4" />}
-        loading={props.isLoading}
-      />
-      <CountTile
-        label="Failed in 24 hours"
-        figure={failedVal}
-        icon={<CircleX className="h-4 w-4" />}
-        highlightError={showFigures && (props.failedIn24h ?? 0) > 0}
-        loading={props.isLoading}
-        onClick={showFigures && props.failedIn24h !== undefined ? props.onOpenFailedHistory : undefined}
-      />
-      <CountTile
-        label="Runners"
-        figure={runnersVal}
-        icon={<Server className="h-4 w-4" />}
-        loading={props.isLoading}
-      />
-      <CountTile
-        label="Runs in history"
-        figure={totalVal}
-        icon={<History className="h-4 w-4" />}
-        loading={props.isLoading}
-      />
-    </div>
-  );
 }
 
 function useDashboardNavigation(
@@ -167,8 +75,8 @@ function useRefreshBinding(
   }, [refreshHandlerRef, handler]);
 }
 
-export function DashboardView(props: DashboardViewProps) {
-  const ctx = useOptionalAppContext();
+/** Data of the page: props first (tests), the context behind them. */
+function useDashboardModel(props: DashboardViewProps, ctx: ReturnType<typeof useOptionalAppContext>) {
   const status = props.status ?? ctx?.status ?? null;
   const runs = props.runs ?? ctx?.runs ?? EMPTY_RUNS;
   const runners = props.runners ?? ctx?.runners ?? EMPTY_RUNNERS;
@@ -187,31 +95,81 @@ export function DashboardView(props: DashboardViewProps) {
     status, runs, runners, serviceStatus,
     totalRunsCount: resolvedTotalRuns,
   });
+  const shownStatus = isUnauthorized ? null : status;
+  const counts = deriveCounts(derived, failedRuns?.total, shownStatus !== null);
+  const shared = {
+    status: shownStatus, slotSummary: derived.slotSummary, runnerCount: derived.runnerCount,
+    daemonRunning: derived.daemonRunning, isLoading,
+  };
+  const reloadRuns = async () => {
+    await Promise.all([(ctx?.refreshRuns ?? props.onRefresh)?.(), refreshFailedRuns()]);
+  };
+  return { runs, isLoading, isUnauthorized, derived, counts, shared, failedRuns, reloadRuns };
+}
+
+function UpdateWaitingNote() {
+  const ctx = useOptionalAppContext();
+  const update = ctx?.update;
+  if (!ctx || update?.state !== 'waiting') return null;
+  const jobs = update.jobs_running;
+  const when = jobs === 0 ? 'It starts in a moment.' : `It starts when ${jobs} running ${jobs === 1 ? 'job finishes' : 'jobs finish'}.`;
+  return (
+    <Note
+      tone="blue"
+      title={`Update to v${update.latest} is waiting`}
+      action={
+        <Button variant="secondary" size={ctx.isPhone ? 'large' : 'small'} onClick={() => void ctx.cancelUpdate()}>
+          Cancel update
+        </Button>
+      }
+    >
+      {`${when} New jobs wait.`}
+    </Note>
+  );
+}
+
+export function DashboardView(props: DashboardViewProps) {
+  const ctx = useOptionalAppContext();
+  const { runs, isLoading, isUnauthorized, derived, counts, shared, failedRuns, reloadRuns } =
+    useDashboardModel(props, ctx);
   const nav = useDashboardNavigation(props, ctx);
-  const isPhone = ctx?.isPhone ?? false;
+  const actions = {
+    onSelectRun: props.onSelectRun,
+    onOpenRunners: () => nav.openTab('runners'),
+    onViewAll: () => nav.openTab('history'),
+    onGetStarted: () => nav.openSettings('help'),
+    onOpenFailed: () => { if (failedRuns) nav.openFailedHistory(failedRuns.endedSince); },
+  };
+  // The key makes the content fade in once, when the skeletons go.
+  const fadeKey = isLoading ? 'loading' : 'content';
+
+  if (ctx?.isPhone) {
+    // Not signed in: the note of the shell is the whole page.
+    if (isUnauthorized) return null;
+    return (
+      <FadeIn key={fadeKey} className="flex shrink-0 flex-col gap-4">
+        <UpdateWaitingNote />
+        <DashboardPhone
+          {...shared} {...actions} runs={runs} counts={counts}
+          isFirstStart={derived.isFirstStart} lastRefreshed={ctx.lastRefreshed}
+        />
+      </FadeIn>
+    );
+  }
 
   return (
-    <TooltipProvider delayDuration={200}>
-      <div className="space-y-6">
-        <DashboardMetricGrid
-          status={status} slotSummary={derived.slotSummary} runnerCount={derived.runnerCount}
-          daemonRunning={derived.daemonRunning} isLoading={isLoading} isUnauthorized={isUnauthorized}
-          isPhone={isPhone} onOpenRunners={() => nav.openTab('runners')}
-          onOpenVitals={() => nav.openTab('vitals')} onOpenDaemonSettings={() => nav.openSettings('daemon')}
-        />
-        <DashboardCountsGrid
-          activeJobsCount={derived.activeJobsCount} failedIn24h={failedRuns?.total}
-          runnerCount={derived.runnerCount} totalRunsCount={derived.totalRunsCount}
-          daemonRunning={derived.daemonRunning} hasStatus={status !== null}
-          isLoading={isLoading} isUnauthorized={isUnauthorized}
-          onOpenFailedHistory={() => { if (failedRuns) nav.openFailedHistory(failedRuns.endedSince); }}
-        />
-        <DashboardRecentRuns
-          runs={runs} isLoading={isLoading} isUnauthorized={isUnauthorized}
-          isFirstStart={derived.isFirstStart} isPhone={isPhone} onSelectRun={props.onSelectRun}
-          onViewAll={() => nav.openTab('history')} onGetStarted={() => nav.openSettings('help')}
-        />
-      </div>
-    </TooltipProvider>
+    <FadeIn key={fadeKey} className="flex flex-1 flex-col gap-6">
+      {!isUnauthorized && <UpdateWaitingNote />}
+      <DashboardMetricGrid
+        {...shared} onOpenRunners={actions.onOpenRunners}
+        onOpenVitals={() => nav.openTab('vitals')} onOpenDaemonSettings={() => nav.openSettings('daemon')}
+      />
+      <DashboardCountTiles counts={counts} isLoading={isLoading} onOpenFailed={actions.onOpenFailed} />
+      <DashboardRecentRuns
+        runs={runs} isLoading={isLoading} isUnauthorized={isUnauthorized}
+        isFirstStart={derived.isFirstStart} onSelectRun={actions.onSelectRun}
+        onViewAll={actions.onViewAll} onGetStarted={actions.onGetStarted} onReload={reloadRuns}
+      />
+    </FadeIn>
   );
 }

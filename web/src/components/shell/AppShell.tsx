@@ -1,41 +1,19 @@
 import * as React from 'react';
-import { AccessTokenBanner, Banner, DaemonStoppedBanner } from '@/components/ui/banner';
+import { FadeIn } from '@/components/ui/motion';
 import { ToastProvider, ToastStack } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAppContext, type AppShellSlots } from '@/context/AppContext';
-import { isStoppedServiceState } from '@/lib/daemon';
+import { BottomBar } from './BottomBar';
+import { PhoneTopBar } from './PhoneTopBar';
+import { ShellBanners } from './ShellBanners';
 import { Sidebar } from './Sidebar';
 import { StatusBar } from './StatusBar';
 import { TopBar } from './TopBar';
+import { TopBarProvider } from './TopBarSlots';
 
 export interface AppShellProps {
   children: React.ReactNode;
   slots?: AppShellSlots;
-}
-
-function useMobileDrawer(hasOpenModal: boolean) {
-  const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
-  const mobileMenuBtnRef = React.useRef<HTMLButtonElement | null>(null);
-  const wasOpenRef = React.useRef(false);
-
-  React.useEffect(() => {
-    if (mobileNavOpen) {
-      wasOpenRef.current = true;
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape' && !hasOpenModal) setMobileNavOpen(false);
-      };
-      window.addEventListener('keydown', onKeyDown);
-      return () => window.removeEventListener('keydown', onKeyDown);
-    }
-    if (wasOpenRef.current) {
-      wasOpenRef.current = false;
-      if (!hasOpenModal) {
-        mobileMenuBtnRef.current?.focus();
-      }
-    }
-  }, [mobileNavOpen, hasOpenModal]);
-
-  return { mobileNavOpen, setMobileNavOpen, mobileMenuBtnRef };
 }
 
 function useHelpShortcut(openSettings: (section?: 'help') => void) {
@@ -55,80 +33,40 @@ function useHelpShortcut(openSettings: (section?: 'help') => void) {
   }, [openSettings]);
 }
 
-function ShellBanners() {
-  const {
-    runners,
-    status,
-    runsSnapshotReady,
-    totalRunsCount,
-    serviceStatus,
-    isLoading,
-    isUnauthorized,
-    requestError,
-    serviceActionPending,
-    handleStartDaemon,
-  } = useAppContext();
-  const isFirstStart =
-    runsSnapshotReady && status?.total_runners === 0 && runners.length === 0 && totalRunsCount === 0 && !isLoading && !isUnauthorized;
-  const showStopped =
-    !isLoading &&
-    !isUnauthorized &&
-    !isFirstStart &&
-    !serviceActionPending &&
-    !status?.daemon_connected &&
-    isStoppedServiceState(serviceStatus?.status) && serviceStatus?.status !== 'not installed';
-
-  return (
-    <>
-      {isUnauthorized && <AccessTokenBanner />}
-      {!isUnauthorized && showStopped && (
-        <DaemonStoppedBanner onStartDaemon={() => void handleStartDaemon()} starting={serviceActionPending} />
-      )}
-      {!isUnauthorized && requestError && (
-        <Banner kind="error">Failed to communicate with actr daemon: {requestError}</Banner>
-      )}
-    </>
-  );
-}
+// The bar, its 1 px line and the home indicator. Floating buttons and toasts sit above it.
+const PHONE_BOTTOM_BAR = 'calc(57px + env(safe-area-inset-bottom))';
 
 export function AppShell({ children, slots }: AppShellProps) {
-  const { openSettings, visibleToasts, dismissToast, anyDialogOpen, isPhone } = useAppContext();
-  const { mobileNavOpen, setMobileNavOpen, mobileMenuBtnRef } = useMobileDrawer(anyDialogOpen);
-  const drawerInertsBackground = isPhone && mobileNavOpen;
+  const { openSettings, visibleToasts, dismissToast, daemonLogOpen, isPhone, activeTab } = useAppContext();
   useHelpShortcut(openSettings);
+  // The runner log is the same view as Runners: a new key there would remount it.
+  const page = activeTab === 'runner-log' ? 'runners' : activeTab;
+  const frameStyle = { '--bottom-bar': isPhone ? PHONE_BOTTOM_BAR : '0px' } as React.CSSProperties;
 
   return (
     <TooltipProvider delayDuration={200}>
       <ToastProvider swipeDirection="right">
-        <div className="flex h-screen w-screen overflow-hidden bg-actr-bg text-actr-fg font-sans">
-          {mobileNavOpen && (
-            <div
-              onClick={() => setMobileNavOpen(false)}
-              className="fixed inset-0 z-30 bg-actr-backdrop md:hidden"
-              aria-hidden="true"
-            />
-          )}
-          <Sidebar mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} />
-          <div
-            aria-hidden={drawerInertsBackground || undefined}
-            inert={drawerInertsBackground ? true : undefined}
-            className="flex min-w-0 flex-1 flex-col overflow-hidden"
-          >
-            <TopBar onOpenMobileMenu={() => setMobileNavOpen(true)} menuButtonRef={mobileMenuBtnRef} />
-            <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
-              <ShellBanners />
-              {children}
-            </main>
-            <StatusBar />
+        <TopBarProvider>
+          <div style={frameStyle} className="flex h-dvh w-full overflow-hidden bg-background-200 font-sans text-gray-1000">
+            {!isPhone && <Sidebar />}
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              {isPhone ? <PhoneTopBar /> : <TopBar />}
+              <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:gap-6 md:p-6">
+                <ShellBanners />
+                <FadeIn key={page} className="flex flex-1 flex-col gap-4 md:gap-6">{children}</FadeIn>
+              </main>
+              {isPhone ? <BottomBar /> : <StatusBar />}
+            </div>
+            {slots?.renderSettingsDialog?.()}
+            {slots?.renderStopDialog?.()}
+            {daemonLogOpen && slots?.renderDaemonLog?.()}
+            {slots?.renderToastViewport ? (
+              slots.renderToastViewport()
+            ) : (
+              <ToastStack items={visibleToasts} onDismiss={dismissToast} />
+            )}
           </div>
-          {slots?.renderSettingsDialog?.()}
-          {slots?.renderStopDialog?.()}
-          {slots?.renderToastViewport ? (
-            slots.renderToastViewport()
-          ) : (
-            <ToastStack items={visibleToasts} onDismiss={dismissToast} />
-          )}
-        </div>
+        </TopBarProvider>
       </ToastProvider>
     </TooltipProvider>
   );

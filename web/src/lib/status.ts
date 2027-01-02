@@ -6,7 +6,9 @@ export type StatusIconName =
   | 'circle-check'
   | 'circle-x'
   | 'circle-slash'
-  | 'circle-minus';
+  | 'circle-minus'
+  | 'radio'
+  | 'wifi-off';
 
 export type CanonicalStatus =
   | 'queued'
@@ -92,7 +94,7 @@ const STATUS_TABLE: Record<Exclude<CanonicalStatus, 'unknown'>, StatusMeta> = {
     canonical: 'idle',
     label: 'Idle',
     tone: 'ok',
-    iconName: null,
+    iconName: 'radio',
     spin: false,
     accessibleLabel: 'Idle',
   },
@@ -100,15 +102,15 @@ const STATUS_TABLE: Record<Exclude<CanonicalStatus, 'unknown'>, StatusMeta> = {
     canonical: 'busy',
     label: 'Busy',
     tone: 'accentText',
-    iconName: null,
-    spin: false,
+    iconName: 'loader-circle',
+    spin: true,
     accessibleLabel: 'Busy',
   },
   offline: {
     canonical: 'offline',
     label: 'Offline',
     tone: 'err',
-    iconName: null,
+    iconName: 'wifi-off',
     spin: false,
     accessibleLabel: 'Offline',
   },
@@ -144,7 +146,7 @@ const ALIASES: Record<string, Exclude<CanonicalStatus, 'unknown'>> = {
 
 const UNKNOWN_STATUS: StatusMeta = {
   canonical: 'unknown',
-  label: '—',
+  label: '--',
   tone: 'mutedText',
   iconName: null,
   spin: false,

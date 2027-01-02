@@ -2,14 +2,9 @@ import * as React from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { createSecret, secretExists } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Note } from '@/components/ui/note';
+import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { extractErrorMessage, validateSecretKey } from './helpers';
 
@@ -25,17 +20,13 @@ function KeyFieldFooter({ keyError, isDuplicate }: { keyError: string | null; is
   if (keyError) return null;
   if (isDuplicate) {
     return (
-      <p className="mt-1 flex items-center gap-1.5 text-[12px] leading-[16px] text-actr-warn">
-        <TriangleAlert className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+      <p className="label-13 mt-2 flex items-center gap-2 text-amber-900">
+        <TriangleAlert className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
         <span>This name exists. Saving replaces its value.</span>
       </p>
     );
   }
-  return (
-    <p className="mt-1 text-[12px] leading-[16px] text-actr-muted-text">
-      No spaces and no equals sign.
-    </p>
-  );
+  return <p className="label-13 mt-2 text-gray-900">No spaces and no equals sign.</p>;
 }
 
 function useAddSecretState(open: boolean, existingKeys: Set<string>) {
@@ -61,56 +52,52 @@ function useAddSecretState(open: boolean, existingKeys: Set<string>) {
 
   const trimmedKey = keyName.trim();
   const keyError = keyTouched || submitAttempted ? validateSecretKey(keyName, submitAttempted) : null;
-  const valueError = submitAttempted && secretValue.length === 0 ? 'Secret value is required.' : null;
   const isDuplicate = !keyError && trimmedKey.length > 0 && (existingKeys.has(trimmedKey) || trimmedKey === discoveredKey);
 
   return {
     keyName, setKeyName, secretValue, setSecretValue, masked, setMasked,
     setKeyTouched, submitAttempted, setSubmitAttempted,
     submitting, setSubmitting, submitError, setSubmitError,
-    trimmedKey, keyError, valueError, isDuplicate, setDiscoveredKey,
+    trimmedKey, keyError, isDuplicate, setDiscoveredKey,
   };
 }
 
 type AddSecretState = ReturnType<typeof useAddSecretState>;
 
-function AddSecretFields({
-  form,
-  isPhone,
-  keyInputRef,
-}: {
-  form: AddSecretState;
-  isPhone: boolean;
-  keyInputRef: React.RefObject<HTMLInputElement | null>;
-}) {
+const LABEL = 'label-13 mb-2 block text-gray-900';
+
+function AddSecretFields({ form, isPhone }: { form: AddSecretState; isPhone: boolean }) {
+  const size = isPhone ? 'large' : 'medium';
   return (
-    <>
+    <div className="flex flex-col gap-4">
       <div>
-        <label htmlFor="secret-key-input" className="mb-1.5 block text-[12px] leading-[16px] font-medium text-actr-fg">
-          Key name <span className="text-actr-err">*</span>
-        </label>
+        <label htmlFor="secret-key-input" className={LABEL}>Key name *</label>
         <Input
-          ref={keyInputRef}
+          autoFocus
           id="secret-key-input"
           type="text"
-          sizeVariant={isPhone ? 'phone' : 'default'}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          sizeVariant={size}
           value={form.keyName}
           readOnly={form.submitting}
           onChange={(e) => form.setKeyName(e.target.value)}
           onBlur={() => { if (form.keyName.trim().length > 0 || form.submitAttempted) form.setKeyTouched(true); }}
-          placeholder="NPM_TOKEN"
+          placeholder={isPhone ? 'For example API_KEY' : 'NPM_TOKEN'}
           error={form.keyError ?? undefined}
           className="font-mono"
         />
         <KeyFieldFooter keyError={form.keyError} isDuplicate={form.isDuplicate} />
       </div>
       <div>
-        <label htmlFor="secret-value-input" className="mb-1.5 block text-[12px] leading-[16px] font-medium text-actr-fg">
-          Secret value <span className="text-actr-err">*</span>
-        </label>
+        <label htmlFor="secret-value-input" className={LABEL}>Secret value *</label>
         <Textarea
           id="secret-value-input"
           rows={3}
+          autoComplete="off"
+          spellCheck={false}
+          sizeVariant={size}
           secretToggle
           masked={form.masked}
           onMaskedChange={form.setMasked}
@@ -118,44 +105,37 @@ function AddSecretFields({
           readOnly={form.submitting}
           onChange={(e) => form.setSecretValue(e.target.value)}
           placeholder="Paste the value"
-          error={form.valueError ?? undefined}
           className="font-mono"
         />
       </div>
-    </>
+    </div>
   );
 }
 
-function AddSecretActions({
-  form,
-  isPhone,
-  onCancel,
-}: {
-  form: AddSecretState;
-  isPhone: boolean;
-  onCancel: () => void;
-}) {
-  const size = isPhone ? 'phone' : 'default';
+const FORM_ID = 'add-secret-form';
+
+function AddSecretActions({ form, isPhone, onCancel }: { form: AddSecretState; isPhone: boolean; onCancel: () => void }) {
+  const size = isPhone ? 'large' : 'medium';
   return (
-    <DialogFooter>
-      <Button type="button" variant="outline" size={size} disabled={form.submitting} onClick={onCancel}>
+    <>
+      <Button variant="secondary" size={size} disabled={form.submitting} onClick={onCancel}>
         Cancel
       </Button>
       <Button
         type="submit"
-        variant="primary"
+        form={FORM_ID}
         size={size}
+        disabled={!form.trimmedKey || !form.secretValue}
         pending={form.submitting}
         pendingLabel={form.isDuplicate ? 'Replacing…' : 'Saving…'}
       >
         {form.isDuplicate ? 'Replace secret' : 'Save secret'}
       </Button>
-    </DialogFooter>
+    </>
   );
 }
 
 export function AddSecretDialog({ open, existingKeys, isPhone, onOpenChange, onSaved }: AddSecretDialogProps) {
-  const keyInputRef = React.useRef<HTMLInputElement | null>(null);
   const form = useAddSecretState(open, existingKeys);
 
   const handleOpenChange = (next: boolean) => {
@@ -189,23 +169,17 @@ export function AddSecretDialog({ open, existingKeys, isPhone, onOpenChange, onS
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        onOpenAutoFocus={(e) => { e.preventDefault(); keyInputRef.current?.focus(); }}
-        onEscapeKeyDown={(e) => { if (form.submitting) e.preventDefault(); }}
-        onPointerDownOutside={(e) => { if (form.submitting) e.preventDefault(); }}
-      >
-        <DialogHeader>
-          <DialogTitle>{form.isDuplicate ? 'Replace secret' : 'Add secret'}</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
-          <AddSecretFields form={form} isPhone={isPhone} keyInputRef={keyInputRef} />
-          {form.submitError && (
-            <p role="alert" className="text-[12px] leading-[16px] text-actr-err">{form.submitError}</p>
-          )}
-          <AddSecretActions form={form} isPhone={isPhone} onCancel={() => handleOpenChange(false)} />
-        </form>
-      </DialogContent>
-    </Dialog>
+    <ResponsiveDialog
+      isPhone={isPhone}
+      open={open}
+      onOpenChange={handleOpenChange}
+      title={form.isDuplicate ? 'Replace secret' : 'Add secret'}
+      footer={<AddSecretActions form={form} isPhone={isPhone} onCancel={() => handleOpenChange(false)} />}
+    >
+      <form id={FORM_ID} onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-4">
+        <AddSecretFields form={form} isPhone={isPhone} />
+        {form.submitError && <Note tone="red">{form.submitError}</Note>}
+      </form>
+    </ResponsiveDialog>
   );
 }

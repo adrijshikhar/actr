@@ -1,32 +1,38 @@
 import * as React from 'react';
-import { cva, type VariantProps } from 'class-variance-authority';
 import { getStatusMeta, type CanonicalStatus } from '@/lib/status';
 import { StatusIcon } from './status-icon';
 import { cn } from '@/lib/utils';
 
+const GRAY = 'bg-gray-200 text-gray-1000';
+const BLUE = 'bg-blue-300 text-blue-900';
+const GREEN = 'bg-green-300 text-green-900';
+const RED = 'bg-red-300 text-red-900';
+
 const STATUS_BADGE_CLASSES: Record<CanonicalStatus, string> = {
-  running: 'text-actr-accent-text bg-actr-selection border-actr-accent-line',
-  busy: 'text-actr-accent-text bg-actr-selection border-actr-accent-line',
-  success: 'text-actr-ok bg-actr-ok-bg border-actr-ok-line',
-  idle: 'text-actr-ok bg-actr-ok-bg border-actr-ok-line',
-  failed: 'text-actr-err bg-actr-err-bg border-actr-err-line',
-  offline: 'text-actr-err bg-actr-err-bg border-actr-err-line',
-  queued: 'text-actr-warn bg-actr-warn-bg border-actr-warn-line',
-  interrupted: 'text-actr-fg bg-transparent border-actr-border',
-  cancelled: 'text-actr-muted-text bg-transparent border-actr-border',
-  waiting: 'text-actr-muted-text bg-transparent border-actr-border',
-  skipped: 'text-actr-muted-text bg-transparent border-actr-border',
-  unknown: 'text-actr-muted-text bg-transparent border-actr-border',
+  running: BLUE,
+  busy: BLUE,
+  success: GREEN,
+  idle: GREEN,
+  failed: RED,
+  offline: RED,
+  queued: 'bg-amber-300 text-amber-900',
+  interrupted: GRAY,
+  cancelled: GRAY,
+  waiting: GRAY,
+  skipped: GRAY,
+  unknown: GRAY,
 };
 
 export interface StatusBadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   status?: string | null;
+  size?: 'small' | 'medium';
   showIcon?: boolean;
   labelOverride?: string;
 }
 
 export function StatusBadge({
   status,
+  size = 'medium',
   showIcon = false,
   labelOverride,
   className,
@@ -36,7 +42,8 @@ export function StatusBadge({
   return (
     <span
       className={cn(
-        'inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2 text-[12px] leading-[16px] font-medium whitespace-nowrap select-none',
+        'button-12 inline-flex select-none items-center gap-1.5 whitespace-nowrap rounded-xl',
+        size === 'small' ? 'h-5 px-2' : 'h-6 px-3',
         STATUS_BADGE_CLASSES[meta.canonical],
         className
       )}
@@ -56,10 +63,9 @@ export function ChipBadge({ kind = 'count', className, children, ...props }: Chi
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-full border border-actr-border bg-actr-secondary text-actr-muted-text font-medium whitespace-nowrap select-none tabular-nums',
-        kind === 'steps'
-          ? 'h-5 px-2 text-[10px] leading-[15px]'
-          : 'h-[22px] px-2 text-[12px] leading-[16px]',
+        'button-12 inline-flex select-none items-center whitespace-nowrap rounded-xl tabular-nums',
+        GRAY,
+        kind === 'steps' ? 'h-5 px-2' : 'h-6 px-3',
         className
       )}
       {...props}
@@ -68,34 +74,3 @@ export function ChipBadge({ kind = 'count', className, children, ...props }: Chi
     </span>
   );
 }
-
-// Temporary Phase 2 compatibility wrapper preserving existing Badge API
-const badgeVariants = cva(
-  'inline-flex h-[22px] items-center gap-1 rounded-full border px-2 text-[12px] leading-[16px] font-medium whitespace-nowrap transition-colors',
-  {
-    variants: {
-      variant: {
-        default: 'border-transparent bg-actr-primary-fill text-actr-primary-fg',
-        secondary: 'border-actr-border bg-actr-secondary text-actr-muted-text',
-        destructive: 'border-actr-err-line bg-actr-err-bg text-actr-err',
-        outline: 'border-actr-border bg-transparent text-actr-fg',
-        success: 'border-actr-ok-line bg-actr-ok-bg text-actr-ok',
-        warning: 'border-actr-warn-line bg-actr-warn-bg text-actr-warn',
-        info: 'border-actr-accent-line bg-actr-selection text-actr-accent-text',
-      },
-    },
-    defaultVariants: {
-      variant: 'default',
-    },
-  }
-);
-
-export interface BadgeProps
-  extends React.HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> {}
-
-export function Badge({ className, variant, ...props }: BadgeProps) {
-  return <div className={cn(badgeVariants({ variant }), className)} {...props} />;
-}
-
-export { badgeVariants };

@@ -8,7 +8,6 @@ import {
   CartesianGrid,
   Tooltip,
 } from 'recharts';
-import { Activity } from 'lucide-react';
 import type { TelemetrySample } from '@/lib/api';
 import { formatClockTime, type LogTimeMode } from '@/lib/format';
 import { cn, formatBytes } from '@/lib/utils';
@@ -18,6 +17,7 @@ import {
   extractCpuCoreCount,
   normalizeStepCpu,
 } from '@/views/run-detail/metrics';
+import { axisTickLabel } from './axisTickLabel';
 
 export function formatElapsed(seconds: number): string {
   if (!seconds || seconds <= 0) return '00:00';
@@ -29,7 +29,6 @@ export function formatElapsed(seconds: number): string {
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
-import { axisTickLabel } from './axisTickLabel';
 
 export interface VitalsAreaChartProps {
   data?: TelemetrySample[];
@@ -58,35 +57,41 @@ interface CustomTooltipProps {
   payload?: Array<{ value: number; payload: ProcessedDataPoint }>;
 }
 
-function VitalsTooltip({ active, payload }: CustomTooltipProps) {
-  if (!active || !payload || payload.length === 0) return null;
-  const point = payload[0]?.payload;
-  if (!point) return null;
-
+/** The inverted look of the shared Tooltip, for every chart. */
+export function ChartTooltipBox({
+  title,
+  rows,
+}: {
+  title: string;
+  rows: Array<{ label: string; value: string; color?: string }>;
+}) {
   return (
-    <div className="rounded-actr bg-actr-muted border border-actr-border-strong p-3 text-[12px] leading-[16px] text-actr-fg space-y-2 min-w-[200px]">
-      <div className="flex items-center justify-between pb-1.5 border-b border-actr-border">
-        <span className="font-medium text-actr-heading truncate max-w-[130px]">{point.stepName || 'Run process'}</span>
-        <span className="text-[11px] text-actr-muted-text tabular-nums">{point.elapsedLabel} · {point.timeFormatted}</span>
-      </div>
-      <div className="space-y-1.5 tabular-nums">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-actr-muted-text"><span className="w-2 h-2 rounded-full bg-actr-accent" />CPU</span>
-          <span className="font-semibold text-actr-heading">{point.cpu.toFixed(1)}%</span>
+    <div className="label-13 min-w-[164px] space-y-1 rounded-md bg-gray-1000 px-3 py-2 tabular-nums text-background-100">
+      <div>{title}</div>
+      {rows.map((row) => (
+        <div key={row.label} className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            {row.color && <span className="h-2 w-2 rounded-full" style={{ background: row.color }} />}
+            <span>{row.label}</span>
+          </span>
+          <span className="font-medium">{row.value}</span>
         </div>
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-actr-muted-text"><span className="w-2 h-2 rounded-full bg-actr-ok-solid" />RSS</span>
-          <span className="font-semibold text-actr-heading">{formatBytes(point.memory)}</span>
-        </div>
-        {point.raw.step_working_set_bytes ? (
-          <div className="flex items-center justify-between text-[11px] text-actr-muted-text pt-0.5">
-            <span>Working set</span>
-            <span>{formatBytes(point.raw.step_working_set_bytes)}</span>
-          </div>
-        ) : null}
-      </div>
+      ))}
     </div>
   );
+}
+
+function VitalsTooltip({ active, payload }: CustomTooltipProps) {
+  const point = active ? payload?.[0]?.payload : undefined;
+  if (!point) return null;
+  const workingSet = point.raw.step_working_set_bytes;
+  const rows = [
+    { label: 'CPU', value: `${point.cpu.toFixed(1)}%`, color: 'var(--ds-blue-700)' },
+    { label: 'RSS', value: formatBytes(point.memory), color: 'var(--ds-green-700)' },
+    ...(workingSet ? [{ label: 'Working set', value: formatBytes(workingSet) }] : []),
+  ];
+  const title = `${point.stepName || 'Run process'} · ${point.elapsedLabel} · ${point.timeFormatted}`;
+  return <ChartTooltipBox title={title} rows={rows} />;
 }
 
 function buildVitalsPoints(
@@ -127,25 +132,23 @@ function VitalsHeader({
   latestSample?: ProcessedDataPoint;
   showLegend: boolean;
 }) {
+  const legend = latestSample && [
+    { label: 'CPU', value: `${latestSample.cpu.toFixed(1)}%`, dot: 'bg-blue-700' },
+    { label: 'RSS', value: formatBytes(latestSample.memory), dot: 'bg-green-700' },
+  ];
   return (
-    <div className="space-y-1.5 mb-3">
-      <div className="flex items-center gap-2 min-w-0">
-        <Activity className="w-4 h-4 text-actr-muted-text flex-shrink-0" aria-hidden="true" />
-        <h3 className="text-[13px] leading-[20px] font-medium text-actr-heading truncate">{title}</h3>
-      </div>
-      {description && <p className="text-[12px] leading-[16px] text-actr-muted-text">{description}</p>}
-      {showLegend && latestSample && (
-        <div className="flex flex-wrap items-center gap-4 text-[12px] leading-[16px] tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-actr-accent" aria-hidden="true" />
-            <span className="text-actr-muted-text">CPU:</span>
-            <span className="font-medium text-actr-heading">{latestSample.cpu.toFixed(1)}%</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-actr-ok-solid" aria-hidden="true" />
-            <span className="text-actr-muted-text">RSS:</span>
-            <span className="font-medium text-actr-heading">{formatBytes(latestSample.memory)}</span>
-          </span>
+    <div className="mb-3 space-y-2">
+      <h3 className="heading-14 truncate text-gray-1000">{title}</h3>
+      {description && <p className="label-12 text-gray-900">{description}</p>}
+      {showLegend && legend && (
+        <div className="label-13 flex flex-wrap items-center gap-4 tabular-nums">
+          {legend.map((item) => (
+            <span key={item.label} className="inline-flex items-center gap-1.5">
+              <span className={cn('h-2 w-2 rounded-full', item.dot)} aria-hidden="true" />
+              <span className="text-gray-900">{item.label}</span>
+              <span className="text-gray-1000">{item.value}</span>
+            </span>
+          ))}
         </div>
       )}
     </div>
@@ -167,22 +170,25 @@ function VitalsPlot({
 }) {
   if (chartData.length === 0) {
     return (
-      <div style={{ minHeight: plotHeight }} className="flex-1 w-full flex flex-col items-center justify-center text-center rounded-actr border border-actr-border bg-actr-bg select-none">
-        <p className="text-[13px] leading-[20px] text-actr-muted-text">No telemetry samples recorded</p>
+      <div style={{ minHeight: plotHeight }} className="label-14 flex w-full flex-1 select-none items-center justify-center text-center text-gray-900">
+        No telemetry samples recorded
       </div>
     );
   }
+  const tick = { fill: 'var(--ds-gray-900)', fontSize: 12 };
+  const axis = { tick, tickLine: false, axisLine: false };
+  const line = { type: 'monotone', strokeWidth: 1.5, dot: false, isAnimationActive: false } as const;
   return (
-    <div style={{ height: plotHeight }} className="w-full flex-1 min-h-0">
+    <div style={{ height: plotHeight }} className="min-h-0 w-full flex-1">
       <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
-        <LineChart data={chartData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke="var(--actr-border)" vertical={false} />
-          <XAxis dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickLine={false} axisLine={{ stroke: 'var(--actr-border)' }} minTickGap={50} />
-          <YAxis yAxisId="cpu" orientation="left" domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => `${Math.round(v)}%`} tickLine={false} axisLine={false} />
-          <YAxis yAxisId="mem" orientation="right" domain={memDomain} ticks={memTicks} stroke="var(--actr-chart-axis)" tick={{ fill: 'var(--actr-chart-axis)', fontSize: 11 }} tickFormatter={(v: number) => axisTickLabel(formatBytes(v, 0))} tickLine={false} axisLine={false} />
+        <LineChart data={chartData} margin={{ top: 8, right: 0, left: 0, bottom: 0 }}>
+          <CartesianGrid stroke="var(--ds-gray-400)" vertical={false} />
+          <XAxis {...axis} dataKey={hasElapsed ? 'elapsedLabel' : 'timeFormatted'} minTickGap={50} />
+          <YAxis {...axis} yAxisId="cpu" orientation="left" width={48} domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tickFormatter={(v: number) => `${Math.round(v)}%`} />
+          <YAxis {...axis} yAxisId="mem" orientation="right" width={64} domain={memDomain} ticks={memTicks} tickFormatter={(v: number) => axisTickLabel(v === 0 ? '0 MB' : formatBytes(v, 0))} />
           <Tooltip content={<VitalsTooltip />} />
-          <Line yAxisId="cpu" type="monotone" dataKey="cpu" name="CPU %" stroke="var(--actr-accent)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-          <Line yAxisId="mem" type="monotone" dataKey="memory" name="RSS" stroke="var(--actr-ok-solid)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+          <Line {...line} yAxisId="cpu" dataKey="cpu" name="CPU %" stroke="var(--ds-blue-700)" />
+          <Line {...line} yAxisId="mem" dataKey="memory" name="RSS" stroke="var(--ds-green-700)" />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -210,7 +216,7 @@ export function VitalsAreaChart({
 
   if (!showCard) return <div className={className}>{content}</div>;
   return (
-    <div style={height >= 360 ? { minHeight: height } : undefined} className={cn('rounded-actr bg-actr-surface border border-actr-border p-4 flex flex-col', className)}>
+    <div style={height >= 360 ? { minHeight: height } : undefined} className={cn('flex flex-col rounded-md border bg-background-100 p-4 md:p-6', className)}>
       {content}
     </div>
   );

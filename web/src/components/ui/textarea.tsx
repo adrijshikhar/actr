@@ -1,9 +1,13 @@
 import * as React from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { AnimateIcon } from '@animate-ui/react/icons';
+import { EyeOff } from 'lucide-react';
+import { Eye } from '@/components/animate-ui/icons/eye';
 import { cn } from '@/lib/utils';
+import { FieldError, type FieldSize } from './field';
 
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   error?: string;
+  sizeVariant?: FieldSize;
   secretToggle?: boolean;
   masked?: boolean;
   onMaskedChange?: (masked: boolean) => void;
@@ -21,38 +25,38 @@ function maskSecretText(text: string): string {
   return text.replace(/[^\r\n]/g, '•');
 }
 
+const isLargeField = (size?: FieldSize) => size === 'large' || size === 'phone';
+
 function getTextareaClassName(
-  hasError: boolean,
+  large: boolean,
   secretToggle: boolean,
   useNativeMask: boolean,
   useMirrorMask: boolean,
   className?: string
 ) {
   return cn(
-    'min-h-[80px] w-full rounded-actr border px-2.5 py-2 text-[13px] leading-[20px] transition-colors duration-150 resize-y',
-    'focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+    'field min-h-[96px] w-full resize-y px-[11px] py-2',
+    large ? 'copy-16 rounded-lg' : 'copy-14 rounded-md',
     secretToggle && 'pr-14 md:pr-9',
     useNativeMask && '[-webkit-text-security:disc]',
-    useMirrorMask
-      ? 'relative z-10 bg-transparent font-mono text-transparent caret-actr-fg placeholder:text-actr-muted-text selection:bg-actr-selection selection:text-transparent'
-      : 'bg-actr-secondary text-actr-fg placeholder:text-actr-muted-text',
-    hasError
-      ? 'border-actr-err-solid ring-1 ring-inset ring-actr-err-solid'
-      : 'border-actr-input hover:border-actr-muted-text focus-visible:border-actr-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-actr-accent',
+    useMirrorMask &&
+      'relative z-10 bg-transparent font-mono text-transparent caret-gray-1000 selection:bg-blue-200 selection:text-transparent',
     className
   );
 }
 
 function SecretEyeButton({ isMasked, onClick }: { isMasked: boolean; onClick: () => void }) {
   return (
+    <AnimateIcon animateOnHover asChild>
     <button
       type="button"
       onClick={onClick}
       aria-label={isMasked ? 'Show secret value' : 'Hide secret value'}
-      className="absolute right-1.5 top-1.5 z-20 inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-actr-sm text-actr-muted-text hover:bg-actr-muted hover:text-actr-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-actr-accent focus-visible:ring-offset-2 focus-visible:ring-offset-actr-secondary cursor-pointer"
+      className="absolute right-1.5 top-1.5 z-20 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md text-gray-900 hover:bg-gray-100 hover:text-gray-1000 md:h-7 md:w-7"
     >
-      {isMasked ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+      {isMasked ? <Eye size={16} strokeWidth={1.5} /> : <EyeOff size={16} strokeWidth={1.5} />}
     </button>
+    </AnimateIcon>
   );
 }
 
@@ -79,7 +83,7 @@ function useMaskedTextareaState(props: {
 }
 
 const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ className, error, secretToggle = false, masked, onMaskedChange, id, value, defaultValue, onChange, onScroll, ...props }, ref) => {
+  ({ className, error, sizeVariant, secretToggle = false, masked, onMaskedChange, id, value, defaultValue, onChange, onScroll, ...props }, ref) => {
     const fallbackId = React.useId();
     const fieldId = id ?? fallbackId;
     const errorId = error ? `${fieldId}-error` : undefined;
@@ -88,13 +92,16 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
 
     return (
       <div className="w-full">
-        <div className={cn('relative rounded-actr', s.useMirrorMask && 'bg-actr-secondary')}>
+        <div className={cn('relative rounded-md', s.useMirrorMask && 'bg-background-100')}>
           {s.useMirrorMask && (
             <div
               ref={mirrorRef}
               aria-hidden="true"
               data-testid="textarea-masked-mirror"
-              className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-2.5 py-2 pr-14 md:pr-9 font-mono text-[13px] leading-[20px] text-actr-fg"
+              className={cn(
+                'pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-[9px] pr-14 font-mono text-gray-1000 md:pr-9',
+                isLargeField(sizeVariant) ? 'copy-16' : 'copy-14'
+              )}
             >
               {maskSecretText(s.rawValue)}
             </div>
@@ -108,12 +115,12 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
             onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop; onScroll?.(e); }}
             aria-invalid={Boolean(error) || undefined}
             aria-describedby={errorId}
-            className={getTextareaClassName(Boolean(error), secretToggle, s.useNativeMask, s.useMirrorMask, className)}
+            className={getTextareaClassName(isLargeField(sizeVariant), secretToggle, s.useNativeMask, s.useMirrorMask, className)}
             {...props}
           />
           {secretToggle && <SecretEyeButton isMasked={s.isMasked} onClick={s.toggle} />}
         </div>
-        {error && <p id={errorId} className="mt-1 text-[12px] leading-[16px] text-actr-err">{error}</p>}
+        <FieldError id={errorId} error={error} />
       </div>
     );
   }

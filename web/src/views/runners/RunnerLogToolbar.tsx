@@ -1,83 +1,69 @@
 import * as React from 'react';
-import { Copy, Maximize, Minimize, Search } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Check, Copy, Maximize2, Minimize2, Search } from 'lucide-react';
+import { IconButton, ReloadButton } from '@/components/ui/button';
+import { Dot } from '@/components/ui/controls';
 import { DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { Tooltip } from '@/components/ui/tooltip';
+import { LEVEL_OPTIONS } from './logFormat';
 import type { RunnerEventFilters } from './runnerEventsApi';
 
 interface RunnerLogToolbarProps {
   titleId: string;
   runners: string[];
   filters: RunnerEventFilters;
-  setFilters: (filters: RunnerEventFilters) => void;
+  setFilters: (filters: Partial<RunnerEventFilters>) => void;
   live: boolean;
+  loading: boolean;
+  reload: () => void;
   fullScreen: boolean;
   toggleFullScreen: () => void;
   screenButton: React.Ref<HTMLButtonElement>;
   copy: () => void;
+  copied: boolean;
   copyDisabled: boolean;
 }
 
-export function RunnerLogToolbar(props: RunnerLogToolbarProps) {
-  const title = <h2 id={props.titleId} className="whitespace-nowrap text-[15px] font-semibold leading-[22px] text-actr-heading">Runner log</h2>;
-  const filters = props.filters;
+function RunnerLogFilters({ filters, setFilters, runners }: RunnerLogToolbarProps) {
   return (
-    <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-actr-border px-3 py-2 lg:flex lg:min-h-12">
-      <div className="flex items-center gap-2 lg:mr-auto">
-        {props.fullScreen ? <DialogTitle asChild>{title}</DialogTitle> : title}
-        {props.live && (
-          <span className="inline-flex items-center gap-1.5 text-[12px] text-actr-muted-text">
-            <span className="size-1.5 rounded-full bg-actr-ok-solid" aria-hidden="true" />Live
-          </span>
-        )}
+    <>
+      <div className="w-[220px] min-w-0">
+        <Input type="search" sizeVariant="small" aria-label="Search entries" placeholder="Search entries" value={filters.q}
+          onChange={(event) => setFilters({ q: event.target.value })}
+          leadingIcon={<Search className="size-4" aria-hidden="true" />} />
       </div>
-      <div className="col-span-2 row-start-2 grid min-w-0 gap-2 md:grid-cols-3 lg:flex">
-        <div className="min-w-0 lg:w-[160px] xl:w-[220px]">
-          <Input type="search" aria-label="Search entries" placeholder="Search entries" value={filters.q}
-            onChange={(event) => props.setFilters({ ...filters, q: event.target.value })}
-            leadingIcon={<Search className="size-3.5" aria-hidden="true" />} className="h-11 md:h-8" />
-        </div>
-        <div className="min-w-0 lg:w-[140px] xl:w-[184px]">
-          <Select aria-label="Runner" value={filters.runner}
-            onChange={(event) => props.setFilters({ ...filters, runner: event.target.value })} className="h-11 md:h-8">
-            <option value="">All runners</option>
-            {props.runners.map((runner) => <option key={runner} value={runner}>{runner}</option>)}
-            <option value="daemon">daemon</option>
-          </Select>
-        </div>
-        <div className="min-w-0 lg:w-[156px] xl:w-[184px]">
-          <Select aria-label="Level" value={filters.level}
-            onChange={(event) => props.setFilters({ ...filters, level: event.target.value as RunnerEventFilters['level'] })}
-            className="h-11 md:h-8">
-            <option value="">All entries</option>
-            <option value="warning">Warnings and errors</option>
-            <option value="error">Errors</option>
-          </Select>
-        </div>
+      <div className="w-40 min-w-0">
+        <Select sizeVariant="small" aria-label="Runner" value={filters.runner}
+          onChange={(event) => setFilters({ runner: event.target.value })}>
+          <option value="">All runners</option>
+          {runners.map((runner) => <option key={runner} value={runner}>{runner}</option>)}
+          <option value="daemon">daemon</option>
+        </Select>
       </div>
-      <RunnerLogActions {...props} />
-    </div>
+      <div className="w-[184px] min-w-0">
+        <Select sizeVariant="small" aria-label="Level" value={filters.level}
+          onChange={(event) => setFilters({ level: event.target.value as RunnerEventFilters['level'] })}>
+          {LEVEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </Select>
+      </div>
+    </>
   );
 }
 
-function RunnerLogActions({ fullScreen, toggleFullScreen, screenButton, copy, copyDisabled }: RunnerLogToolbarProps) {
-  const screenLabel = fullScreen ? 'Exit full screen' : 'Full screen';
-  const Icon = fullScreen ? Minimize : Maximize;
-  const iconSize = 'h-11 w-11 md:h-8 md:w-8';
+export function RunnerLogToolbar(props: RunnerLogToolbarProps) {
+  const title = <h2 id={props.titleId} className="heading-16 whitespace-nowrap">Runner log</h2>;
+  const screenLabel = props.fullScreen ? 'Exit full screen' : 'Full screen';
   return (
-    <div className="col-start-2 row-start-1 flex items-center gap-2">
-      <Tooltip content="Copy runner log">
-        <Button variant="ghost" size="icon" className={iconSize} aria-label="Copy runner log" onClick={copy} disabled={copyDisabled}>
-          <Copy className="size-3.5" aria-hidden="true" />
-        </Button>
-      </Tooltip>
-      <Tooltip content={screenLabel}>
-        <Button ref={screenButton} variant="ghost" size="icon" className={iconSize} aria-label={screenLabel} onClick={toggleFullScreen}>
-          <Icon className="size-3.5" aria-hidden="true" />
-        </Button>
-      </Tooltip>
+    <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-end gap-2 border-b px-6 py-3">
+      <div className="mr-auto flex items-center gap-4">
+        {props.fullScreen ? <DialogTitle asChild>{title}</DialogTitle> : title}
+        {props.live && <span className="label-13 inline-flex items-center gap-2 text-gray-900"><Dot />Live</span>}
+      </div>
+      <RunnerLogFilters {...props} />
+      <ReloadButton onReload={props.reload} disabled={props.loading} />
+      <IconButton label="Copy" icon={props.copied ? Check : Copy} onClick={props.copy} disabled={props.copyDisabled} />
+      <IconButton ref={props.screenButton} label={screenLabel} icon={props.fullScreen ? Minimize2 : Maximize2}
+        onClick={props.toggleFullScreen} />
     </div>
   );
 }

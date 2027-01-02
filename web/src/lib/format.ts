@@ -27,12 +27,12 @@ export function formatDuration(
   seconds: number | null | undefined,
   options?: FormatDurationOptions
 ): string {
-  if (options?.status?.toLowerCase() === 'queued') return '—';
+  if (options?.status?.toLowerCase() === 'queued') return '--';
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
-    return '—';
+    return '--';
   }
   const total = Math.floor(seconds);
-  if (total === 0) return options?.allowZero ? '0s' : '—';
+  if (total === 0) return options?.allowZero ? '0s' : '--';
 
   const days = Math.floor(total / 86400);
   if (days > 0) {
@@ -56,11 +56,11 @@ export function formatRunDuration(
   nowMs = Date.now()
 ): string {
   const normalized = run.status?.toLowerCase() ?? '';
-  if (normalized === 'queued') return '—';
+  if (normalized === 'queued') return '--';
   if (normalized === 'running' || normalized === 'in_progress') {
-    if (!run.started_at) return '—';
+    if (!run.started_at) return '--';
     const started = Date.parse(run.started_at);
-    if (!Number.isFinite(started)) return '—';
+    if (!Number.isFinite(started)) return '--';
     const elapsed = Math.max(0, Math.floor((nowMs - started) / 1000));
     return formatDuration(elapsed, { allowZero: true });
   }
@@ -69,7 +69,7 @@ export function formatRunDuration(
 
 export function formatBytes(bytes: number | null | undefined, decimals = 1): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
-    return '—';
+    return '--';
   }
   if (bytes === 0) return '0 B';
   const k = 1024;
@@ -81,7 +81,7 @@ export function formatBytes(bytes: number | null | undefined, decimals = 1): str
 
 export function formatRate(bytesPerSec: number | null | undefined, decimals = 1): string {
   if (bytesPerSec === null || bytesPerSec === undefined || !Number.isFinite(bytesPerSec) || bytesPerSec < 0) {
-    return '—';
+    return '--';
   }
   if (bytesPerSec === 0) return '0 B/s';
   const k = 1024;
@@ -95,9 +95,9 @@ export function formatRelativeTime(
   dateStr: string | null | undefined,
   nowMs = Date.now()
 ): string {
-  if (!dateStr) return '—';
+  if (!dateStr) return '--';
   const parsed = Date.parse(dateStr);
-  if (!Number.isFinite(parsed)) return '—';
+  if (!Number.isFinite(parsed)) return '--';
   const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
   if (diffSec < 60) return `${diffSec}s ago`;
   const diffMin = Math.floor(diffSec / 60);
@@ -112,9 +112,9 @@ export function formatClockTime(
   input: Date | string | number | null | undefined,
   mode: LogTimeMode = 'local'
 ): string {
-  if (input === null || input === undefined || input === '') return '—';
+  if (input === null || input === undefined || input === '') return '--';
   const date = input instanceof Date ? input : new Date(input);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime())) return '--';
   const pad = (n: number) => String(n).padStart(2, '0');
   if (mode === 'utc') {
     return `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
@@ -123,7 +123,7 @@ export function formatClockTime(
 }
 
 export function formatAppVersion(raw?: string | null): { display: string; full: string } {
-  if (!raw) return { display: '—', full: '—' };
+  if (!raw) return { display: '--', full: '--' };
   if (raw === 'dev') return { display: 'dev', full: 'dev' };
   let clean = raw.trim();
   while (clean.startsWith('vv')) {

@@ -14,10 +14,19 @@ describe('log search scrolling', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each([false, true])('scrolls to a phone match after changing pages (fullscreen: %s)', (fullscreen) => {
+  it('hides endgroup lines and puts the group and check marks in their own column', () => {
+    render(<LogViewer logs={['##[group]Set up job', '\u001b[32m✓ Toolchain ready\u001b[0m', '##[endgroup]', '2027-01-01T13:27:26Z done']} />);
+    expect(screen.getByText('3 lines')).toBeInTheDocument();
+    expect(screen.queryByText(/endgroup/)).not.toBeInTheDocument();
+    expect(screen.getByText('Set up job')).toBeInTheDocument();
+    expect(screen.getByText('Toolchain ready')).toBeInTheDocument();
+    expect(screen.getByText('✓')).toHaveClass('text-green-900');
+    expect(screen.getByText('13:27:26')).toBeInTheDocument();
+  });
+
+  it('scrolls to a phone match after changing pages', () => {
     const lines = Array.from({ length: 1200 }, (_, i) => i === 20 ? 'needle' : `line ${i}`);
     render(<LogViewer logs={lines} isPhone />);
-    if (fullscreen) fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
     fireEvent.click(screen.getByRole('button', { name: 'Search logs' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Search logs input' }), { target: { value: 'needle' } });
     expect(screen.getByText('needle')).toBeInTheDocument();

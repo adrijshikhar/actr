@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunnerInfo } from '@/lib/api';
 import { RunnersView } from '../RunnersView';
@@ -12,7 +12,31 @@ vi.mock('./runnerEventsApi', async (load) => ({
 
 const fetchPage = vi.mocked(fetchRunnerEvents);
 
+const app = vi.hoisted(() => ({ value: null as null | Record<string, unknown> }));
+vi.mock('./useOptionalAppContext', async (load) => ({
+  ...await load<typeof import('./useOptionalAppContext')>(),
+  useOptionalAppContext: () => app.value,
+}));
+
+class Visible {
+  constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+  observe() { this.callback([{ isIntersecting: true }]); }
+  unobserve() {}
+  disconnect() {}
+}
+
+function useApp(over: Record<string, unknown> = {}) {
+  app.value = {
+    status: { daemon_connected: true, max_concurrent_jobs: 8, active_jobs: 2 }, serviceStatus: { status: 'running' },
+    logTimes: 'utc', isPhone: false, activeTab: 'runners', setActiveTab: vi.fn(), isUnauthorized: false,
+    isLoading: false, refreshHandlerRef: { current: null }, ...over,
+  };
+  return app.value;
+}
+
 beforeEach(() => {
+  app.value = null;
+  vi.stubGlobal('IntersectionObserver', Visible);
   fetchPage.mockReset();
   fetchPage.mockResolvedValue({ events: [], has_more: false, cursor: 0 });
   vi.mocked(openRunnerEventStream).mockReturnValue(vi.fn());
@@ -39,31 +63,75 @@ const SAMPLE_RUNNERS: RunnerInfo[] = [
   },
 ];
 
+/** The count rolls in its own element. */
+const wholeText = (text: string) => (_: string, element: Element | null) =>
+  element?.textContent === text && [...element.children].every((child) => child.textContent !== text);
+
 describe('RunnersView', () => {
-  it('renders summary card and compact RunnerCards without labels, queued badges, or refresh button', async () => {
+  it('shows the slot summary and one card per runner without labels or queued counts', async () => {
     render(<RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} />);
-
-    expect(screen.getByText('2 of 5 slots in use')).toBeInTheDocument();
+    expect(screen.getByText(wholeText('2 of 5 slots in use'))).toBeInTheDocument();
     expect(screen.getByText('1 busy · 1 idle')).toBeInTheDocument();
-
     expect(screen.getByTitle('actr-mac-01')).toBeInTheDocument();
-    expect(screen.getByText('2/4')).toBeInTheDocument();
     expect(screen.getByText('2 free')).toBeInTheDocument();
     expect(screen.getByText('of 4 slots')).toBeInTheDocument();
-    expect(screen.getByText('Busy')).toBeInTheDocument();
-
-    expect(screen.getByTitle('aim-mac-01')).toBeInTheDocument();
-    expect(screen.getByText('0/1')).toBeInTheDocument();
-    expect(screen.getByText('1 free')).toBeInTheDocument();
-    expect(screen.getByText(/^of 1 slots?$/)).toBeInTheDocument();
-    expect(screen.getByText('Idle')).toBeInTheDocument();
-
-    expect(screen.queryByRole('button', { name: /Refresh/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Registered Runners/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Labels/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Busy' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Idle' })).toBeInTheDocument();
     expect(screen.queryByText(/queued/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('log', { name: 'Runner log' })).toBeInTheDocument();
     expect(await screen.findByText('No entries yet')).toBeInTheDocument();
+  });
+
+  it('shows Offline, -- and "Daemon is stopped" without Live while the daemon is stopped', async () => {
+    useApp({ status: { daemon_connected: false }, serviceStatus: { status: 'stopped' } });
+    render(<RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Daemon is stopped')).toBeInTheDocument();
+    expect(screen.queryByText(/slots in use/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('img', { name: 'Offline' })).toHaveLength(2);
+    expect(screen.queryByText('2 free')).not.toBeInTheDocument();
+    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(4);
+    await screen.findByText('No entries yet');
+    act(() => vi.mocked(openRunnerEventStream).mock.lastCall![2].open());
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
+  });
+
+  it('sends each level as its own value', async () => {
+    render(<RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} />);
+    const select = screen.getByRole('combobox', { name: 'Level' });
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All levels', 'Info', 'Warning', 'Error']);
+    for (const level of ['info', 'warning', 'error']) {
+      fireEvent.change(select, { target: { value: level } });
+      await waitFor(() => expect(fetchPage.mock.lastCall![0].level).toBe(level));
+    }
+  });
+
+  it('opens the runner log from the phone row with the newest entry', async () => {
+    const context = useApp({ isPhone: true });
+    fetchPage.mockResolvedValue({ events: [{ id: 3, at: '2027-01-01T19:29:12Z', last_at: '2027-01-01T19:29:12Z',
+      level: 'info', runner: 'mac', message: 'Job started: CI', count: 1 }], has_more: false, cursor: 3 });
+    render(<RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} />);
+    expect(screen.getByText(wholeText('2 of 5 slots in use'))).toBeInTheDocument();
+    expect(await screen.findByText('19:29:12 · Job started: CI')).toBeInTheDocument();
+    expect(screen.queryByRole('log')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Runner log/ }));
+    expect(context.setActiveTab).toHaveBeenCalledWith('runner-log');
+  });
+
+  it('filters the phone log in a drawer and removes a filter with its chip', async () => {
+    useApp({ isPhone: true, activeTab: 'runner-log' });
+    render(<RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} />);
+    await screen.findByText('No entries yet');
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    const drawer = screen.getByRole('dialog', { name: 'Filter entries' });
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Warning' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'aim-mac-01' }));
+    await waitFor(() => expect(fetchPage.mock.lastCall![0]).toEqual({ q: '', runner: 'aim-mac-01', level: 'warning' }));
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Show 0 entries' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Warning' }));
+    await waitFor(() => expect(fetchPage.mock.lastCall![0].level).toBe(''));
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(fetchPage.mock.lastCall![0].runner).toBe(''));
   });
 
   it('renders empty state with no fake data when runners list is empty', async () => {
@@ -110,7 +178,7 @@ describe('RunnersView', () => {
     expect(screen.getByRole('img', { name: 'Warning' })).toBeInTheDocument();
     expect(screen.getByText('2 times')).toHaveAttribute('title', 'Last seen 2027-01-01 13:26:02');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy runner log' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(writeText).toHaveBeenCalledWith('2027-01-01 13:25:01\tWarning\tdaemon\tGitHub closed the session\t2 times');
     expect(await screen.findByText('Runner log copied.')).toBeInTheDocument();
 
@@ -136,29 +204,29 @@ describe('RunnersView', () => {
       clientHeight: { get: () => 400 },
       scrollHeight: { get: () => {
         const rows = log.firstElementChild as HTMLDivElement;
-        return parseInt(rows.style.paddingTop, 10) + rows.childElementCount * 20 + parseInt(rows.style.paddingBottom, 10);
+        return parseInt(rows.style.paddingTop, 10) + rows.childElementCount * 32 + parseInt(rows.style.paddingBottom, 10);
       } },
     });
 
     await screen.findByText('Entry 300');
     expect(fetchPage).toHaveBeenCalledTimes(1);
-    expect(log.scrollTop).toBe(3600);
-    log.scrollTop = 2987;
+    expect(log.scrollTop).toBe(6000);
+    log.scrollTop = 4775;
     fireEvent.scroll(log);
-    expect(log.scrollTop).toBe(2987);
+    expect(log.scrollTop).toBe(4775);
     expect(fetchPage).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Entry 250')).toBeInTheDocument();
     fireEvent.scroll(log);
     expect(fetchPage).toHaveBeenCalledTimes(2);
     await act(async () => completePage({ events: events(101, 50), has_more: true, cursor: 300 }));
-    expect(log.scrollTop).toBe(3987);
+    expect(log.scrollTop).toBe(6375);
     expect(screen.getByText('Entry 250')).toBeInTheDocument();
 
     const stream = vi.mocked(openRunnerEventStream).mock.lastCall![2];
     act(() => stream.event(events(301, 1)[0], 301));
-    expect(log.scrollTop).toBe(3987);
+    expect(log.scrollTop).toBe(6375);
     fireEvent.click(screen.getByRole('button', { name: '1 new entry' }));
-    expect(log.scrollTop).toBe(4620);
+    expect(log.scrollTop).toBe(7632);
     expect(screen.getByText('Entry 301')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '1 new entry' })).not.toBeInTheDocument();
   });

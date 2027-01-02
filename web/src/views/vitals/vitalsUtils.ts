@@ -5,19 +5,19 @@ export const MAX_DISPLAY_POINTS = 300;
 export const DEFAULT_TIME_WINDOW_SEC = 300;
 
 export const TIME_WINDOWS = [
-  { value: 30, label: 'Last 30s' },
-  { value: 60, label: 'Last 1m' },
-  { value: 120, label: 'Last 2m' },
-  { value: 300, label: 'Last 5m' },
-  { value: 900, label: 'Last 15m' },
-  { value: 1800, label: 'Last 30m' },
-  { value: 3600, label: 'Last 1h' },
-  { value: 10800, label: 'Last 3h' },
-  { value: 21600, label: 'Last 6h' },
-  { value: 43200, label: 'Last 12h' },
-  { value: 86400, label: 'Last 24h' },
-  { value: 259200, label: 'Last 3d' },
-  { value: 604800, label: 'Last 7d' },
+  { value: 30, label: 'Last 30 seconds' },
+  { value: 60, label: 'Last 1 minute' },
+  { value: 120, label: 'Last 2 minutes' },
+  { value: 300, label: 'Last 5 minutes' },
+  { value: 900, label: 'Last 15 minutes' },
+  { value: 1800, label: 'Last 30 minutes' },
+  { value: 3600, label: 'Last 1 hour' },
+  { value: 10800, label: 'Last 3 hours' },
+  { value: 21600, label: 'Last 6 hours' },
+  { value: 43200, label: 'Last 12 hours' },
+  { value: 86400, label: 'Last 24 hours' },
+  { value: 259200, label: 'Last 3 days' },
+  { value: 604800, label: 'Last 7 days' },
 ];
 
 export type RefreshCadence = '5' | '10' | '15' | '30' | '60' | '300' | '600' | 'off';
@@ -30,7 +30,7 @@ export const REFRESH_INTERVALS: { value: RefreshCadence; label: string }[] = [
   { value: '60', label: '1m' },
   { value: '300', label: '5m' },
   { value: '600', label: '10m' },
-  { value: 'off', label: 'Off (Paused)' },
+  { value: 'off', label: 'Off' },
 ];
 
 export function mapTelemetrySample(

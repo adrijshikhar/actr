@@ -24,7 +24,7 @@ describe('Run detail reconnect recovery', () => {
       return baseFetch(url);
     }));
     const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
-    const { result } = renderHook(() => useRunDetail(run.id, false));
+    const { result } = renderHook(() => useRunDetail(run.id));
     await waitFor(() => expect(result.current.displayedLogs).toEqual(['before disconnect']));
     act(() => result.current.selectStep('s1'));
     await waitFor(() => expect(result.current.stepLogs.current?.lines).toEqual(['before disconnect']));
@@ -70,7 +70,7 @@ describe('Run detail reconnect recovery', () => {
     const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(unsubscribe);
     vi.useFakeTimers();
     try {
-      const { result } = renderHook(() => useRunDetail(run.id, false));
+      const { result } = renderHook(() => useRunDetail(run.id));
       await act(async () => {});
       const options = subscribe.mock.calls[0][2];
       act(() => options?.onOpen?.());
@@ -99,7 +99,7 @@ describe('Run detail reconnect recovery', () => {
     const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
     vi.useFakeTimers();
     try {
-      const { result } = renderHook(() => useRunDetail(run.id, false));
+      const { result } = renderHook(() => useRunDetail(run.id));
       await act(async () => {});
       const [, onEvent, options] = subscribe.mock.calls[0];
       act(() => options?.onOpen?.());
@@ -125,7 +125,7 @@ describe('Run detail reconnect recovery', () => {
     const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
     vi.useFakeTimers();
     try {
-      const { result } = renderHook(() => useRunDetail(run.id, false));
+      const { result } = renderHook(() => useRunDetail(run.id));
       await act(async () => {});
       const options = subscribe.mock.calls[0][2];
       act(() => options?.onError?.(new Event('error')));

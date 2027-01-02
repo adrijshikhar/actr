@@ -1,10 +1,15 @@
 import * as React from 'react';
 import { Plus } from 'lucide-react';
 import { fetchSecrets, isUnauthorizedError, type SecretMetadata } from '@/lib/api';
-import { Banner } from '@/components/ui/banner';
-import { Button } from '@/components/ui/button';
+import { useTopBar } from '@/components/shell/TopBarSlots';
+import { Button, ReloadButton } from '@/components/ui/button';
+import { Card, CardHead } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Note } from '@/components/ui/note';
+import { FloatingButton } from '@/components/ui/phone';
 import { AddSecretDialog } from './secrets/AddSecretDialog';
 import { DeleteSecretDialog } from './secrets/DeleteSecretDialog';
+import { SecretsList } from './secrets/SecretsList';
 import { SecretsTable } from './secrets/SecretsTable';
 import { extractErrorMessage, useOptionalAppContext } from './secrets/helpers';
 
@@ -61,39 +66,13 @@ function useSecretsContextSync(loadData: () => Promise<void>, anyDialogOpen: boo
   }, [setExternalDialogOpen, anyDialogOpen]);
 
   React.useEffect(() => () => { setExternalDialogOpen?.(false); }, [setExternalDialogOpen]);
-
-  return ctx;
-}
-
-function SecretsHeaderRow({
-  count,
-  isPhone,
-  addBtnRef,
-  onAddClick,
-}: {
-  count: number;
-  isPhone: boolean;
-  addBtnRef: React.RefObject<HTMLButtonElement | null>;
-  onAddClick: () => void;
-}) {
-  const countLabel = `${count} ${count === 1 ? 'secret' : 'secrets'}`;
-  return (
-    <div className="flex min-h-8 items-center justify-between gap-4">
-      <h2 className="text-[13px] leading-[20px] font-medium text-actr-heading tabular-nums">
-        {countLabel}
-      </h2>
-      <Button ref={addBtnRef} variant="primary" size={isPhone ? 'phone' : 'default'} onClick={onAddClick}>
-        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Add secret</span>
-      </Button>
-    </div>
-  );
 }
 
 function useSecretsController(initialSecrets: SecretMetadata[]) {
   const [isAddOpen, setIsAddOpen] = React.useState(false);
   const [deleteTargetKey, setDeleteTargetKey] = React.useState<string | null>(null);
-  const addSecretBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  // Wraps the desktop button or the phone's floating button.
+  const addWrapRef = React.useRef<HTMLSpanElement | null>(null);
   const deleteTriggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   const ctx = useOptionalAppContext();
@@ -111,29 +90,68 @@ function useSecretsController(initialSecrets: SecretMetadata[]) {
     await data.loadData();
   };
   const restoreDeleteFocus = (deleted: boolean) => {
-    if (deleted) addSecretBtnRef.current?.focus();
+    if (deleted) addWrapRef.current?.querySelector('button')?.focus();
     else if (deleteTriggerRef.current?.isConnected) deleteTriggerRef.current.focus();
   };
 
   return {
     ...data, isUnauthorized: ctx?.isUnauthorized ?? false, isPhone: ctx?.isPhone ?? false, isAddOpen, setIsAddOpen,
-    deleteTargetKey, setDeleteTargetKey, addSecretBtnRef,
+    deleteTargetKey, setDeleteTargetKey, addWrapRef,
     existingKeys, openAdd, openDelete, notifyMutation, restoreDeleteFocus,
   };
 }
 
+type Controller = ReturnType<typeof useSecretsController>;
+
+function DesktopSecrets({ s }: { s: Controller }) {
+  const count = s.secretsList.length;
+  const tools = (
+    <div className="flex items-center gap-2">
+      <ReloadButton onReload={s.loadData} />
+      <span ref={s.addWrapRef} className="contents">
+        <Button onClick={s.openAdd}>
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          Add secret
+        </Button>
+      </span>
+    </div>
+  );
+  return (
+    <Card className="overflow-hidden p-0 md:p-0">
+      <CardHead title={`${count} ${count === 1 ? 'secret' : 'secrets'}`} right={tools} />
+      {count === 0
+        ? <EmptyState title="No secrets stored" action={<Button variant="secondary" onClick={s.openAdd}>Add secret</Button>} />
+        : <SecretsTable secrets={s.secretsList} onDeleteClick={s.openDelete} />}
+    </Card>
+  );
+}
+
+function PhoneSecrets({ s }: { s: Controller }) {
+  useTopBar({ onReload: s.loadData });
+  return (
+    <div className="pb-[88px]">
+      {s.secretsList.length === 0
+        ? <EmptyState title="No secrets stored" />
+        : <SecretsList secrets={s.secretsList} onDeleteClick={s.openDelete} />}
+      <span ref={s.addWrapRef} className="contents">
+        <FloatingButton label="Add secret" onClick={s.openAdd} />
+      </span>
+    </div>
+  );
+}
+
 export function SecretsView({ secrets: initialSecrets = EMPTY_SECRETS }: SecretsViewProps) {
   const s = useSecretsController(initialSecrets);
+  const Body = s.isPhone ? PhoneSecrets : DesktopSecrets;
 
   return (
     <div className="space-y-4">
-      {s.isUnauthorized ? <span>—</span> : <SecretsHeaderRow count={s.secretsList.length} isPhone={s.isPhone} addBtnRef={s.addSecretBtnRef} onAddClick={s.openAdd} />}
       {s.errorMessage && (
-        <Banner kind="error" action={<Button variant="ghost" onClick={() => s.setErrorMessage(null)}>Dismiss</Button>}>
+        <Note tone="red" action={<Button variant="tertiary" size="small" onClick={() => s.setErrorMessage(null)}>Dismiss</Button>}>
           {s.errorMessage}
-        </Banner>
+        </Note>
       )}
-      {!s.isUnauthorized && <SecretsTable secrets={s.secretsList} isPhone={s.isPhone} onAddClick={s.openAdd} onDeleteClick={s.openDelete} />}
+      {s.isUnauthorized ? <span className="text-gray-900">--</span> : <Body s={s} />}
       <AddSecretDialog
         open={s.isAddOpen}
         existingKeys={s.existingKeys}

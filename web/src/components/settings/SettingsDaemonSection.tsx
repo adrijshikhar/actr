@@ -1,15 +1,11 @@
 import * as React from 'react';
-import { CircleX, Power, RotateCw } from 'lucide-react';
+import { Power, RotateCw } from 'lucide-react';
+import { CancelButton } from '@/components/dialogs/CancelButton';
 import { Button } from '@/components/ui/button';
-import { CommandCopy } from '@/components/ui/controls';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { ActionLink } from '@/components/ui/card';
+import { CommandBox, Dot } from '@/components/ui/controls';
+import { Note } from '@/components/ui/note';
+import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import {
   type RunnerInfo,
   type RunRecord,
@@ -20,7 +16,8 @@ import { daemonFailureMessage, getDaemonFailure, isStoppedServiceState, runDaemo
 import { formatAppVersion } from '@/lib/format';
 import { isRunningStatus } from '@/lib/status';
 import type { ToastItemInput } from '@/lib/toast-queue';
-import { cn } from '@/lib/utils';
+import { Group, Row } from './SettingsRows';
+import { useOptionalAppContext } from './useOptionalAppContext';
 
 export interface SettingsDaemonSectionProps {
   serviceStatus: ServiceStatusResponse | null;
@@ -33,15 +30,18 @@ export interface SettingsDaemonSectionProps {
   setStopModalOpen: (open: boolean) => void;
   isPhone: boolean;
   pushToast: (toast: ToastItemInput) => void;
+  openDaemonLog: () => void;
+  onOpenRunners: () => void;
   onRestartDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
   onRefreshAll?: () => Promise<void>;
-  startErrorMessage?: string | null;
 }
+
+const STOPPED_AFTER_START = 'It started and then stopped';
 
 type LocalAction = 'idle' | 'starting' | 'stopping' | 'restarting';
 
 interface DaemonViewState {
-  dotClass: string;
+  tone: 'green' | 'amber' | 'red' | 'gray';
   label: string;
   caption: string;
   mode: 'running' | 'stopping' | 'terminal' | 'not-installed' | 'stopped' | 'unknown';
@@ -58,10 +58,10 @@ function getDaemonViewState(opts: {
   totalRunners: number;
 }): DaemonViewState {
   if (opts.isStopping) {
-    return { dotClass: 'bg-actr-warn-solid', label: 'Stopping', caption: 'This can take up to 30 seconds.', mode: 'stopping' };
+    return { tone: 'amber', label: 'Stopping', caption: 'This can take up to 30 seconds.', mode: 'stopping' };
   }
   if (opts.isRunningInTerminal) {
-    return { dotClass: 'bg-actr-ok-solid', label: 'Running', caption: 'Stop it there with Ctrl C.', mode: 'terminal' };
+    return { tone: 'green', label: 'Running', caption: 'Stop it there with Ctrl C.', mode: 'terminal' };
   }
   if (opts.isServiceRunning) {
     const jobWord = opts.activeJobs === 1 ? 'job' : 'jobs';
@@ -70,15 +70,13 @@ function getDaemonViewState(opts: {
       opts.totalRunners > 0
         ? `${opts.activeJobs} ${jobWord} running on ${opts.busyRunners} of ${opts.totalRunners} ${runnerWord}`
         : `${opts.activeJobs} ${jobWord} running`;
-    return { dotClass: 'bg-actr-ok-solid', label: 'Running', caption, mode: 'running' };
+    return { tone: 'green', label: 'Running', caption, mode: 'running' };
   }
   if (opts.isUnknown) {
-    return { dotClass: 'bg-actr-muted', label: 'Service status unavailable', caption: '', mode: 'unknown' };
+    return { tone: 'gray', label: 'Service status unavailable', caption: '', mode: 'unknown' };
   }
-  if (opts.isNotInstalled) {
-    return { dotClass: 'bg-actr-err-solid', label: 'Stopped', caption: 'Jobs will not run.', mode: 'not-installed' };
-  }
-  return { dotClass: 'bg-actr-err-solid', label: 'Stopped', caption: 'Jobs will not run.', mode: 'stopped' };
+  const mode = opts.isNotInstalled ? 'not-installed' : 'stopped';
+  return { tone: 'red', label: 'Stopped', caption: 'Jobs will not run.', mode };
 }
 
 function RestartConfirmDialog({
@@ -94,37 +92,29 @@ function RestartConfirmDialog({
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }) {
-  const cancelRef = React.useRef<HTMLButtonElement | null>(null);
-  const trigger = React.useRef<HTMLElement | null>(null);
-  const jobWord = activeJobs === 1 ? 'job' : 'jobs';
-  const focusCancel = (event: Event) => {
-    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    event.preventDefault();
-    cancelRef.current?.focus();
-  };
+  const size = isPhone ? 'large' : 'medium';
   const confirm = () => { onOpenChange(false); onConfirm(); };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent onOpenAutoFocus={focusCancel} onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        trigger.current?.focus();
-      }}>
-        <DialogHeader>
-          <DialogTitle>Restart the daemon?</DialogTitle>
-          <DialogDescription asChild>
-            <div className="space-y-1">
-              <p className="font-semibold text-actr-heading">{activeJobs} running {jobWord} will be interrupted.</p>
-              <p>Live log streams will disconnect.</p>
-            </div>
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button ref={cancelRef} size={isPhone ? "phone" : "default"} variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="danger" size={isPhone ? "phone" : "default"} onClick={confirm}>Restart</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ResponsiveDialog
+      isPhone={isPhone}
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Restart the daemon?"
+      footer={
+        <>
+          <CancelButton size={size} onClick={() => onOpenChange(false)} />
+          <Button variant="error" size={size} onClick={confirm}>Restart</Button>
+        </>
+      }
+    >
+      <div className="copy-14 flex flex-col gap-2 text-gray-900">
+        <p className="font-medium text-gray-1000">
+          {activeJobs} running {activeJobs === 1 ? 'job' : 'jobs'} will be interrupted.
+        </p>
+        <p>Live log streams will disconnect.</p>
+      </div>
+    </ResponsiveDialog>
   );
 }
 
@@ -145,25 +135,28 @@ function DaemonStatusControls({
   onStopClick: () => void;
   onStartClick: () => void;
 }) {
-  const btnSize = isPhone ? 'phone' : 'default';
+  const size = isPhone ? 'large' : 'small';
   if (view.mode === 'terminal' || view.mode === 'unknown') return null;
-  if (view.mode === 'not-installed') return <CommandCopy command="actr service install" />;
+  if (view.mode === 'not-installed') {
+    return <CommandBox command="actr service install" size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
+  }
   if (view.mode === 'stopped') {
     return (
-      <Button variant="primary" size={btnSize} pending={isStarting} pendingLabel="Starting…" onClick={onStartClick}>
-        {hasStartError ? 'Try again' : 'Start daemon'}
+      <Button size={size} className={isPhone ? 'w-full' : undefined} pending={isStarting} pendingLabel="Starting…" onClick={onStartClick}>
+        <Power className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+        <span>{hasStartError ? 'Try again' : 'Start daemon'}</span>
       </Button>
     );
   }
   const disabled = view.mode === 'stopping';
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" size={btnSize} disabled={disabled} onClick={onRestartClick}>
-        <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+    <div className="flex gap-2 [&>*]:flex-1">
+      <Button variant="secondary" size={size} disabled={disabled} onClick={onRestartClick}>
+        <RotateCw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         <span>Restart</span>
       </Button>
-      <Button variant="outline" size={btnSize} disabled={disabled} onClick={onStopClick}>
-        <Power className="h-3.5 w-3.5" aria-hidden="true" />
+      <Button variant="secondary" size={size} disabled={disabled} onClick={onStopClick}>
+        <Power className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         <span>Stop daemon</span>
       </Button>
     </div>
@@ -172,23 +165,19 @@ function DaemonStatusControls({
 
 function useDaemonActions(props: SettingsDaemonSectionProps) {
   const [localAction, setLocalAction] = React.useState<LocalAction>('idle');
-  const [startError, setStartError] = React.useState(props.startErrorMessage ?? null);
+  const [failure, setFailure] = React.useState<DaemonFailure | null>(null);
   const pending = React.useRef(false);
   const visible = React.useRef(false);
   React.useLayoutEffect(() => {
     visible.current = true;
     return () => { visible.current = false; };
   }, []);
-  React.useEffect(() => {
-    if (props.startErrorMessage !== undefined) setStartError(props.startErrorMessage);
-  }, [props.startErrorMessage]);
-
   const run = async (action: Exclude<LocalAction, 'idle'>) => {
     if (pending.current || props.serviceActionPending) return;
     pending.current = true;
     const options = { showFailureInline: () => visible.current };
     setLocalAction(action);
-    setStartError(null);
+    setFailure(null);
     try {
       let failure: DaemonFailure | void = undefined;
       if (action === 'starting') failure = await props.handleStartDaemon(options);
@@ -199,10 +188,10 @@ function useDaemonActions(props: SettingsDaemonSectionProps) {
         await props.onRefreshAll?.();
         props.pushToast({ id: `daemon-restarted-${Date.now()}`, kind: 'success', title: 'Daemon restarted' });
       }
-      if (failure && visible.current) setStartError(daemonFailureMessage(failure));
+      if (failure && visible.current) setFailure(failure);
     } catch (error) {
       const failure = action === 'starting' ? startCommandFailure : getDaemonFailure(error);
-      if (visible.current) setStartError(daemonFailureMessage(failure));
+      if (visible.current) setFailure(failure);
       else props.pushToast({ id: `daemon-error-${Date.now()}`, kind: 'error', ...failure });
     } finally {
       pending.current = false;
@@ -210,42 +199,86 @@ function useDaemonActions(props: SettingsDaemonSectionProps) {
     }
   };
 
-  return { localAction, startError, run };
+  return { localAction, failure, run };
 }
 
-function ConnectedToAndVersion({
-  dashboardOrigin,
-  daemonSocket,
-  versionText,
-}: {
-  dashboardOrigin: string;
-  daemonSocket?: string;
-  versionText: string;
-}) {
+function repositoryLine(view: DaemonViewState, runners: RunnerInfo[]): string {
+  if (view.mode === 'unknown') return '--';
+  if (view.mode === 'stopped' || view.mode === 'not-installed') return 'Not connected';
+  const count = new Set(runners.map((r) => r.repo)).size;
+  return `${count} ${count === 1 ? 'repository' : 'repositories'}`;
+}
+
+function VersionGroup({ version }: { version?: string }) {
+  const app = useOptionalAppContext();
+  const latest = app?.update?.available ? app.update.latest : '';
+  return (
+    <Group title="Version">
+      <Row name={`actr ${formatAppVersion(version).display}`} caption={latest && `v${latest} is available.`}>
+        {latest && <ActionLink label="Updates" onClick={() => app?.openSettings('updates')} />}
+      </Row>
+    </Group>
+  );
+}
+
+function ConnectedToAndVersion({ view, props }: { view: DaemonViewState; props: SettingsDaemonSectionProps }) {
+  const { isPhone, serviceStatus, status } = props;
+  const connected = view.mode === 'running' || view.mode === 'stopping' || view.mode === 'terminal';
+  const box = (command: string) => (
+    <CommandBox command={command} size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />
+  );
   return (
     <>
-      <div className="space-y-2">
-        <h4 className="text-[13px] leading-[20px] font-semibold text-actr-heading">Connected to</h4>
-        <div className="divide-y divide-actr-border rounded-actr border border-actr-border">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <span className="text-[13px] leading-[20px] font-medium text-actr-heading">This dashboard</span>
-            <CommandCopy command={dashboardOrigin} />
-          </div>
-          {daemonSocket && (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              <span className="text-[13px] leading-[20px] font-medium text-actr-heading">Daemon socket</span>
-              <CommandCopy command={daemonSocket} />
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="space-y-2">
-        <h4 className="text-[13px] leading-[20px] font-semibold text-actr-heading">Version</h4>
-        <div className="rounded-actr border border-actr-border px-4 py-3">
-          <span className="text-[13px] leading-[20px] font-medium text-actr-heading">{versionText}</span>
-        </div>
-      </div>
+      <Group title="Connected to">
+        <Row name="GitHub" caption={repositoryLine(view, props.runners)}>
+          {connected && <ActionLink label="Runners" onClick={props.onOpenRunners} />}
+        </Row>
+        <Row name="This dashboard" stack={isPhone}>{box(window.location.origin)}</Row>
+        {serviceStatus?.daemon_socket && (
+          <Row name="Daemon socket" stack={isPhone}>{box(serviceStatus.daemon_socket)}</Row>
+        )}
+      </Group>
+      <VersionGroup version={status?.version} />
     </>
+  );
+}
+
+function StatusGroup({
+  view,
+  failure,
+  isPhone,
+  openDaemonLog,
+  controls,
+}: {
+  view: DaemonViewState;
+  failure: DaemonFailure | null;
+  isPhone: boolean;
+  openDaemonLog: () => void;
+  controls: React.ReactNode;
+}) {
+  // A failed start puts the note where the log row is.
+  const replacesLogRow = failure !== null && (view.mode === 'stopped' || view.mode === 'not-installed');
+  const viewLog = (
+    <Button variant="secondary" size={isPhone ? 'large' : 'small'} onClick={openDaemonLog}>View log</Button>
+  );
+  return (
+    <div className="flex flex-col gap-2">
+      <Group>
+        <Row name={view.label} caption={view.caption} lead={<Dot tone={view.tone} />} stack={isPhone}>
+          {controls}
+        </Row>
+        {!replacesLogRow && (
+          <Row name="Daemon log" caption="What the daemon writes, without the output of jobs.">
+            <ActionLink label="View log" onClick={openDaemonLog} />
+          </Row>
+        )}
+      </Group>
+      {failure && (
+        <Note tone="red" filled action={failure.title === STOPPED_AFTER_START ? viewLog : undefined}>
+          {daemonFailureMessage(failure)}
+        </Note>
+      )}
+    </div>
   );
 }
 
@@ -273,45 +306,23 @@ export function SettingsDaemonSection(props: SettingsDaemonSectionProps) {
   const [restartConfirmOpen, setRestartConfirmOpen] = React.useState(false);
   const actions = useDaemonActions(props);
   const { activeJobs, view } = computeDaemonStatusProps(props, actions.localAction);
-  const dashboardOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const versionText = props.status?.version ? `actr ${formatAppVersion(props.status.version).display}` : 'actr —';
+
+  const controls = view.mode === 'terminal' || view.mode === 'unknown' ? null : (
+    <DaemonStatusControls
+      view={view}
+      isPhone={props.isPhone}
+      isStarting={actions.localAction === 'starting' || (props.serviceActionPending && view.mode === 'stopped')}
+      hasStartError={actions.failure !== null}
+      onRestartClick={() => (activeJobs > 0 ? setRestartConfirmOpen(true) : void actions.run('restarting'))}
+      onStopClick={() => (activeJobs > 0 ? props.setStopModalOpen(true) : void actions.run('stopping'))}
+      onStartClick={() => void actions.run('starting')}
+    />
+  );
 
   return (
-    <section aria-labelledby="settings-daemon-heading" className="space-y-4">
-      <h3 id="settings-daemon-heading" className="text-[15px] leading-[22px] font-semibold text-actr-heading">Daemon</h3>
-      <div className="space-y-2">
-        <div className="rounded-actr border border-actr-border px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[13px] leading-[20px] font-medium text-actr-heading">
-                <span className={cn('h-2 w-2 rounded-full flex-shrink-0', view.dotClass)} aria-hidden="true" />
-                <span>{view.label}</span>
-              </div>
-              <div className="text-[12px] leading-[16px] text-actr-muted-text">{view.caption}</div>
-            </div>
-            <DaemonStatusControls
-              view={view}
-              isPhone={props.isPhone}
-              isStarting={actions.localAction === 'starting' || (props.serviceActionPending && view.mode === 'stopped')}
-              hasStartError={Boolean(actions.startError)}
-              onRestartClick={() => (activeJobs > 0 ? setRestartConfirmOpen(true) : void actions.run('restarting'))}
-              onStopClick={() => (activeJobs > 0 ? props.setStopModalOpen(true) : void actions.run('stopping'))}
-              onStartClick={() => void actions.run('starting')}
-            />
-          </div>
-        </div>
-        {actions.startError && (
-          <p className="flex items-center gap-1.5 text-[12px] leading-[16px] text-actr-err" role="alert">
-            <CircleX className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-            <span>{actions.startError}</span>
-          </p>
-        )}
-      </div>
-      <ConnectedToAndVersion
-        dashboardOrigin={dashboardOrigin}
-        daemonSocket={props.serviceStatus?.daemon_socket}
-        versionText={versionText}
-      />
+    <>
+      <StatusGroup view={view} failure={actions.failure} isPhone={props.isPhone} openDaemonLog={props.openDaemonLog} controls={controls} />
+      <ConnectedToAndVersion view={view} props={props} />
       <RestartConfirmDialog
         open={restartConfirmOpen}
         activeJobs={activeJobs}
@@ -319,6 +330,6 @@ export function SettingsDaemonSection(props: SettingsDaemonSectionProps) {
         onOpenChange={setRestartConfirmOpen}
         onConfirm={() => void actions.run('restarting')}
       />
-    </section>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord, TelemetrySample } from '@/lib/api';
@@ -47,7 +47,8 @@ vi.mock('recharts', () => {
 });
 
 import { AppProvider } from '@/context/AppContext';
-import { ThroughputChart, VitalsAreaChart } from '@/components/charts';
+import { ThroughputChart } from '@/components/charts/ThroughputChart';
+import { CpuMemoryChart } from './CpuMemoryChart';
 import { LogViewer } from '@/components/LogViewer';
 import { RunDetailView } from '@/views/RunDetailView';
 import { jsonRes, makeFailedRun, mockRunDetailFetch } from './runDetailTestFixtures';
@@ -90,15 +91,16 @@ describe('Telemetry chart bug fixes', () => {
     expect(rechartsCalls.composedChartCount).toBe(1);
     expect(rechartsCalls.areaChartCount).toBe(0);
     expect(rechartsCalls.lineDataKeys).toEqual(expect.arrayContaining(['diskWriteRate', 'netRxRate', 'netTxRate']));
+    expect(rechartsCalls.yAxisDomains).toHaveLength(1);
   });
 
-  it('VitalsAreaChart uses run-scoped CPU/RSS without host fallback and scales memory axis to peak RSS', () => {
+  it('CpuMemoryChart uses run-scoped CPU/RSS without host fallback and scales memory axis to peak RSS', () => {
     const mb = 1024 * 1024;
     const samples = [
       makeSample({ step_cpu: 0, step_rss_bytes: 0, host_cpu: 92, host_mem_used: 18 * 1024 * mb }),
       makeSample({ step_cpu: 35.5, step_rss_bytes: 275 * mb, host_cpu: 98, host_mem_used: 20 * 1024 * mb }),
     ];
-    render(<VitalsAreaChart data={samples} />);
+    render(<CpuMemoryChart data={samples} />);
     expect(rechartsCalls.lastVitalsData[0]?.cpu).toBe(0);
     expect(rechartsCalls.lastVitalsData[0]?.memory).toBe(0);
     expect(rechartsCalls.yAxisDomains.find((y) => y.id === 'mem')?.domain).toEqual([0, 512 * mb]);
@@ -140,11 +142,11 @@ describe('LogViewer shortcuts & styling', () => {
     expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeInTheDocument();
   });
 
-  it('highlights failed log lines with errBg row and err 600 text', () => {
+  it('highlights failed log lines red', () => {
     render(<LogViewer logs={['2027-01-01T13:27:26Z FAIL: exit status 1']} />);
     const row = document.getElementById('log-line-0');
-    expect(row?.className).toContain('bg-actr-err-bg');
-    expect(row?.innerHTML).toContain('text-actr-err font-semibold');
+    expect(row?.className).toContain('bg-red-200');
+    expect(row?.innerHTML).toContain('text-red-900');
   });
 });
 
@@ -159,13 +161,16 @@ describe('RunDetailView redesign & interactions', () => {
     vi.stubGlobal('fetch', mockRunDetailFetch(run, logs, [makeSample()]));
 
     render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
-    expect(await screen.findByText('Failed at step 2 of 2 · exit code 1')).toBeInTheDocument();
+    expect(await screen.findByText('Failed at step 2 of 2, exit code 1')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Metrics' }));
     await waitFor(() => expect(screen.getByText('Disk written')).toBeInTheDocument());
     expect(screen.getByText('64.7')).toBeInTheDocument();
-    expect(screen.getByText('275.0')).toBeInTheDocument();
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('275')).toBeInTheDocument();
+    expect(screen.getByText('--')).toBeInTheDocument();
+    expect(screen.getByText('All cores')).toBeInTheDocument();
+    expect(screen.getByText('of 24 GB')).toBeInTheDocument();
+    expect(screen.getAllByText('Whole computer')).toHaveLength(2);
   });
 
   it('bounds phone log rendering and lets users page to earlier lines', async () => {
@@ -196,7 +201,7 @@ describe('RunDetailView redesign & interactions', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
-    expect(await screen.findByText('Log')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Run tests/ })).toBeInTheDocument();
     await waitFor(() => {
       const stepLogCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('step_id=s2'));
       expect(stepLogCalls.length).toBeGreaterThan(0);
@@ -228,7 +233,7 @@ describe('RunDetailView redesign & interactions', () => {
     expect(await screen.findByText('recent line')).toBeInTheDocument();
     const expand = await screen.findByRole('button', { name: 'Load up to 20,000 lines' });
     await user.click(expand);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more logs');
+    expect(await screen.findByText(/Could not load more logs/)).toBeInTheDocument();
     expect(screen.getByText('recent line')).toBeInTheDocument();
     await user.click(expand);
     await waitFor(() => expect(resolveExpansion).toBeDefined());
@@ -282,7 +287,7 @@ describe('RunDetailView redesign & interactions', () => {
       onEvent({ type: 'log', line: 'line 5000' });
     });
     const expand = screen.getByRole('button', { name: 'Load up to 20,000 lines' });
-    expect(screen.getByText(/Showing last 5,000 log lines/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing last 5,000 lines/)).toBeInTheDocument();
     logs.push('line 5000');
     await userEvent.click(expand);
     expect(fetchMock.mock.calls.some(([url]) => url.includes('max_lines=20000'))).toBe(true);
@@ -295,6 +300,39 @@ describe('RunDetailView redesign & interactions', () => {
     vi.stubGlobal('fetch', mockRunDetailFetch(run, [], []));
     render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
     expect(await screen.findByText('Queued')).toBeInTheDocument();
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('--')).toBeInTheDocument();
+  });
+
+  it('shows the details card and opens a failed run on the failed step', async () => {
+    setupBrowserStubs(false);
+    const run = makeFailedRun();
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, ['FAIL: exit status 1'], []));
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    const details = await screen.findByRole('group', { name: 'Run details' });
+    await waitFor(() => expect(details).toHaveTextContent('Duration8m 0s'));
+    expect(details).toHaveTextContent('Repositorytrade-journal');
+    expect(details).toHaveTextContent('Driverdocker');
+    expect(details).toHaveTextContent('Run ID4c10a832');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Run tests/ })).toHaveAttribute('aria-pressed', 'true'));
+    const log = screen.getByRole('region', { name: 'Run log output' });
+    expect(within(log).getByText('Run tests')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /All steps/ }));
+    expect(within(log).queryByText('Run tests')).not.toBeInTheDocument();
+  });
+
+  it('chooses steps in a drawer on the phone', async () => {
+    setupBrowserStubs(true);
+    const user = userEvent.setup();
+    const run = makeFailedRun();
+    const fetchMock = mockRunDetailFetch(run, ['a line'], []);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /Run tests/ }));
+    const drawer = await screen.findByRole('dialog', { name: 'Steps' });
+    expect(within(drawer).getByRole('button', { name: /All steps/ })).toHaveTextContent('8m 0s');
+    await user.click(within(drawer).getByRole('button', { name: /Set up job/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /Set up job/ })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('step_id=s1'))).toBe(true);
   });
 });

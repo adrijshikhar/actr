@@ -33,7 +33,8 @@ describe('SecretsView list and layout', () => {
     renderWithTooltip(<SecretsView />);
     expect(await screen.findByText('1 secret')).toBeInTheDocument();
     expect(screen.getByText('NPM_TOKEN')).toBeInTheDocument();
-    expect(screen.getByText('keychain')).toBeInTheDocument();
+    expect(screen.getByText('macOS Keychain')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete NPM_TOKEN' })).toBeInTheDocument();
     expect(screen.queryByText('Scope')).not.toBeInTheDocument();
     expect(screen.queryByText('Updated')).not.toBeInTheDocument();
@@ -43,7 +44,7 @@ describe('SecretsView list and layout', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonRes({ error: 'unauthorized' }, 401)));
     render(<AppProvider><TooltipProvider><SecretsView secrets={[{ key: 'STALE', provider: 'keychain' }]} /></TooltipProvider></AppProvider>);
     await waitFor(() => expect(screen.queryByText('STALE')).not.toBeInTheDocument());
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('--')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add secret' })).not.toBeInTheDocument();
     expect(screen.queryByText('No secrets stored')).not.toBeInTheDocument();
   });
@@ -59,6 +60,21 @@ describe('SecretsView list and layout', () => {
 
 describe('SecretsView key validation and Replace secret', () => {
   afterEach(() => { vi.restoreAllMocks(); });
+
+  it('keeps Save disabled until both fields are filled', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => jsonRes([])));
+    renderWithTooltip(<SecretsView />);
+    await screen.findByText('0 secrets');
+    await user.click(screen.getAllByRole('button', { name: 'Add secret' })[0]);
+
+    const save = screen.getByRole('button', { name: 'Save secret' });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText(/Key name/), 'API_KEY');
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText(/Secret value/), 'v');
+    expect(save).toBeEnabled();
+  });
 
   it('rejects spaces and equals signs in key name on blur and submit', async () => {
     const user = userEvent.setup();
@@ -198,6 +214,21 @@ describe('SecretsView multi-line secret submission', () => {
 describe('SecretsView Delete dialog and AppShell integration', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
+  it('moves focus to Add secret after a delete', async () => {
+    const user = userEvent.setup();
+    let deleted = false;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') { deleted = true; return jsonRes({ status: 'deleted', key: 'NPM_TOKEN' }); }
+      return jsonRes(deleted ? [] : [{ key: 'NPM_TOKEN', provider: 'keychain' }]);
+    }));
+    renderWithTooltip(<SecretsView />);
+    await user.click(await screen.findByRole('button', { name: 'Delete NPM_TOKEN' }));
+    await user.click(screen.getByRole('button', { name: 'Delete secret' }));
+    await screen.findByText('0 secrets');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getAllByRole('button', { name: 'Add secret' })[0]).toHaveFocus();
+  });
+
   it('focuses Cancel first in Delete secret dialog and restores focus on Escape', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonRes([{ key: 'NPM_TOKEN', provider: 'keychain' }])));
@@ -211,7 +242,7 @@ describe('SecretsView Delete dialog and AppShell integration', () => {
     expect(deleteBtn).toHaveFocus();
   });
 
-  it('pushes success toast via AppContext and refreshes via TopBar Refresh button', async () => {
+  it('pushes success toast via AppContext and refreshes via the card Reload button', async () => {
     const user = userEvent.setup();
     let secretsCalls = 0;
     let saved = false;
@@ -226,7 +257,7 @@ describe('SecretsView Delete dialog and AppShell integration', () => {
     render(<AppProvider><AppShell><SecretsTabHarness /></AppShell></AppProvider>);
     await screen.findByText('0 secrets');
     const callsBefore = secretsCalls;
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
     await waitFor(() => expect(secretsCalls).toBeGreaterThan(callsBefore));
 
     await user.click(screen.getAllByRole('button', { name: 'Add secret' })[0]);

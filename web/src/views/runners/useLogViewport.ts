@@ -1,6 +1,10 @@
 import * as React from 'react';
-import { captureLogAnchor, logLeadingRows, PAGE_SIZE, restoreLogAnchor, shouldLoadLogPage, type LogDirection } from './runnerLogBuffer';
-import type { RunnerLogSession, RunnerLogState } from './runnerLogSession';
+import { captureLogAnchor, logLeadingRows, PAGE_SIZE, restoreLogAnchor, shouldLoadLogPage, type LogDirection, type LogRows } from './logBuffer';
+import type { LogState } from './logSession';
+
+export const ROW_HEIGHT = 32;
+/** Phone rows wrap, so this is only an estimate. */
+export const PHONE_ROW_HEIGHT = 76;
 
 function windowIsVisible() {
   return document.visibilityState !== 'hidden';
@@ -35,30 +39,45 @@ interface ViewportPosition {
   anchor: ReturnType<typeof captureLogAnchor>;
 }
 
-function setViewportPosition(
-  node: HTMLDivElement,
-  state: RunnerLogState,
-  rowHeight: number,
-  position: ViewportPosition
-) {
+const rowsOf = (node: HTMLElement) => [...node.querySelectorAll<HTMLElement>('[data-id]')];
+
+// Rows of unknown height are measured in the page; fixed rows are computed.
+function captureAnchor(node: HTMLElement, state: LogRows, flow: boolean) {
+  if (!flow) return captureLogAnchor(state, node.scrollTop, ROW_HEIGHT);
+  const row = rowsOf(node).find((element) => element.offsetTop + element.offsetHeight > node.scrollTop);
+  return row ? { id: Number(row.dataset.id), offset: node.scrollTop - row.offsetTop } : null;
+}
+
+function restoreAnchor(node: HTMLElement, state: LogRows, anchor: { id: number; offset: number }, flow: boolean) {
+  if (!flow) return restoreLogAnchor(state, anchor, ROW_HEIGHT);
+  const row = rowsOf(node).find((element) => Number(element.dataset.id) >= anchor.id);
+  return row ? row.offsetTop + anchor.offset : node.scrollTop;
+}
+
+function setViewportPosition(node: HTMLElement, state: LogState<{ id: number }>, flow: boolean, position: ViewportPosition) {
   const changed = position.reset !== state.reset;
   if (changed || (position.follow && !state.hasNewer)) {
     node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight);
     if (changed) position.direction = 'older';
   } else if (position.anchor) {
-    node.scrollTop = restoreLogAnchor(state, position.anchor, rowHeight);
+    node.scrollTop = restoreAnchor(node, state, position.anchor, flow);
   }
   position.reset = state.reset;
 }
 
-export function useRunnerLogViewport(
+interface Loader {
+  setViewport: (following: boolean, direction: LogDirection) => void;
+  loadPage: (direction: LogDirection) => void;
+}
+
+export function useLogViewport(
   node: HTMLDivElement | null,
-  state: RunnerLogState,
-  phone: boolean,
-  session: React.RefObject<RunnerLogSession | null>,
+  state: LogState<{ id: number }>,
+  flow: boolean,
+  session: React.RefObject<Loader | null>,
   reload: () => void
 ) {
-  const rowHeight = phone ? 40 : 20;
+  const rowHeight = flow ? PHONE_ROW_HEIGHT : ROW_HEIGHT;
   const [view, setView] = React.useState({ top: 0, height: 0 });
   const p = React.useRef<ViewportPosition>({ top: 0, follow: true, direction: 'older', reset: 0, anchor: null });
 
@@ -68,42 +87,40 @@ export function useRunnerLogViewport(
     if (scroll && top !== p.current.top) p.current.direction = top < p.current.top ? 'older' : 'newer';
     p.current.top = top;
     p.current.follow = !state.hasNewer && scrollHeight - top - height <= 2;
-    p.current.anchor = captureLogAnchor(state, top, rowHeight);
+    p.current.anchor = captureAnchor(node, state, flow);
     setView((old) => old.top === top && old.height === height ? old : { top, height });
     session.current?.setViewport(p.current.follow, p.current.direction);
-    if (height > 0 && shouldLoadLogPage(state, p.current.direction, top, height, rowHeight)) {
-      void session.current?.loadPage(p.current.direction);
+    const index = flow ? state.entries.findIndex((entry) => entry.id === p.current.anchor?.id) : -1;
+    const virtualTop = flow ? (logLeadingRows(state) + Math.max(0, index)) * rowHeight : top;
+    if (height > 0 && shouldLoadLogPage(state, p.current.direction, virtualTop, height, rowHeight)) {
+      session.current?.loadPage(p.current.direction);
     }
-  }, [node, rowHeight, session, state]);
+  }, [node, rowHeight, flow, session, state]);
 
   React.useLayoutEffect(() => {
     if (!node) return;
-    setViewportPosition(node, state, rowHeight, p.current);
+    setViewportPosition(node, state, flow, p.current);
     measure(false);
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      setViewportPosition(node, state, rowHeight, p.current);
+      setViewportPosition(node, state, flow, p.current);
       measure(false);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [node, measure, rowHeight, state]);
+  }, [node, measure, flow, state]);
 
   const jumpToNewest = () => {
     if (!node) return;
-    if (state.hasNewer) {
-      node.focus({ preventScroll: true });
-      reload();
-      return;
-    }
+    node.focus({ preventScroll: true });
+    if (state.hasNewer) return reload();
     node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight);
     measure(true);
-    node.focus({ preventScroll: true });
   };
 
   const total = state.entries.length ? logLeadingRows(state) + state.entries.length + (state.hasNewer ? PAGE_SIZE : 0) : 0;
   return {
-    rows: { rowHeight, ...visibleLogWindow(total, view.top, view.height, rowHeight) },
+    window: visibleLogWindow(total, view.top, view.height, rowHeight),
     skeletonCount: Math.ceil((view.height || 200) / rowHeight),
     onScroll: () => measure(true),
     jumpToNewest,

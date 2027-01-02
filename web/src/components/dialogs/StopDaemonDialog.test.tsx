@@ -21,12 +21,12 @@ describe('shouldConfirmStop', () => {
 describe('StopDaemonDialog copy and initial focus', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('shows singular and plural running job text and focuses Cancel first', () => {
+  it('shows singular and plural running job text and focuses Cancel first', async () => {
     const { rerender } = render(<StopDaemonDialog open onOpenChange={vi.fn()} activeJobs={1} />);
     expect(screen.getByText('Stop the daemon?')).toBeInTheDocument();
     expect(screen.getByText('1 running job will be interrupted.')).toBeInTheDocument();
     expect(screen.getByText('Live log streams will disconnect.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
 
     rerender(<StopDaemonDialog open onOpenChange={vi.fn()} activeJobs={3} />);
     expect(screen.getByText('3 running jobs will be interrupted.')).toBeInTheDocument();
@@ -100,5 +100,13 @@ describe('StopDaemonDialog error handling', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not stop daemon.');
     expect(screen.getByRole('button', { name: 'Stop daemon' })).not.toBeDisabled();
+  });
+});
+
+describe('StopDaemonDialog phone drawer', () => {
+  it('uses a drawer and focuses Cancel', async () => {
+    render(<StopDaemonDialog open isPhone onOpenChange={vi.fn()} activeJobs={2} />);
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-form', 'drawer');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
   });
 });

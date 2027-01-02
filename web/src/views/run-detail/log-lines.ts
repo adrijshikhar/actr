@@ -9,9 +9,9 @@ export interface AnsiSegment {
 export type LogLineKind = 'normal' | 'group' | 'success' | 'error';
 
 export interface ParsedLogLine {
-  timestampDesktop: string | null;
-  timestampPhone: string | null;
+  time: string | null;
   kind: LogLineKind;
+  mark?: 'group' | 'check';
   segments: AnsiSegment[];
   plainMessage: string;
 }
@@ -19,35 +19,23 @@ export interface ParsedLogLine {
 const ANSI_REGEX = /(?:\u001b|\\033|\\e)\[([0-9;]*)([a-zA-Z])/g;
 const LEADING_TS_REGEX = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))(?: |\t|$)/;
 
-const ANSI_FG_MAP: Record<number, string> = {
-  30: 'var(--actr-muted-text)',
-  31: 'var(--actr-err)',
-  32: 'var(--actr-ok)',
-  33: 'var(--actr-warn)',
-  34: 'var(--actr-accent-text)',
-  35: 'var(--actr-chart-net)',
-  36: 'var(--actr-accent-text)',
-  37: 'var(--actr-fg)',
-  90: 'var(--actr-chart-axis)',
-  91: 'var(--actr-err)',
-  92: 'var(--actr-ok)',
-  93: 'var(--actr-warn)',
-  94: 'var(--actr-accent-text)',
-  95: 'var(--actr-chart-net)',
-  96: 'var(--actr-accent-text)',
-  97: 'var(--actr-heading)',
+const ANSI_FG_TOKENS: Record<number, string> = {
+  30: 'gray-900', 31: 'red-900', 32: 'green-900', 33: 'amber-900',
+  34: 'blue-900', 35: 'purple-900', 36: 'blue-900', 37: 'gray-1000',
+  90: 'gray-900', 91: 'red-900', 92: 'green-900', 93: 'amber-900',
+  94: 'blue-900', 95: 'purple-900', 96: 'blue-900', 97: 'gray-1000',
 };
 
-const ANSI_BG_MAP: Record<number, string> = {
-  40: 'var(--actr-secondary)',
-  41: 'var(--actr-err-bg)',
-  42: 'var(--actr-ok-bg)',
-  43: 'var(--actr-warn-bg)',
-  44: 'var(--actr-selection)',
-  45: 'var(--actr-secondary)',
-  46: 'var(--actr-selection)',
-  47: 'var(--actr-muted)',
+const ANSI_BG_TOKENS: Record<number, string> = {
+  40: 'gray-100', 41: 'red-200', 42: 'green-200', 43: 'amber-200',
+  44: 'blue-200', 45: 'purple-200', 46: 'blue-200', 47: 'gray-200',
 };
+
+const toVars = (tokens: Record<number, string>): Record<number, string> =>
+  Object.fromEntries(Object.entries(tokens).map(([code, token]) => [code, `var(--ds-${token})`]));
+
+const ANSI_FG_MAP = toVars(ANSI_FG_TOKENS);
+const ANSI_BG_MAP = toVars(ANSI_BG_TOKENS);
 
 export function stripAnsi(str: string): string {
   return str.replace(/\r/g, '').replace(ANSI_REGEX, '');
@@ -69,7 +57,7 @@ function parseSgrCodes(paramStr: string): number[] {
 function ansi256ToColor(code: number): string | undefined {
   if (!isValidByte(code)) return undefined;
   if (code < 16) {
-    return ANSI_FG_MAP[code < 8 ? 30 + code : 90 + (code - 8)] || 'var(--actr-fg)';
+    return ANSI_FG_MAP[code < 8 ? 30 + code : 90 + (code - 8)] || 'var(--ds-gray-1000)';
   }
   if (code <= 231) {
     const idx = code - 16;
@@ -203,25 +191,6 @@ export function parseAnsiLine(rawLine: string): AnsiSegment[] {
   return segments.length > 0 ? segments : [{ text: '' }];
 }
 
-export function formatLogTimestamp(iso: string, mode: LogTimeMode): { desktop: string; phone: string } {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return { desktop: iso, phone: iso };
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const phone = formatClockTime(date, mode);
-  if (mode === 'utc') {
-    const y = date.getUTCFullYear();
-    const m = pad(date.getUTCMonth() + 1);
-    const d = pad(date.getUTCDate());
-    return { desktop: `${y}-${m}-${d}T${phone}Z`, phone };
-  }
-  const y = date.getFullYear();
-  const m = pad(date.getMonth() + 1);
-  const d = pad(date.getDate());
-  return { desktop: `${y}-${m}-${d} ${phone}`, phone };
-}
-
 function stripLeadingTimestampFromRaw(rawLine: string, tsLength: number): string {
   const regex = new RegExp(ANSI_REGEX.source, 'g');
   let plainSeen = 0;
@@ -253,6 +222,23 @@ export function isErrorLogText(cleanMessage: string, rawLine: string, prevWasFai
   return false;
 }
 
+export function isEndGroupLine(rawLine: string): boolean {
+  return /^\s*##\[endgroup\]/.test(stripAnsi(rawLine).replace(LEADING_TS_REGEX, ''));
+}
+
+// The group prefix and the log's own check mark move into the mark column.
+function lineMark(message: string): { mark: 'group' | 'check'; prefix: RegExp } | null {
+  if (/^\s*##\[group\]/.test(message)) return { mark: 'group', prefix: /##\[group\]()/ };
+  if (/^\s*✓/.test(message)) return { mark: 'check', prefix: /✓((?:\u001b\[[0-9;]*m)*)\s*/ };
+  return null;
+}
+
+function lineKind(message: string, rawLine: string, prevWasFailHeader: boolean): LogLineKind {
+  if (isErrorLogText(message, rawLine, prevWasFailHeader)) return 'error';
+  if (/^\s*##\[group\]/.test(message)) return 'group';
+  return /^\s*(?:✓|---\s*PASS:)/.test(message) ? 'success' : 'normal';
+}
+
 export function parseLogLine(
   rawLine: string,
   mode: LogTimeMode,
@@ -261,33 +247,15 @@ export function parseLogLine(
   const normalizedRaw = rawLine.replace(/\r/g, '');
   const clean = stripAnsi(normalizedRaw);
   const tsMatch = clean.match(LEADING_TS_REGEX);
-  let timestampDesktop: string | null = null;
-  let timestampPhone: string | null = null;
-  let messageRaw = normalizedRaw;
-  let plainMessage = clean;
-
-  if (tsMatch) {
-    const formatted = formatLogTimestamp(tsMatch[1], mode);
-    timestampDesktop = formatted.desktop;
-    timestampPhone = formatted.phone;
-    plainMessage = clean.slice(tsMatch[0].length);
-    messageRaw = stripLeadingTimestampFromRaw(normalizedRaw, tsMatch[1].length);
-  }
-
-  let kind: LogLineKind = 'normal';
-  if (isErrorLogText(plainMessage, normalizedRaw, prevWasFailHeader)) {
-    kind = 'error';
-  } else if (/^\s*##\[(?:group|endgroup)\]/.test(plainMessage)) {
-    kind = 'group';
-  } else if (/^\s*(?:✓|---\s*PASS:)/.test(plainMessage)) {
-    kind = 'success';
-  }
+  const message = tsMatch ? clean.slice(tsMatch[0].length) : clean;
+  const messageRaw = tsMatch ? stripLeadingTimestampFromRaw(normalizedRaw, tsMatch[1].length) : normalizedRaw;
+  const marked = lineMark(message);
 
   return {
-    timestampDesktop,
-    timestampPhone,
-    kind,
-    segments: parseAnsiLine(messageRaw),
-    plainMessage,
+    time: tsMatch ? formatClockTime(tsMatch[1], mode) : null,
+    kind: lineKind(message, normalizedRaw, prevWasFailHeader),
+    mark: marked?.mark,
+    segments: parseAnsiLine(marked ? messageRaw.replace(marked.prefix, '$1') : messageRaw),
+    plainMessage: marked ? message.replace(marked.prefix, '$1') : message,
   };
 }

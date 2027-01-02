@@ -1,14 +1,9 @@
 import * as React from 'react';
 import { deleteSecret } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Note } from '@/components/ui/note';
+import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
+import { cn } from '@/lib/utils';
 import { extractErrorMessage } from './helpers';
 
 export interface DeleteSecretDialogProps {
@@ -17,24 +12,6 @@ export interface DeleteSecretDialogProps {
   onClose: () => void;
   onDeleted: (key: string) => Promise<void> | void;
   onRestoreFocus: (deleted: boolean) => void;
-}
-
-function DeleteSecretBody({ targetKey }: { targetKey: string | null }) {
-  return (
-    <DialogHeader>
-      <DialogTitle>Delete secret</DialogTitle>
-      <DialogDescription asChild>
-        <div className="space-y-1.5 pt-1">
-          <div className="font-mono text-[13px] leading-[20px] font-semibold text-actr-heading">
-            {targetKey}
-          </div>
-          <p className="text-[13px] leading-[20px] text-actr-muted-text">
-            It will be deleted for good. Runs that use it may fail.
-          </p>
-        </div>
-      </DialogDescription>
-    </DialogHeader>
-  );
 }
 
 function useDeleteSecretAction(
@@ -70,41 +47,52 @@ function useDeleteSecretAction(
   return { wasDeletedRef, deleting, deleteError, confirmDelete };
 }
 
-export function DeleteSecretDialog({
-  targetKey,
-  isPhone,
-  onClose,
-  onDeleted,
-  onRestoreFocus,
-}: DeleteSecretDialogProps) {
-  const cancelBtnRef = React.useRef<HTMLButtonElement | null>(null);
-  const { wasDeletedRef, deleting, deleteError, confirmDelete } = useDeleteSecretAction(
-    targetKey,
-    onDeleted,
-    onClose
-  );
-  const size = isPhone ? 'phone' : 'default';
+/** Gives the focus back after the dialog closed: the row's button, or Add secret once the row is gone. */
+function useRestoreFocus(
+  open: boolean,
+  wasDeletedRef: React.RefObject<boolean>,
+  onRestoreFocus: (deleted: boolean) => void
+) {
+  const wasOpen = React.useRef(open);
+  React.useEffect(() => {
+    if (wasOpen.current && !open) onRestoreFocus(wasDeletedRef.current ?? false);
+    wasOpen.current = open;
+  }, [open, wasDeletedRef, onRestoreFocus]);
+}
+
+export function DeleteSecretDialog({ targetKey, isPhone, onClose, onDeleted, onRestoreFocus }: DeleteSecretDialogProps) {
+  const { wasDeletedRef, deleting, deleteError, confirmDelete } = useDeleteSecretAction(targetKey, onDeleted, onClose);
+  useRestoreFocus(Boolean(targetKey), wasDeletedRef, onRestoreFocus);
+  // The text stays while the dialog fades out.
+  const shownKey = React.useRef(targetKey);
+  if (targetKey) shownKey.current = targetKey;
   const handleOpenChange = (open: boolean) => { if (!open && !deleting) onClose(); };
+  const size = isPhone ? 'large' : 'medium';
 
   return (
-    <Dialog open={Boolean(targetKey)} onOpenChange={handleOpenChange}>
-      <DialogContent
-        onOpenAutoFocus={(e) => { e.preventDefault(); cancelBtnRef.current?.focus(); }}
-        onCloseAutoFocus={(e) => { e.preventDefault(); onRestoreFocus(wasDeletedRef.current); }}
-        onEscapeKeyDown={(e) => { if (deleting) e.preventDefault(); }}
-        onPointerDownOutside={(e) => { if (deleting) e.preventDefault(); }}
-      >
-        <DeleteSecretBody targetKey={targetKey} />
-        {deleteError && <p role="alert" className="text-[12px] leading-[16px] text-actr-err">{deleteError}</p>}
-        <DialogFooter>
-          <Button ref={cancelBtnRef} type="button" variant="outline" size={size} disabled={deleting} onClick={() => handleOpenChange(false)}>
+    <ResponsiveDialog
+      isPhone={isPhone}
+      open={Boolean(targetKey)}
+      onOpenChange={handleOpenChange}
+      title="Delete secret"
+      footer={
+        <>
+          <Button autoFocus variant="secondary" size={size} disabled={deleting} onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="button" variant="danger" size={size} pending={deleting} pendingLabel="Deleting…" onClick={() => void confirmDelete()}>
+          <Button variant="error" size={size} pending={deleting} pendingLabel="Deleting…" onClick={() => void confirmDelete()}>
             Delete secret
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2">
+        <div className="label-14-mono break-all font-medium">{shownKey.current}</div>
+        <p className={cn('text-gray-900', isPhone ? 'copy-16' : 'copy-14')}>
+          It will be deleted for good. Runs that use it may fail.
+        </p>
+      </div>
+      {deleteError && <Note tone="red">{deleteError}</Note>}
+    </ResponsiveDialog>
   );
 }

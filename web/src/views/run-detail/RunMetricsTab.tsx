@@ -1,7 +1,8 @@
 import type { RunRecord, TelemetrySample } from '@/lib/api';
-import type { LogTimeMode } from '@/lib/format';
+import { formatBytes, type LogTimeMode } from '@/lib/format';
 import { MetricCard } from '@/components/ui/card';
-import { ThroughputChart, VitalsAreaChart } from '@/components/charts';
+import { ThroughputChart } from '@/components/charts/ThroughputChart';
+import { CpuMemoryChart } from './CpuMemoryChart';
 import {
   computeDiskWritten,
   computeNetworkIo,
@@ -17,36 +18,41 @@ export interface RunMetricsTabProps {
   isPhone: boolean;
   logTimes: LogTimeMode;
   cpuCores?: number;
+  hostMemTotal?: number;
 }
 
-function RunSummaryCards({ run, metrics, cpuCores }: { run: RunRecord | null; metrics: TelemetrySample[]; cpuCores?: number }) {
+function RunSummaryCards({ run, metrics, isPhone, cpuCores, hostMemTotal }: Omit<RunMetricsTabProps, 'logTimes'>) {
   const peakCpu = computePeakCpu(run, metrics, cpuCores);
-  const rssParts = formatMetricBytesParts(computePeakRss(run, metrics));
-  const isDocker = run?.driver?.toLowerCase() === 'docker';
-  const diskParts = isDocker ? { figure: '—' } : formatMetricBytesParts(computeDiskWritten(run, metrics));
-  const netParts = formatMetricBytesParts(computeNetworkIo(run, metrics));
-
+  const rss = formatMetricBytesParts(computePeakRss(run, metrics));
+  const disk = formatMetricBytesParts(computeDiskWritten(run, metrics));
+  const net = formatMetricBytesParts(computeNetworkIo(run, metrics));
+  const total = metrics[metrics.length - 1]?.host_mem_total || hostMemTotal;
+  const cards = [
+    { title: 'Peak CPU', figure: peakCpu !== null ? peakCpu.toFixed(1) : '--', unit: peakCpu !== null ? '%' : undefined, caption: 'All cores' },
+    { title: 'Peak memory', ...rss, caption: total ? `of ${formatBytes(total, 0)}` : undefined },
+    { title: 'Disk written', ...disk, caption: 'Whole computer' },
+    { title: 'Network', ...net, caption: 'Whole computer' },
+  ];
   return (
-    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
-      <MetricCard size="small" title="Peak CPU" figure={peakCpu !== null ? peakCpu.toFixed(1) : '—'} unit={peakCpu !== null ? '%' : undefined} />
-      <MetricCard size="small" title="Peak memory" figure={rssParts.figure} unit={rssParts.unit} />
-      <MetricCard size="small" title="Disk written" figure={diskParts.figure} unit={diskParts.unit} caption={isDocker ? undefined : 'Whole computer, during this run'} />
-      <MetricCard size="small" title="Network" figure={netParts.figure} unit={netParts.unit} caption="Whole computer, during this run" />
+    <div className={isPhone ? 'grid grid-cols-2 gap-3' : 'grid flex-none grid-cols-2 gap-4 xl:grid-cols-4'}>
+      {cards.map((card) => <MetricCard key={card.title} size={isPhone ? 'phone' : 'small'} {...card} />)}
     </div>
   );
 }
 
-export function RunMetricsTab({ run, metrics, isPhone, cpuCores: statusCores }: RunMetricsTabProps) {
-  const cpuCores = extractCpuCoreCount(run, metrics) ?? statusCores;
-  const chartHeight = isPhone ? 280 : 504;
+export function RunMetricsTab({ run, metrics, isPhone, logTimes, cpuCores, hostMemTotal }: RunMetricsTabProps) {
+  const cores = extractCpuCoreCount(run, metrics) ?? cpuCores;
+  const cards = <RunSummaryCards run={run} metrics={metrics} isPhone={isPhone} cpuCores={cores} hostMemTotal={hostMemTotal} />;
+  const cpu = <CpuMemoryChart data={metrics} cpuCores={cores} logTimes={logTimes} isPhone={isPhone} />;
 
+  if (isPhone) return <div className="flex flex-col gap-4 p-4">{cards}{cpu}</div>;
   return (
-    <div className="space-y-4">
-      <RunSummaryCards run={run} metrics={metrics} cpuCores={cpuCores} />
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <VitalsAreaChart data={metrics} height={chartHeight} title="CPU and memory" cpuCores={cpuCores} logTimes={'local'} />
-        <ThroughputChart data={metrics} height={chartHeight} title="Disk and network" logTimes={'local'} />
+    <>
+      {cards}
+      <div className="grid flex-1 auto-rows-fr gap-4">
+        {cpu}
+        <ThroughputChart data={metrics} logTimes={logTimes} />
       </div>
-    </div>
+    </>
   );
 }

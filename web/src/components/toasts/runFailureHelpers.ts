@@ -8,7 +8,7 @@ function getRunLabel(run: RunRecord): string {
 }
 
 function getRepoLabel(run: RunRecord): string {
-  return run.repo_alias || run.repo || '—';
+  return run.repo_alias || run.repo || '--';
 }
 
 function formatTitleList(runs: RunRecord[]): string {
@@ -23,21 +23,27 @@ function hasInterruptedRun(runs: RunRecord[]): boolean {
   return runs.some((run) => normalizeStatus(run.status) === 'interrupted');
 }
 
+function describeRun(run: RunRecord): { title: string; body: string } {
+  const verb = normalizeStatus(run.status) === 'interrupted' ? 'was interrupted' : 'failed';
+  const duration = formatDuration(run.duration_sec, { allowZero: true });
+  const repo = getRepoLabel(run);
+  return {
+    title: `${getRunLabel(run)} ${verb}`,
+    body: duration === '--' ? repo : `${repo}, after ${duration}`,
+  };
+}
+
 export function buildSingleRunFailureToast(
   run: RunRecord,
   onViewRun: (runId: string) => void
 ): ToastItemInput {
-  const label = getRunLabel(run);
-  const repo = getRepoLabel(run);
-  const verb = normalizeStatus(run.status) === 'interrupted' ? 'was interrupted' : 'failed';
-  const duration = formatDuration(run.duration_sec, { allowZero: true });
-  const description = duration !== '—' ? `${repo}, after ${duration}` : repo;
+  const { title, body } = describeRun(run);
 
   return {
     id: `run-failed-${run.id}`,
     kind: 'error',
-    title: `${label} ${verb}`,
-    description,
+    title,
+    description: body,
     action: {
       label: 'View run',
       arrow: true,
@@ -67,16 +73,7 @@ export function buildMultiRunFailureToast(
 }
 
 export function buildFailureNotificationPayload(runs: RunRecord[]): { title: string; body: string } {
-  if (runs.length === 1) {
-    const run = runs[0];
-    const verb = normalizeStatus(run.status) === 'interrupted' ? 'was interrupted' : 'failed';
-    const duration = formatDuration(run.duration_sec, { allowZero: true });
-    const repo = getRepoLabel(run);
-    return {
-      title: `${getRunLabel(run)} ${verb}`,
-      body: duration !== '—' ? `${repo}, after ${duration}` : repo,
-    };
-  }
+  if (runs.length === 1) return describeRun(runs[0]);
   const verb = hasInterruptedRun(runs) ? 'failed or were interrupted' : 'failed';
   return {
     title: `${runs.length} runs ${verb}`,

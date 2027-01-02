@@ -170,7 +170,7 @@ describe('HistoryView filters and Clear filters', () => {
 describe('HistoryView keyboard navigation and queued duration', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('opens run detail on Enter key and renders em dash for queued duration', async () => {
+  it('opens run detail on Enter key and renders two hyphens for queued duration', async () => {
     const onSelectRun = vi.fn();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ runs: [makeRun(1, { id: 'queued-123456', status: 'queued', duration_sec: 0, driver: '' })], total: 1, limit: 75, offset: 0 }), { status: 200 })
@@ -178,8 +178,8 @@ describe('HistoryView keyboard navigation and queued duration', () => {
     renderHistory(onSelectRun);
     const row = await screen.findByRole('row', { name: /Workflow 1\b/i });
     const cells = within(row).getAllByRole('cell');
-    expect(cells[4]).toHaveTextContent('—');
-    expect(cells[5]).toHaveTextContent('—');
+    expect(cells[4]).toHaveTextContent('--');
+    expect(cells[5]).toHaveTextContent('--');
     row.focus();
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(onSelectRun).toHaveBeenCalledWith('queued-123456');

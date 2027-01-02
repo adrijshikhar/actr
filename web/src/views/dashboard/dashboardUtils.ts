@@ -1,4 +1,5 @@
 import type { RunRecord, RunnerInfo, ServiceStatusResponse, StatusResponse } from '@/lib/api';
+import { formatBytes } from '@/lib/format';
 import { calculateSlotSummary, type SlotSummary } from '@/lib/slots';
 import { isRunningStatus } from '@/lib/status';
 
@@ -57,5 +58,42 @@ export function deriveDashboardState(params: {
     totalRunsCount: resolvedTotal,
     hasRunners,
     isFirstStart,
+  };
+}
+
+/** The four counts of desktop and phone; null shows as `--`. */
+export interface DashboardCounts {
+  active: number | null;
+  failed: number | null;
+  runners: number | null;
+  total: number | null;
+}
+
+export function deriveCounts(
+  derived: DashboardDerivedState,
+  failed: number | undefined,
+  hasData: boolean
+): DashboardCounts {
+  if (!hasData) return { active: null, failed: null, runners: null, total: null };
+  return {
+    active: derived.daemonRunning ? derived.activeJobsCount : null,
+    failed: failed ?? null,
+    runners: derived.runnerCount,
+    total: derived.totalRunsCount,
+  };
+}
+
+export function cpuPercent(status: StatusResponse | null): number | null {
+  const cpu = status?.host_cpu;
+  return typeof cpu === 'number' && Number.isFinite(cpu) ? Math.max(0, Math.min(100, cpu)) : null;
+}
+
+export function memoryUse(status: StatusResponse | null) {
+  if (!status || !Number.isFinite(status.host_mem_total) || status.host_mem_total <= 0) return null;
+  const used = splitValueUnit(formatBytes(status.host_mem_used));
+  return {
+    ...used,
+    total: formatBytes(status.host_mem_total),
+    percent: Math.min(100, Math.round((status.host_mem_used / status.host_mem_total) * 100)),
   };
 }

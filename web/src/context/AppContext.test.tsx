@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StopDaemonDialog } from '@/components/dialogs/StopDaemonDialog';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import { AppShell } from '@/components/shell/AppShell';
+import { DaemonLogView } from '@/views/DaemonLogView';
 import { AppProvider, useAppContext } from './AppContext';
 
 function jsonRes(body: unknown, status = 200) {
@@ -51,7 +52,7 @@ describe('AppContext decoupling', () => {
 describe('AppContext service start daemon.log fallback', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('reports ~/.actr/daemon.log error when start succeeds but service stays stopped', async () => {
+  it('offers the daemon log when start succeeds but service stays stopped', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
       if (url === '/api/service/start') return jsonRes({ status: 'started' });
@@ -61,11 +62,22 @@ describe('AppContext service start daemon.log fallback', () => {
       }
       return url.startsWith('/api/runs') ? jsonRes({ runs: [], total: 0, limit: 25, offset: 0 }) : jsonRes([]);
     }));
-    render(<AppProvider><AppShell><StartProbe /></AppShell></AppProvider>);
+    render(
+      <AppProvider>
+        <AppShell slots={{ renderDaemonLog: () => <DaemonLogView /> }}><StartProbe /></AppShell>
+      </AppProvider>
+    );
     await screen.findByText('Daemon stopped');
     await user.click(screen.getByRole('button', { name: 'Trigger start' }));
     expect(await screen.findByText('It started and then stopped')).toBeInTheDocument();
-    expect(screen.getByText('The cause is in ~/.actr/daemon.log')).toBeInTheDocument();
+    expect(screen.getByText('The daemon log shows the cause.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+
+    // Radix opens the toast area for the pointer one render after the toast; the browser has pointer-events-auto, jsdom no CSS.
+    await waitFor(() => user.click(screen.getByRole('button', { name: 'View log' })));
+    expect(screen.getByRole('dialog', { name: 'Daemon log' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Daemon log' })).not.toBeInTheDocument();
   });
 });
 
@@ -119,7 +131,7 @@ describe('daemon action lifetime', () => {
     render(<AppProvider><AppShell slots={{ renderSettingsDialog: () => <SettingsDialog /> }}><div /></AppShell></AppProvider>);
     await screen.findByText('Daemon running');
     await user.click(screen.getByRole('button', { name: 'Settings' }));
-    await user.click(screen.getByRole('button', { name: /^Daemon$/ }));
+    await user.click(screen.getByRole('tab', { name: /^Daemon$/ }));
     await user.click(screen.getByRole('button', { name: 'Restart' }));
     return { user, finishStop, start };
   }
@@ -134,7 +146,7 @@ describe('daemon action lifetime', () => {
 
   it('shows restart failure as a toast after leaving the Daemon section', async () => {
     const { user, finishStop, start } = await beginRestart(true);
-    await user.click(screen.getByRole('button', { name: /^General$/ }));
+    await user.click(screen.getByRole('tab', { name: /^General$/ }));
     finishStop();
     await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole('button', { name: 'Close settings' }));

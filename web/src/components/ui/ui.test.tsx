@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccessTokenBanner } from './banner';
-import { CommandCopy, SegmentedControl } from './controls';
+import { CommandBox, Switch } from './controls';
 import { Pager } from './pager';
 import { SlotsRing } from './SlotGauge';
 import { StatusIcon } from './status-icon';
@@ -15,13 +15,13 @@ describe('UI display components', () => {
     expect(screen.getByRole('img', { name: 'Failed' })).toBeInTheDocument();
   });
 
-  it('SlotsRing renders used/max only, no percent, and em dash for unknown or negative', () => {
-    const { rerender } = render(<SlotsRing used={3} max={8} size={104} />);
+  it('SlotsRing renders used/max only, no percent, and two hyphens for unknown or negative', () => {
+    const { rerender } = render(<SlotsRing used={3} max={8} />);
     expect(screen.getByText('3/8')).toBeInTheDocument();
     expect(screen.queryByText(/%/)).not.toBeInTheDocument();
 
     rerender(<SlotsRing used={-1} max={8} />);
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('--')).toBeInTheDocument();
   });
 
   it('AccessTokenBanner uses dynamic browser location rather than hardcoded loopback', () => {
@@ -48,7 +48,7 @@ describe('UI interactive controls', () => {
     vi.useRealTimers();
   });
 
-  it('SegmentedControl supports roving tabindex and Arrow/Home/End keyboard navigation', async () => {
+  it('Switch supports roving tabindex and Arrow/Home/End keyboard navigation', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const opts = [
@@ -56,7 +56,7 @@ describe('UI interactive controls', () => {
       { value: 'dark', label: 'Dark' },
       { value: 'system', label: 'System' },
     ];
-    render(<SegmentedControl value="light" options={opts} onValueChange={onChange} aria-label="Theme" />);
+    render(<Switch value="light" options={opts} onValueChange={onChange} aria-label="Theme" />);
     const lightBtn = screen.getByRole('radio', { name: 'Light' });
     expect(lightBtn).toHaveAttribute('tabindex', '0');
     expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('tabindex', '-1');
@@ -89,10 +89,10 @@ describe('UI clipboard and toast timing', () => {
     vi.useRealTimers();
   });
 
-  it('CommandCopy writes to clipboard and shows check feedback', async () => {
+  it('CommandBox writes to clipboard and shows check feedback', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    render(<CommandCopy command="actr register" />);
+    render(<CommandBox command="actr register" />);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Copy command actr register' }));
     });

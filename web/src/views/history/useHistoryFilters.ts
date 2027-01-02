@@ -1,0 +1,58 @@
+import * as React from 'react';
+import type { AppContextValue } from '@/context/AppContext';
+import type { HistoryFilters } from './historyBuffer';
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = React.useState(value);
+  React.useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/** Status comes preset when the Dashboard opens History. */
+function useStatusFilter(ctx: AppContextValue | null) {
+  const pendingStatus = ctx?.historyInitialStatus;
+  const pendingEndedSince = ctx?.historyInitialEndedSince ?? undefined;
+  const openHistoryWithStatus = ctx?.openHistoryWithStatus;
+  const [filter, setFilter] = React.useState({ status: pendingStatus || 'all', endedSince: pendingEndedSince });
+  React.useEffect(() => {
+    if (!pendingStatus) return;
+    setFilter({ status: pendingStatus, endedSince: pendingEndedSince });
+    openHistoryWithStatus?.(null);
+  }, [pendingStatus, pendingEndedSince, openHistoryWithStatus]);
+  return [filter, setFilter] as const;
+}
+
+export function useHistoryFilters(ctx: AppContextValue | null) {
+  const [search, setSearch] = React.useState('');
+  const debounced = useDebouncedValue(search, 250);
+  // Set by Clear filters, which must not wait for the debounce.
+  const [immediate, setImmediate] = React.useState<string | null>(null);
+  const [{ status, endedSince }, setStatusFilter] = useStatusFilter(ctx);
+  const [repo, setRepo] = React.useState('');
+  const q = immediate ?? debounced;
+  React.useEffect(() => {
+    if (immediate !== null && debounced === immediate) setImmediate(null);
+  }, [debounced, immediate]);
+
+  const filters: HistoryFilters = { q, status, repo, endedSince };
+  return {
+    filters,
+    search,
+    hasFilters: Boolean(q.trim() || status !== 'all' || repo || endedSince),
+    setSearch: (next: string) => { setImmediate(null); setSearch(next); },
+    setStatus: (next: string) => setStatusFilter((prev) => ({ ...prev, status: next })),
+    setRepo,
+    clearEndedSince: () => setStatusFilter((prev) => ({ ...prev, endedSince: undefined })),
+    clearAll: () => {
+      setSearch('');
+      setImmediate('');
+      setStatusFilter({ status: 'all', endedSince: undefined });
+      setRepo('');
+    },
+  };
+}
+
+export type HistoryFilterState = ReturnType<typeof useHistoryFilters>;

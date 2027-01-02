@@ -1,10 +1,12 @@
 import * as React from 'react';
 import type { RunnerInfo, StatusResponse } from '@/lib/api';
 import { useAppContext } from '@/context/AppContext';
+import { TopBarActions } from '@/components/shell/TopBarSlots';
 import { VitalsCards } from './vitals/VitalsCards';
 import { VitalsCharts } from './vitals/VitalsCharts';
 import { VitalsToolbar } from './vitals/VitalsToolbar';
 import { useMetricsFeed } from './vitals/useMetricsFeed';
+import { buildReadings } from './vitals/vitalsReadings';
 import {
   DEFAULT_TIME_WINDOW_SEC,
   hasRunningJobs,
@@ -16,6 +18,7 @@ export interface HostVitalsViewProps {
   runners?: RunnerInfo[];
   isLoading?: boolean;
   isUnauthorized?: boolean;
+  isPhone?: boolean;
   onRefresh?: () => void;
 }
 
@@ -70,26 +73,36 @@ export function HostVitalsView(props: HostVitalsViewProps) {
   const status = props.status ?? ctx?.status ?? null;
   const isLoading = props.isLoading ?? ctx?.isLoading ?? false;
   const isUnauthorized = props.isUnauthorized ?? ctx?.isUnauthorized ?? false;
+  const isPhone = props.isPhone ?? ctx?.isPhone ?? false;
   const state = useVitalsToolbarState(status, isUnauthorized, ctx?.refreshHandlerRef);
   const latest = state.visibleMetrics[state.visibleMetrics.length - 1];
   const hasActiveJob = hasRunningJobs(status);
+  const readings = buildReadings({ status, latest, hasActiveJob, isUnauthorized });
+
+  const toolbar = (
+    <VitalsToolbar
+      timeWindow={state.timeWindow}
+      refreshCadence={state.refreshCadence}
+      isPaused={state.isPaused}
+      isPhone={isPhone}
+      onTimeWindowChange={state.setTimeWindow}
+      onCadenceChange={state.handleCadenceChange}
+      onTogglePause={state.handleTogglePause}
+    />
+  );
 
   return (
-    <div className="space-y-4">
-      <VitalsToolbar
-        timeWindow={state.timeWindow}
-        refreshCadence={state.refreshCadence}
-        isPaused={state.isPaused}
-        onTimeWindowChange={state.setTimeWindow}
-        onCadenceChange={state.handleCadenceChange}
-        onTogglePause={state.handleTogglePause}
-      />
-      <VitalsCards status={status} latest={latest} hasActiveJob={hasActiveJob} isLoading={isLoading} isUnauthorized={isUnauthorized} />
+    <div className={isPhone ? 'flex flex-col gap-4' : 'flex flex-1 flex-col gap-6'}>
+      {isPhone ? toolbar : <TopBarActions>{toolbar}</TopBarActions>}
+      {!isPhone && <VitalsCards readings={readings} isLoading={isLoading} />}
       <VitalsCharts
         samples={state.visibleMetrics}
+        readings={readings}
         totalMemoryBytes={status?.host_mem_total}
         hasActiveJob={hasActiveJob}
         isUnauthorized={isUnauthorized}
+        isPhone={isPhone}
+        isLoading={isLoading}
       />
     </div>
   );

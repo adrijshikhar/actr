@@ -42,14 +42,14 @@ describe('getStatusMeta run and step statuses', () => {
 describe('getStatusMeta runner and fallback statuses', () => {
   it('maps waiting, idle, busy, offline, and skipped accurately', () => {
     expect(getStatusMeta('waiting')).toMatchObject({ label: 'Waiting', tone: 'mutedText', iconName: 'clock' });
-    expect(getStatusMeta('idle')).toMatchObject({ label: 'Idle', tone: 'ok', iconName: null });
-    expect(getStatusMeta('busy')).toMatchObject({ label: 'Busy', tone: 'accentText', iconName: null });
-    expect(getStatusMeta('offline')).toMatchObject({ label: 'Offline', tone: 'err', iconName: null });
+    expect(getStatusMeta('idle')).toMatchObject({ label: 'Idle', tone: 'ok', iconName: 'radio' });
+    expect(getStatusMeta('busy')).toMatchObject({ label: 'Busy', tone: 'accentText', iconName: 'loader-circle' });
+    expect(getStatusMeta('offline')).toMatchObject({ label: 'Offline', tone: 'err', iconName: 'wifi-off' });
     expect(getStatusMeta('skipped')).toMatchObject({ label: 'Skipped', tone: 'mutedText', iconName: 'circle-slash' });
   });
 
-  it('returns em dash fallback and identifies failure statuses', () => {
-    expect(getStatusMeta(undefined)).toMatchObject({ label: '—', tone: 'mutedText', iconName: null, accessibleLabel: 'Unknown' });
+  it('returns two hyphens fallback and identifies failure statuses', () => {
+    expect(getStatusMeta(undefined)).toMatchObject({ label: '--', tone: 'mutedText', iconName: null, accessibleLabel: 'Unknown' });
     expect(isTerminalFailureStatus('failed')).toBe(true);
     expect(isTerminalFailureStatus('interrupted')).toBe(true);
     expect(isTerminalFailureStatus('success')).toBe(false);

@@ -1,4 +1,5 @@
 import { request } from '@/lib/api';
+import type { LogStreamHandlers } from './logSession';
 
 export type RunnerEventLevel = 'info' | 'warning' | 'error';
 
@@ -16,7 +17,7 @@ export interface RunnerEvent {
 export interface RunnerEventFilters {
   q: string;
   runner: string;
-  level: '' | 'warning' | 'error';
+  level: '' | RunnerEventLevel;
 }
 
 interface RunnerEventPage {
@@ -50,7 +51,7 @@ export function fetchRunnerEvents(
 export function openRunnerEventStream(
   filters: RunnerEventFilters,
   cursor: number,
-  handlers: { open: () => void; error: () => void; event: (event: RunnerEvent, cursor: number) => void }
+  handlers: LogStreamHandlers<RunnerEvent>
 ) {
   const query = runnerEventQuery(filters);
   query.set('cursor', String(cursor));
