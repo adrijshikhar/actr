@@ -44,7 +44,8 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      'data-[state=inactive]:hidden',
+      // The library brings a panel in blurred and shifted; only the fade is wanted.
+      'filter-none! translate-none! data-[state=inactive]:hidden',
       className
     )}
     {...props}
