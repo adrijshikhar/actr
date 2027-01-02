@@ -78,7 +78,7 @@ else
   fi
 
   if [ -z "${VERSION:-}" ] || [ "$VERSION" = "latest" ]; then
-    VERSION="v0.5.0" # x-release-please-version
+    VERSION="v0.6.0" # x-release-please-version
     warn "Could not resolve latest release version for ${REPO}; falling back to ${VERSION}." >&2
   fi
 fi
