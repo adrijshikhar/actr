@@ -81,11 +81,13 @@ func NewResourceManager(maxConcurrentJobs int) (*ResourceManager, error) {
 	if maxConcurrentJobs <= 0 {
 		return nil, fmt.Errorf("maxConcurrentJobs must be >= 1, got %d", maxConcurrentJobs)
 	}
-	return &ResourceManager{
+	r := &ResourceManager{
 		maxJobs:  maxConcurrentJobs,
 		waitCh:   make(chan struct{}),
 		notifyCh: make(chan struct{}, 1),
-	}, nil
+	}
+	r.gate.OnOpen(r.NotifyChanged)
+	return r, nil
 }
 
 // Acquire blocks until an active execution slot is available or ctx is canceled.

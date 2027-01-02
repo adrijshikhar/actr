@@ -14,6 +14,15 @@ type Gate struct {
 	changed chan struct{} // closed when the hold changes
 	polling int
 	active  int
+	onOpen  func()
+	timer   *time.Timer // calls onOpen when the hold runs out
+}
+
+// OnOpen sets the function to call when a hold ends; nil removes it.
+func (g *Gate) OnOpen(f func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.onOpen = f
 }
 
 // Hold stops new polls for d and returns the running jobs and the polls still waiting.
@@ -22,15 +31,38 @@ func (g *Gate) Hold(d time.Duration) (active, polling int) {
 	defer g.mu.Unlock()
 	g.until = time.Now().Add(d)
 	g.signalLocked()
+	g.stopTimerLocked()
+	g.timer = time.AfterFunc(d, g.opened)
 	return g.active, g.polling
 }
 
 // Release ends the hold.
 func (g *Gate) Release() {
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	wasSet := !g.until.IsZero()
 	g.until = time.Time{}
 	g.signalLocked()
+	g.stopTimerLocked()
+	g.mu.Unlock()
+	if wasSet {
+		g.opened()
+	}
+}
+
+// opened calls onOpen, unless a hold is in force again.
+func (g *Gate) opened() {
+	g.mu.Lock()
+	f, held := g.onOpen, time.Until(g.until) > 0
+	g.mu.Unlock() // f takes other locks
+	if f != nil && !held {
+		f()
+	}
+}
+
+func (g *Gate) stopTimerLocked() {
+	if g.timer != nil {
+		g.timer.Stop()
+	}
 }
 
 // Held reports whether a hold is in force.
