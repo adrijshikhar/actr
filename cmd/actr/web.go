@@ -256,6 +256,9 @@ func configureWebStartCmd(cmd *cobra.Command) {
 		if err := applyPublicDefaults(cmd, cfgDir, &publicURL, &allowHTTP); err != nil {
 			return err
 		}
+		if err := (config.WebYAMLConfig{PublicURL: publicURL}).Validate(); err != nil {
+			return err
+		}
 		if !foreground && cmd.Name() == "start" &&
 			!managed &&
 			!cmd.Flags().Changed("config-dir") &&
