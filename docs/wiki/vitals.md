@@ -4,9 +4,9 @@ Checked against v0.5.0.
 
 ## Short answer
 
-- The CPU and memory graphs show the processes of the running step, not the whole machine. Host values are used only as a fallback. Node actions are not measured: the web chart shows host values for them.
+- The CPU and memory graphs show the processes of the running step, not the whole machine. Node actions are not measured: the web chart shows 0 for them.
 - A falling memory line does not mean the job died. The sampler counts only the members of one process group, and only for the current step.
-- Step values and host values can appear in the same line, and they are not the same thing.
+- Step values and host values are not the same thing.
 
 ## What is measured
 
@@ -24,10 +24,7 @@ Checked against v0.5.0.
 
 ## Where it is shown
 
-- **Web, run detail.** The chart "Process & Host Vitals (CPU / Memory)" (`web/src/views/RunDetailView.tsx`). It polls the run's metrics every 2.5 s while the run is active. For each point:
-  - memory = step RSS if it is above 0, otherwise host memory used;
-  - CPU = step CPU if it is above 0, otherwise host CPU.
-  So one line can switch between step values and host values.
+- **Web, run detail.** The chart "CPU and memory" (`web/src/views/run-detail/CpuMemoryChart.tsx`). While the run is active, it reads the run's metrics again every 10 s. It shows step values only: CPU is step CPU divided by the number of cores (at most 100%), memory is step RSS. Without a step value, the line is at 0.
 - **`actr monitor`, RUN VITALS box** (`internal/tui/telemetry.go`). CPU and RAM show step values. The RAM bar falls back to host memory total when the step RSS is 0.
 - **Between jobs.** The monitor shows `● IDLE` after a snapshot with no active job (`applySnapshot` in `internal/tui/dashboard.go` clears the sample). Until that snapshot arrives, the last sample stays on screen. The web chart shows the selected run's stored samples, or a "will stream in real time" note if none exist.
 
@@ -37,8 +34,8 @@ All of these follow from the code above. Which one happened in a given job is no
 
 1. **Processes left the group.** A child that calls `setsid` or `setpgid`, or a wrapper that starts children in their own group, is no longer summed. Only what stayed in the group is left, so the line drops.
 2. **Only the newest step is followed.** The target changes at each step start. A background process from an earlier step that is still running is not counted once the next step starts.
-3. **The step shell is gone.** If the shell has exited and its group is empty, the PID fallback fails too. Step RSS becomes 0, and the chart shows host memory instead.
-4. **Step boundaries.** Job sampling stops between steps. A step's first sample can come before its PID is set, so that point shows host values.
+3. **The step shell is gone.** If the shell has exited and its group is empty, the PID fallback fails too. Step RSS becomes 0.
+4. **Step boundaries.** Job sampling stops between steps. A step's first sample can come before its PID is set, so that point shows 0.
 
 Reported: memory fell from about 2.5 GB to 72 MB while six test processes of 280 to 430 MB each were still running. Cause 1 or cause 2 fits those numbers. Not checked which one happened.
 
@@ -63,6 +60,5 @@ ps -axo pid,ppid,pgid,rss,command
 
 - A falling line is not proof that the job died. Check with `ps` first.
 - The count says "procs" for the process group only, not for everything the job started.
-- One line can mix step values and host values. The web chart switches between them silently.
 - Docker step vitals are not the container's (see above).
 - On macOS, a `ps` call slower than 250 ms gives no group data. The sampler then uses the PID fallback.

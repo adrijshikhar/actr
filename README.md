@@ -209,7 +209,7 @@ For a computer that you do not sit at, one command sets up the runner and the da
 actr service install --headless --public-url https://actr.example.com
 ```
 
-Read [**headless mode**](docs/wiki/headless.md) for the other ways to reach the server, keys and roles.
+Read [**headless mode**](docs/wiki/headless.md) for the other ways to reach the server, keys and roles. One dashboard can also manage [several servers](docs/wiki/headless.md#several-servers).
 
 To run only the dashboard as a native OS background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux):
 
