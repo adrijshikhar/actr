@@ -37,6 +37,9 @@ export interface RetentionLimits {
   max_cache_gb?: number | null;
 }
 
+/** What a save sends: the history fields, or the cache limit alone, which leaves them as they are. */
+export type LimitsChange = RetentionLimits | { max_cache_gb: number | null };
+
 export interface SavedLimits extends RetentionLimits {
   deleted_runs: number;
   restart_needed: boolean;
@@ -78,7 +81,7 @@ export function previewLimits(limits: RetentionLimits, signal?: AbortSignal) {
   return request<{ runs_to_delete: number }>(`/api/storage/limits/preview?${query}`, { signal });
 }
 
-export const saveLimits = (limits: RetentionLimits) => send<SavedLimits>('PUT', '/api/storage/limits', limits);
+export const saveLimits = (limits: LimitsChange) => send<SavedLimits>('PUT', '/api/storage/limits', limits);
 
 export const fetchUpdate = (signal?: AbortSignal) => request<UpdateStatus>('/api/update', { signal });
 

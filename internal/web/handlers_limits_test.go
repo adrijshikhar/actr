@@ -25,7 +25,11 @@ func (f *fakeLimits) Preview(_ context.Context, l RetentionLimits) (int, error) 
 	return l.MaxRuns, f.err
 }
 
-func (f *fakeLimits) Save(_ context.Context, l RetentionLimits, cacheGB *int64) (SavedLimits, error) {
+func (f *fakeLimits) Save(_ context.Context, history *RetentionLimits, cacheGB *int64) (SavedLimits, error) {
+	var l RetentionLimits
+	if history != nil {
+		l = *history
+	}
 	f.saved = append(f.saved, l)
 	f.cache = append(f.cache, cacheGB)
 	if cacheGB != nil {
@@ -107,8 +111,7 @@ func TestLimitsHandlersCacheLimit(t *testing.T) {
 				return
 			}
 			assert.Equal(t, []*int64{want.cache}, manager.cache)
-			assert.JSONEq(t, head+`,`+want.answer+`"deleted_runs":0,"restart_needed":false}`,
-				strings.Replace(response.Body.String(), `"deleted_runs":3`, `"deleted_runs":0`, 1))
+			assert.JSONEq(t, head+`,`+want.answer+`"deleted_runs":3,"restart_needed":false}`, response.Body.String())
 		})
 	}
 }

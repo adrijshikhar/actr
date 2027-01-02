@@ -65,7 +65,7 @@ func TestDemoCacheLimit(t *testing.T) {
 		save *int64
 		want int64
 	}{{nil, 20}, {&removed, 0}, {nil, 0}, {&seven, 7}} {
-		saved, err := demo.Save(t.Context(), limits, step.save)
+		saved, err := demo.Save(t.Context(), &limits, step.save)
 		require.NoError(t, err)
 		assert.Equal(t, step.want, saved.MaxCacheGB)
 		now, err := demo.Limits(t.Context())

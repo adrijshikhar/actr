@@ -67,7 +67,8 @@ type LimitsManager interface {
 	Preview(ctx context.Context, limits RetentionLimits) (int, error)
 	// Save writes the limits, applies them to the running daemon and deletes what is above them.
 	// cacheGB is the limit of the build caches: nil leaves it as it is, 0 removes it.
-	Save(ctx context.Context, limits RetentionLimits, cacheGB *int64) (SavedLimits, error)
+	// With nil limits only the cache limit is written and no history is deleted.
+	Save(ctx context.Context, limits *RetentionLimits, cacheGB *int64) (SavedLimits, error)
 }
 
 var ErrLimitsInvalid = errors.New("invalid limit")

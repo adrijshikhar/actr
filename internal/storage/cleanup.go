@@ -66,6 +66,10 @@ func (m *Manager) cleanCaches(ctx context.Context, result *web.StorageCleanUp) {
 		result.State, result.Error = "failed", jobStarted
 	case err != nil:
 		logger.Warn("storage: cannot clean up the build caches", "error", err)
+		if freed == 0 && failed == 0 {
+			result.State, result.Error = "failed", "The build caches could not be deleted."
+			return
+		}
 		result.Failed += max(failed, 1)
 	default:
 		result.Failed += failed

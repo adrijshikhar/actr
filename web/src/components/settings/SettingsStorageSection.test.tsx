@@ -431,7 +431,7 @@ describe('cache limit', () => {
     type('Build caches', '');
     expect(screen.queryByText(CACHE_ERROR)).not.toBeInTheDocument();
     await click(button('Save changes'));
-    expect(api.saveLimits).toHaveBeenCalledWith({ ...LIMITS, max_cache_gb: null });
+    expect(api.saveLimits).toHaveBeenCalledWith({ max_cache_gb: null });
   });
 
   it('is sent only when the person changed it', async () => {
@@ -439,6 +439,26 @@ describe('cache limit', () => {
     type('Runs', '200');
     await click(button('Save changes'));
     expect(api.saveLimits).toHaveBeenCalledWith({ ...LIMITS, max_runs: 200 });
+  });
+
+  it('is sent alone when no history field changed', async () => {
+    await openOn();
+    vi.mocked(api.saveLimits).mockResolvedValue(saved({ max_runs: 200, max_cache_gb: 30 }));
+    type('Build caches', '30');
+    await click(button('Save changes'));
+    expect(api.saveLimits).toHaveBeenCalledWith({ max_cache_gb: 30 });
+    // Another tab raised the runs meanwhile.
+    expect(field('Runs').value).toBe('200');
+  });
+
+  it('keeps the restart notice when only the cache limit is saved', async () => {
+    await openOn();
+    vi.mocked(api.saveLimits).mockResolvedValueOnce(saved({ max_runs: 200, restart_needed: true }));
+    type('Runs', '200');
+    await click(button('Save changes'));
+    type('Build caches', '30');
+    await click(button('Save changes'));
+    expect(screen.getByText('Restart the daemon, so that it uses the new limits.')).toBeInTheDocument();
   });
 
   it('previews only the three old fields', async () => {

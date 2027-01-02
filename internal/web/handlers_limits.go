@@ -57,7 +57,8 @@ func (s *Server) handleLimitsSave(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	var body struct {
-		RetentionLimits
+		// A pointer, so that it stays nil when all three history fields are left out.
+		*RetentionLimits
 		// Raw, to tell a field that is left out from null. It hides the embedded one.
 		MaxCacheGB json.RawMessage `json:"max_cache_gb"`
 	}

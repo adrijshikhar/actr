@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { fetchLimits, previewLimits, saveLimits, type RetentionLimits, type SavedLimits } from '@/lib/settings-api';
+import { fetchLimits, previewLimits, saveLimits, type LimitsChange, type RetentionLimits, type SavedLimits } from '@/lib/settings-api';
 import type { ToastItemInput } from '@/lib/toast-queue';
 
 export const LIMIT_FIELDS = [
@@ -48,7 +48,10 @@ function changedLimits(draft: Draft, saved: RetentionLimits, cacheShown: boolean
   const gb = draft.max_cache_gb === '' ? null : Number(draft.max_cache_gb);
   const cacheChanged = cacheShown && gb !== (saved.max_cache_gb ?? null);
   if (!oldChanged && !cacheChanged) return null;
-  const body: RetentionLimits = cacheChanged ? { ...old, max_cache_gb: gb } : old;
+  // The history fields only when one changed: another tab may have raised them, and old values delete runs.
+  const body: LimitsChange = !oldChanged
+    ? { max_cache_gb: gb }
+    : cacheChanged ? { ...old, max_cache_gb: gb } : old;
   return { body, preview: oldChanged ? old : null };
 }
 
@@ -86,8 +89,7 @@ function runsWarning(change: RetentionLimits, saved: RetentionLimits, runs: numb
 }
 
 function warningText(change: RetentionLimits | null, saved: RetentionLimits | null, runs: number | null, caches: boolean): string {
-  if (!change || !saved) return '';
-  const text = runsWarning(change, saved, runs);
+  const text = change && saved ? runsWarning(change, saved, runs) : '';
   if (!caches) return text;
   return text
     ? `${text} Some or all build caches follow when no job runs.`
@@ -170,7 +172,8 @@ export function useLimits(
       const answer = await saveLimits(change.body);
       const { max_runs, max_log_mb, max_metric_days, max_cache_gb } = answer;
       take({ max_runs, max_log_mb, max_metric_days, max_cache_gb });
-      setRestartNeeded(answer.restart_needed);
+      // A save of the cache limit alone does not ask the daemon, so an earlier notice stays.
+      if (change.preview) setRestartNeeded(answer.restart_needed);
       tell(savedToast(id, answer, deletesCaches));
       // Its own failures show in the views that it reloads.
       void refreshAll();
@@ -191,7 +194,7 @@ export function useLimits(
     draft, edit, errorOf, save, saving, result, restartNeeded, unavailable, retry, reloadCache,
     cacheShown: cache.shown,
     changed: change !== null,
-    warning: warningText(change?.body ?? null, saved, runs, deletesCaches),
+    warning: warningText(change?.preview ?? null, saved, runs, deletesCaches),
   };
 }
 

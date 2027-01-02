@@ -45,12 +45,17 @@ func (m *demoLimitsManager) previewLocked(limits web.RetentionLimits) int {
 	return 0
 }
 
-func (m *demoLimitsManager) Save(_ context.Context, limits web.RetentionLimits, cacheGB *int64) (web.SavedLimits, error) {
-	if err := validateLimits(limits); err != nil {
+func (m *demoLimitsManager) Save(_ context.Context, history *web.RetentionLimits, cacheGB *int64) (web.SavedLimits, error) {
+	if err := validateSave(history, cacheGB); err != nil {
 		return web.SavedLimits{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if history == nil {
+		m.limits.MaxCacheGB = *cacheGB
+		return web.SavedLimits{RetentionLimits: m.limits}, nil
+	}
+	limits := *history
 	deleted := m.previewLocked(limits)
 	limits.MaxCacheGB = m.limits.MaxCacheGB
 	if cacheGB != nil {

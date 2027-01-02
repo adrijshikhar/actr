@@ -71,7 +71,7 @@ func TestBuildCachesCleanUp(t *testing.T) {
 		{"clean", fakeCaches{bytes: 100, freed: 100}, "done", "", 100, 0, 0},
 		{"a job started", fakeCaches{bytes: 100, err: fmt.Errorf("hold: %w", web.ErrStorageJobsRunning)}, "failed", "A job started, so some files were kept.", 0, 0, 100},
 		{"part stays", fakeCaches{bytes: 100, freed: 60, failed: 2, err: errors.New("no")}, "done", "", 60, 2, 40},
-		{"error without a count", fakeCaches{bytes: 100, err: errors.New("no")}, "done", "", 0, 1, 100},
+		{"nothing deleted", fakeCaches{bytes: 100, err: errors.New("no")}, "failed", "The build caches could not be deleted.", 0, 0, 100},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

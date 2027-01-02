@@ -33,6 +33,17 @@ func validateLimits(l web.RetentionLimits) error {
 	return nil
 }
 
+// validateSave allows nil limits, which leave the history alone, only with a cache limit.
+func validateSave(limits *web.RetentionLimits, cacheGB *int64) error {
+	if limits != nil {
+		return validateLimits(*limits)
+	}
+	if cacheGB == nil {
+		return web.ErrLimitsInvalid
+	}
+	return nil
+}
+
 func (m *limitsManager) Limits(context.Context) (web.RetentionLimits, error) {
 	retention, _, err := config.LoadRetention(m.cfgDir)
 	if err != nil {
@@ -72,24 +83,30 @@ func (m *limitsManager) Preview(_ context.Context, limits web.RetentionLimits) (
 	return count, nil
 }
 
-func (m *limitsManager) Save(ctx context.Context, limits web.RetentionLimits, cacheGB *int64) (web.SavedLimits, error) {
-	if err := validateLimits(limits); err != nil {
+func (m *limitsManager) Save(ctx context.Context, history *web.RetentionLimits, cacheGB *int64) (web.SavedLimits, error) {
+	if err := validateSave(history, cacheGB); err != nil {
 		return web.SavedLimits{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := config.SaveRetention(m.cfgDir, limits.MaxRuns, limits.MaxLogMB, limits.MaxMetricDays); err != nil {
-		return web.SavedLimits{}, fmt.Errorf("save history limits: %w", err)
-	}
+	// The cache limit first: once the history limits are written, nothing may return before the daemon knows them.
 	// The daemon reads this one when it cleans up, so there is nothing to tell it.
 	if cacheGB != nil {
 		if err := config.SaveCacheLimit(m.cfgDir, *cacheGB*1024); err != nil {
 			return web.SavedLimits{}, fmt.Errorf("save cache limit: %w", err)
 		}
 	}
+	if history == nil {
+		limits, err := m.Limits(ctx)
+		return web.SavedLimits{RetentionLimits: limits}, err
+	}
+	limits := *history
 	var err error
 	if limits.MaxCacheGB, err = m.cacheGB(); err != nil {
 		return web.SavedLimits{}, err
+	}
+	if err := config.SaveRetention(m.cfgDir, limits.MaxRuns, limits.MaxLogMB, limits.MaxMetricDays); err != nil {
+		return web.SavedLimits{}, fmt.Errorf("save history limits: %w", err)
 	}
 	saved := web.SavedLimits{RetentionLimits: limits, RestartNeeded: m.tellDaemon(ctx, limits)}
 
