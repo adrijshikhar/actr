@@ -25,7 +25,6 @@ type Supervisor struct {
 	mu                sync.RWMutex
 	reloadMu          sync.Mutex
 	cfg               *config.SupervisorConfig
-	maintPolicy       maintenancePolicy
 	sockPath          string
 	resMgr            *ResourceManager
 	monServer         *monitor.Server
@@ -63,17 +62,9 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 
 	powerMgr := power.NewManager()
 
-	baseDir := supervisorConfigBaseDir(cfg, sockPath)
+	loadCache := cacheLoader(supervisorConfigBaseDir(cfg, sockPath))
 	workers := make(map[string]*RepoWorker, len(cfg.Repos))
 	for alias, repoCfg := range cfg.Repos {
-		cacheCfg, err := config.ResolveRepoCacheConfig(baseDir, cfg.Global.Cache, repoCfg.Cache)
-		if err != nil {
-			for _, created := range workers {
-				_ = created.Close()
-			}
-			_ = powerMgr.Close()
-			return nil, fmt.Errorf("resolve cache config for %q: %w", alias, err)
-		}
 		w, err := NewRepoWorker(alias, repoCfg, resMgr, monServer)
 		if err != nil {
 			for _, created := range workers {
@@ -82,13 +73,12 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 			_ = powerMgr.Close()
 			return nil, fmt.Errorf("create worker for %q: %w", alias, err)
 		}
-		w.WithPowerManager(powerMgr).WithCacheConfig(cacheCfg)
+		w.WithPowerManager(powerMgr).WithCacheConfig(loadCache)
 		workers[alias] = w
 	}
 
 	sup := &Supervisor{
 		cfg:               cfg,
-		maintPolicy:       buildMaintenancePolicy(cfg, sockPath),
 		sockPath:          sockPath,
 		resMgr:            resMgr,
 		monServer:         monServer,
@@ -268,17 +258,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 		return fmt.Errorf("cannot reload supervisor while shutting down")
 	}
 
-	baseDir := supervisorConfigBaseDir(newCfg, s.sockPath)
-	newMaintPolicy := buildMaintenancePolicy(newCfg, s.sockPath)
-	resolvedCaches := make(map[string]config.ResolvedCacheConfig, len(newCfg.Repos))
-	for alias, repoCfg := range newCfg.Repos {
-		cc, err := config.ResolveRepoCacheConfig(baseDir, newCfg.Global.Cache, repoCfg.Cache)
-		if err != nil {
-			s.mu.Unlock()
-			return fmt.Errorf("resolve cache config for repo %q: %w", alias, err)
-		}
-		resolvedCaches[alias] = cc
-	}
+	loadCache := cacheLoader(supervisorConfigBaseDir(newCfg, s.sockPath))
 
 	// Pre-instantiate workers for added or modified repositories to fail early before mutations
 	replacementWorkers := make(map[string]*RepoWorker)
@@ -299,7 +279,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			if s.powerMgr != nil {
 				w.WithPowerManager(s.powerMgr)
 			}
-			w.WithCacheConfig(resolvedCaches[alias])
+			w.WithCacheConfig(loadCache)
 			w.runnerEvents = s.runnerEvents
 			w.SetOnJobDone(s.triggerIdleMaintenance)
 			replacementWorkers[alias] = w
@@ -399,14 +379,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			}
 		}
 	}
-	for alias, w := range s.workers {
-		if _, replaced := replacementWorkers[alias]; !replaced {
-			w.WithCacheConfig(resolvedCaches[alias])
-		}
-	}
-
 	s.cfg = newCfg
-	s.maintPolicy = newMaintPolicy
 	s.mu.Unlock()
 
 	// Drain removed workers concurrently, tracked by drainWg so Start cannot exit prematurely
@@ -472,4 +445,8 @@ func supervisorConfigBaseDir(cfg *config.SupervisorConfig, sockPath string) stri
 		return filepath.Dir(sockPath)
 	}
 	return config.DefaultConfigDir()
+}
+
+func cacheLoader(baseDir string) func() (config.ResolvedCacheConfig, error) {
+	return func() (config.ResolvedCacheConfig, error) { return config.LoadCacheConfig(baseDir) }
 }

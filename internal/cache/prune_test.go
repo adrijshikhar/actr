@@ -2,7 +2,6 @@ package cache
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +19,7 @@ func chtimesFileAndAncestors(t *testing.T, path string, when time.Time) {
 }
 
 func TestPrune_NoThresholdsIsNoop(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
 	goBuild := filepath.Join(cfgDir, "_cache", "global", "go-build", "a.o")
 	writeSizedFile(t, goBuild, 4096)
@@ -32,6 +32,7 @@ func TestPrune_NoThresholdsIsNoop(t *testing.T) {
 }
 
 func TestPrune_DeterministicRebuildCostOrderAnd85PercentStop(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
 	cfgYAML := `version: "1"
 global:
@@ -41,8 +42,6 @@ global:
 repos:
   oldrepo:
     url: https://github.com/example/oldrepo
-  newrepo:
-    url: https://github.com/example/newrepo
 `
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(cfgYAML), 0o600))
 
@@ -62,34 +61,24 @@ repos:
 
 	// Total cache = 2.5 MiB (> 2 MiB max_disk_mb). 85% target = 1.7 MiB (1782579 bytes).
 	// Removing go-build (512 KiB) leaves 2.0 MiB (> 1.7 MiB).
-	// Removing npm (512 KiB) leaves 1.5 MiB (<= 1.7 MiB) -> stops before pnpm, cargo, go-mod!
+	// Removing npm (512 KiB) leaves 1.5 MiB (<= 1.7 MiB) -> stops before pnpm, go-mod!
 	const halfMiB = 512 * 1024
 	goBuild := filepath.Join(cacheDir, "global", "go-build", "obj")
 	npmFile := filepath.Join(cacheDir, "global", "npm", "pkg.tgz")
-	pnpmFile := filepath.Join(cacheDir, "global", "pnpm-store", "v3", "files", "blob")
-	oldCargo := filepath.Join(cacheDir, "repos", "oldrepo", "cargo-target", "debug", "app")
-	newCargo := filepath.Join(cacheDir, "repos", "newrepo", "cargo-target", "debug", "app")
+	pnpmFile := filepath.Join(cacheDir, "global", "pnpm", "v3", "files", "blob")
 	goMod := filepath.Join(cacheDir, "global", "go-mod", "mod.a")
 
 	writeSizedFile(t, goBuild, halfMiB)
 	writeSizedFile(t, npmFile, halfMiB)
 	writeSizedFile(t, pnpmFile, halfMiB)
-	writeSizedFile(t, oldCargo, halfMiB/2)
-	writeSizedFile(t, newCargo, halfMiB/2)
-	writeSizedFile(t, goMod, halfMiB)
+	writeSizedFile(t, goMod, 2*halfMiB)
 
-	pnpmCalled := false
 	rep, err := Prune(context.Background(), PruneOptions{
 		ConfigDir:   cfgDir,
 		RunningJobs: []*monitor.JobInfo{{ID: runID, Name: "live"}},
-		RunPNPMPrune: func(context.Context, string) error {
-			pnpmCalled = true
-			return nil
-		},
 	})
 	require.NoError(t, err)
 	assert.False(t, rep.Skipped)
-	assert.False(t, pnpmCalled, "should stop at <= 85% before reaching pnpm")
 
 	// Order: stale work -> go-build -> npm.
 	require.Len(t, rep.Targets, 3)
@@ -104,108 +93,44 @@ repos:
 	assert.NoFileExists(t, goBuild)
 	assert.NoFileExists(t, npmFile)
 	assert.FileExists(t, pnpmFile)
-	assert.FileExists(t, oldCargo)
-	assert.FileExists(t, newCargo)
 	assert.FileExists(t, goMod)
 	assert.LessOrEqual(t, rep.AfterBytes, rep.TargetMaxBytes)
 }
 
-func TestPrune_PNPMStorePruneFallbackAndCargoOldestFirstAndGoModLast(t *testing.T) {
+func TestPrune_PNPMWholeThenGoModLast(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
-	cfgYAML := `version: "1"
-global:
-  cache:
-    isolate: true
-    max_disk_mb: 1
-repos:
-  alpha:
-    url: https://github.com/example/alpha
-  beta:
-    url: https://github.com/example/beta
-`
-	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(cfgYAML), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("cache:\n  max_disk_mb: 1\n"), 0o600))
 
-	cacheDir := filepath.Join(cfgDir, "_cache")
-	pnpmDir := filepath.Join(cacheDir, "global", "pnpm-store")
-	pnpmBlob1 := filepath.Join(pnpmDir, "v3", "files", "01")
-	pnpmBlob2 := filepath.Join(pnpmDir, "v3", "files", "02")
-	alphaCargo := filepath.Join(cacheDir, "repos", "alpha", "cargo-target", "debug", "app")
-	betaCargo := filepath.Join(cacheDir, "repos", "beta", "cargo-target", "debug", "app")
-	goMod := filepath.Join(cacheDir, "global", "go-mod", "pkg@v1", "a.go")
+	global := filepath.Join(cfgDir, "_cache", "global")
+	pnpmBlob := filepath.Join(global, "pnpm", "v3", "files", "01")
+	goMod := filepath.Join(global, "go-mod", "pkg@v1", "a.go")
 
-	// Total = 1100 KiB (> 1 MiB). 85% target = 891289 bytes (~870.4 KiB).
-	// Case 1: pnpm store prune removes 400 KiB -> total = 700 KiB (<= 870.4 KiB) -> keeps pnpmBlob2, cargo, go-mod.
-	writeSizedFile(t, pnpmBlob1, 400*1024)
-	writeSizedFile(t, pnpmBlob2, 200*1024)
-	writeSizedFile(t, alphaCargo, 150*1024)
-	writeSizedFile(t, betaCargo, 150*1024)
-	writeSizedFile(t, goMod, 200*1024)
+	// 1200 KiB > 1 MiB; deleting the pnpm store leaves 600 KiB, below the 85% target.
+	writeSizedFile(t, pnpmBlob, 600*1024)
+	writeSizedFile(t, goMod, 600*1024)
 
-	now := time.Now()
-	chtimesFileAndAncestors(t, alphaCargo, now.Add(-1*time.Hour))
-	chtimesFileAndAncestors(t, betaCargo, now.Add(-48*time.Hour)) // older -> pruned first
-
-	var gotStoreDir string
-	rep, err := Prune(context.Background(), PruneOptions{
-		ConfigDir: cfgDir,
-		RunPNPMPrune: func(_ context.Context, storeDir string) error {
-			gotStoreDir = storeDir
-			return os.Remove(pnpmBlob1)
-		},
-	})
+	rep, err := Prune(context.Background(), PruneOptions{ConfigDir: cfgDir})
 	require.NoError(t, err)
-	assert.Equal(t, pnpmDir, gotStoreDir)
-	assert.FileExists(t, pnpmBlob2)
-	assert.FileExists(t, betaCargo)
-	assert.FileExists(t, alphaCargo)
-	assert.FileExists(t, goMod)
 	require.Len(t, rep.Targets, 1)
 	assert.Equal(t, "pnpm", rep.Targets[0].Kind)
-	assert.False(t, rep.Targets[0].Deleted)
-
-	// Case 2: bump cargo sizes so total = 200 (pnpm) + 400 (alpha) + 400 (beta) + 200 (goMod) = 1200 KiB (> 1 MiB).
-	// pnpm store prune fails -> full pnpm-store wipe (200 KiB, remaining 1000 KiB > 870.4 KiB)
-	// -> betaCargo (oldest, 400 KiB, remaining 600 KiB <= 870.4 KiB) -> stops before alphaCargo & go-mod!
-	writeSizedFile(t, alphaCargo, 400*1024)
-	writeSizedFile(t, betaCargo, 400*1024)
-	chtimesFileAndAncestors(t, alphaCargo, now.Add(-1*time.Hour))
-	chtimesFileAndAncestors(t, betaCargo, now.Add(-48*time.Hour))
-
-	rep2, err := Prune(context.Background(), PruneOptions{
-		ConfigDir: cfgDir,
-		RunPNPMPrune: func(context.Context, string) error {
-			return errors.New("pnpm failed")
-		},
-	})
-	require.NoError(t, err)
-	require.Len(t, rep2.Targets, 2)
-	assert.Equal(t, "pnpm", rep2.Targets[0].Kind)
-	assert.True(t, rep2.Targets[0].Deleted)
-	assert.Equal(t, "cargo", rep2.Targets[1].Kind)
-	assert.Equal(t, "beta", rep2.Targets[1].Repo)
-	assert.NoFileExists(t, pnpmBlob2)
-	assert.NoFileExists(t, betaCargo)
-	assert.FileExists(t, alphaCargo)
+	assert.True(t, rep.Targets[0].Deleted)
+	assert.NoFileExists(t, pnpmBlob)
 	assert.FileExists(t, goMod)
 
-	// Case 3: min_free_gb triggers pruning remaining alphaCargo then go-mod last.
-	rep3, err := Prune(context.Background(), PruneOptions{
-		ConfigDir: cfgDir,
-		MinFreeGB: 10,
-		DiskFreeFn: func(string) (uint64, error) {
-			return 1024, nil // always below 10 GiB
-		},
+	rep, err = Prune(context.Background(), PruneOptions{
+		ConfigDir:  cfgDir,
+		MinFreeGB:  10,
+		DiskFreeFn: func(string) (uint64, error) { return 1024, nil },
 	})
 	require.NoError(t, err)
-	require.Len(t, rep3.Targets, 2)
-	assert.Equal(t, "cargo", rep3.Targets[0].Kind)
-	assert.Equal(t, "alpha", rep3.Targets[0].Repo)
-	assert.Equal(t, "go-mod", rep3.Targets[1].Kind)
-	assert.NoFileExists(t, alphaCargo)
+	require.Len(t, rep.Targets, 1)
+	assert.Equal(t, "go-mod", rep.Targets[0].Kind)
 	assert.NoFileExists(t, goMod)
 }
 
 func TestPrune_MaxAgeDaysSkipsPNPMAndGoMod(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
 	cfgYAML := `version: "1"
 global:
@@ -231,11 +156,10 @@ repos:
 
 	goBuild := filepath.Join(cacheDir, "global", "go-build", "a.o")
 	npm := filepath.Join(cacheDir, "global", "npm", "a.tgz")
-	pnpm := filepath.Join(cacheDir, "global", "pnpm-store", "v3", "files", "blob")
+	pnpm := filepath.Join(cacheDir, "global", "pnpm", "v3", "files", "blob")
 	goMod := filepath.Join(cacheDir, "global", "go-mod", "mod.go")
-	cargo := filepath.Join(cacheDir, "repos", "aim", "cargo-target", "debug", "app")
 
-	for _, f := range []string{oldWorkFile, oldWorkTemp, goBuild, npm, pnpm, goMod, cargo} {
+	for _, f := range []string{oldWorkFile, oldWorkTemp, goBuild, npm, pnpm, goMod} {
 		writeSizedFile(t, f, 4096)
 	}
 	chtimesFileAndAncestors(t, oldWorkDir, oldTime)
@@ -244,7 +168,6 @@ repos:
 	chtimesFileAndAncestors(t, npm, freshTime) // fresh -> kept
 	chtimesFileAndAncestors(t, pnpm, oldTime)  // content-addressable -> never age-deleted
 	chtimesFileAndAncestors(t, goMod, oldTime) // go-mod -> never age-deleted
-	chtimesFileAndAncestors(t, cargo, oldTime)
 
 	rep, err := Prune(context.Background(), PruneOptions{
 		ConfigDir: cfgDir,
@@ -253,14 +176,14 @@ repos:
 	require.NoError(t, err)
 	assert.NoFileExists(t, oldWorkFile)
 	assert.NoFileExists(t, goBuild)
-	assert.NoFileExists(t, cargo)
 	assert.FileExists(t, npm)
 	assert.FileExists(t, pnpm)
 	assert.FileExists(t, goMod)
-	require.Len(t, rep.Targets, 3)
+	require.Len(t, rep.Targets, 2)
 }
 
 func TestPrune_MinFreeGBStopsAfterStaleWork(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
 	cfgYAML := `cache:
   isolate: true

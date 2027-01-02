@@ -7,23 +7,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/adrijshikhar/actr/internal/cache"
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/adrijshikhar/actr/internal/storage"
 	"github.com/adrijshikhar/actr/internal/web"
 )
-
-func newCacheManager(cfgDir string, daemon *monitor.Client) web.CacheManager {
-	return cache.NewManager(cache.ManagerOptions{
-		ConfigDir:    cfgDir,
-		LogPath:      service.DaemonLogPath(cfgDir),
-		SockPath:     filepath.Join(cfgDir, "daemon.sock"),
-		DaemonClient: daemon,
-		DaemonLocked: func() (bool, error) { return daemonLocked(cfgDir) },
-	})
-}
 
 func newStorageManager(cfgDir string, daemon *monitor.Client) web.StorageManager {
 	home, err := os.UserHomeDir()

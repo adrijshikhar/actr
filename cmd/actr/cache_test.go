@@ -19,6 +19,11 @@ import (
 
 func TestCacheCommand_StatusAndClean(t *testing.T) {
 	cfgDir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	for _, name := range []string{"PNPM_HOME", "GOCACHE", "GOMODCACHE", "npm_config_cache",
+		"npm_config_store_dir", "XDG_CACHE_HOME", "XDG_DATA_HOME"} {
+		t.Setenv(name, "")
+	}
 	cfgYAML := `version: "1"
 global:
   cache:
@@ -30,8 +35,8 @@ repos:
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(cfgYAML), 0o600))
 
 	goBuildFile := filepath.Join(cfgDir, "_cache", "global", "go-build", "a.o")
-	cargoFile := filepath.Join(cfgDir, "_cache", "repos", "aim", "cargo-target", "debug", "app")
-	for _, p := range []string{goBuildFile, cargoFile} {
+	npmFile := filepath.Join(cfgDir, "_cache", "global", "npm", "a.tgz")
+	for _, p := range []string{goBuildFile, npmFile} {
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
 		require.NoError(t, os.WriteFile(p, make([]byte, 4096), 0o644))
 	}
@@ -61,18 +66,19 @@ repos:
 	require.Equal(t, 0, code, stderr.String())
 	assert.Contains(t, stdout.String(), "Dry run")
 	assert.FileExists(t, goBuildFile)
-	assert.FileExists(t, cargoFile)
+	assert.FileExists(t, npmFile)
 
-	// Real clean by --repo aim removes only aim cargo-target.
+	// Real clean by --kind npm removes only the npm cache.
 	stdout.Reset()
 	stderr.Reset()
-	code = dispatchWithContext(context.Background(), []string{"cache", "clean", "--config-dir", cfgDir, "--repo", "aim"}, &stdout, &stderr)
+	code = dispatchWithContext(context.Background(), []string{"cache", "clean", "--config-dir", cfgDir, "--kind", "npm"}, &stdout, &stderr)
 	require.Equal(t, 0, code, stderr.String())
-	assert.NoFileExists(t, cargoFile)
+	assert.NoFileExists(t, npmFile)
 	assert.FileExists(t, goBuildFile)
 }
 
 func TestCacheCommand_CleanRefusesBusyDaemon(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	cfgDir, err := os.MkdirTemp("", "actr-c")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(cfgDir) })
@@ -110,6 +116,7 @@ func TestCacheCommand_CleanRefusesBusyDaemon(t *testing.T) {
 }
 
 func TestCacheCommand_CleanRefusesLockedDaemonWithoutSocket(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	cfgDir := t.TempDir()
 	goBuildFile := filepath.Join(cfgDir, "_cache", "global", "go-build", "a.o")
 	require.NoError(t, os.MkdirAll(filepath.Dir(goBuildFile), 0o755))

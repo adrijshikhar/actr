@@ -18,7 +18,18 @@ func writeSizedFile(t *testing.T, path string, size int) {
 	require.NoError(t, os.WriteFile(path, make([]byte, size), 0o644))
 }
 
+// isolateHostCaches keeps a test away from the caches of this computer.
+func isolateHostCaches(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, name := range []string{"PNPM_HOME", "GOCACHE", "GOMODCACHE", "npm_config_cache",
+		"npm_config_store_dir", "XDG_CACHE_HOME", "XDG_DATA_HOME"} {
+		t.Setenv(name, "")
+	}
+}
+
 func TestClean_ReadOnlyGoModAndDryRunAndFilters(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
 	cfgYAML := `version: "1"
 global:
@@ -27,8 +38,6 @@ global:
 repos:
   aim:
     url: https://github.com/example/aim
-  web:
-    url: https://github.com/example/web
 `
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(cfgYAML), 0o600))
 
@@ -36,18 +45,14 @@ repos:
 	goBuildFile := filepath.Join(cacheDir, "global", "go-build", "00", "obj")
 	goModDir := filepath.Join(cacheDir, "global", "go-mod", "github.com", "pkg@v1.0.0")
 	goModFile := filepath.Join(goModDir, "mod.go")
-	aimCargoFile := filepath.Join(cacheDir, "repos", "aim", "cargo-target", "debug", "bin")
-	webCargoFile := filepath.Join(cacheDir, "repos", "web", "cargo-target", "debug", "bin")
 
 	npmFile := filepath.Join(cacheDir, "global", "npm", "cache.tgz")
-	pnpmFile := filepath.Join(cacheDir, "global", "pnpm-store", "v3", "files", "pkg")
+	pnpmFile := filepath.Join(cacheDir, "global", "pnpm", "v3", "files", "pkg")
 
 	writeSizedFile(t, goBuildFile, 8192)
 	writeSizedFile(t, goModFile, 8192)
 	writeSizedFile(t, npmFile, 4096)
 	writeSizedFile(t, pnpmFile, 4096)
-	writeSizedFile(t, aimCargoFile, 8192)
-	writeSizedFile(t, webCargoFile, 8192)
 
 	// Simulate read-only Go module cache directories and files (0444/0555).
 	require.NoError(t, os.Chmod(goModFile, 0o444))
@@ -72,15 +77,14 @@ repos:
 	require.NoError(t, err)
 	assert.True(t, dryRep.DryRun)
 	assert.False(t, dryRep.HostGoCleaned)
-	assert.Len(t, dryRep.Targets, 6)
+	assert.Len(t, dryRep.Targets, 4)
 	assert.Positive(t, dryRep.TotalFreedBytes)
 	assert.FileExists(t, goBuildFile)
 	assert.FileExists(t, goModFile)
 	assert.FileExists(t, npmFile)
 	assert.FileExists(t, pnpmFile)
-	assert.FileExists(t, aimCargoFile)
 
-	// 2. Filter by --kind go-mod deletes read-only go-mod and keeps go-build & cargo.
+	// 2. Filter by --kind go-mod deletes read-only go-mod and keeps go-build.
 	modRep, err := Clean(context.Background(), CleanOptions{
 		ConfigDir: cfgDir,
 		Kind:      "go-mod",
@@ -91,7 +95,6 @@ repos:
 	assert.True(t, modRep.Targets[0].Deleted)
 	assert.NoFileExists(t, goModFile)
 	assert.FileExists(t, goBuildFile)
-	assert.FileExists(t, aimCargoFile)
 
 	// 2b. Filter by --kind npm deletes only npm cache.
 	npmRep, err := Clean(context.Background(), CleanOptions{
@@ -104,7 +107,7 @@ repos:
 	assert.NoFileExists(t, npmFile)
 	assert.FileExists(t, pnpmFile)
 
-	// 2c. Filter by --kind pnpm deletes only pnpm-store.
+	// 2c. Filter by --kind pnpm deletes only the pnpm store.
 	pnpmRep, err := Clean(context.Background(), CleanOptions{
 		ConfigDir: cfgDir,
 		Kind:      "pnpm",
@@ -114,32 +117,15 @@ repos:
 	assert.Equal(t, "pnpm", pnpmRep.Targets[0].Kind)
 	assert.NoFileExists(t, pnpmFile)
 
-	// 3. Filter by --repo aim deletes only aim cargo-target and keeps web cargo-target.
-	repoRep, err := Clean(context.Background(), CleanOptions{
-		ConfigDir: cfgDir,
-		Repo:      "aim",
-	})
-	require.NoError(t, err)
-	assert.Len(t, repoRep.Targets, 1)
-	assert.Equal(t, "aim", repoRep.Targets[0].Repo)
-	assert.NoFileExists(t, aimCargoFile)
-	assert.FileExists(t, webCargoFile)
-	assert.FileExists(t, goBuildFile)
-
-	// 4. Reject invalid combinations.
-	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Kind: "yarn"})
-	assert.Error(t, err)
-	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "aim", Kind: "go-build"})
-	assert.Error(t, err)
-	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "aim", Kind: "npm"})
-	assert.Error(t, err)
-	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "aim", Kind: "pnpm"})
-	assert.Error(t, err)
-	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "missing"})
-	assert.Error(t, err)
+	// 3. Reject unknown kinds.
+	for _, kind := range []string{"yarn", "cargo"} {
+		_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Kind: kind})
+		assert.Error(t, err, kind)
+	}
 }
 
 func TestClean_RejectsSymlinkTargetsAndRoots(t *testing.T) {
+	isolateHostCaches(t)
 	outside := t.TempDir()
 	precious := filepath.Join(outside, "precious.txt")
 	writeSizedFile(t, precious, 1024)
@@ -168,6 +154,7 @@ func TestClean_RejectsSymlinkTargetsAndRoots(t *testing.T) {
 }
 
 func TestClean_IncludeHostGoCacheOptIn(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
 	hostGoCache := filepath.Join(t.TempDir(), "host-gocache")
 	writeSizedFile(t, filepath.Join(hostGoCache, "a.o"), 4096)
@@ -195,6 +182,7 @@ func TestClean_IncludeHostGoCacheOptIn(t *testing.T) {
 }
 
 func TestStatus_HostHintsWhenOffAndStaleWorkDirs(t *testing.T) {
+	isolateHostCaches(t)
 	cfgDir := t.TempDir()
 	workDir := filepath.Join(cfgDir, "_work")
 	doneID := "7c7c7c7c-0000-4444-8888-123456789012"

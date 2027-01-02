@@ -785,15 +785,7 @@ func configureCoordinator(
 		} else if vaultProv != nil {
 			c.WithVault(vaultProv)
 		}
-		var cacheYAML config.CacheYAMLConfig
-		if yamlCfg != nil {
-			cacheYAML = yamlCfg.Cache
-		}
-		if resolvedCache, err := config.ResolveCacheConfig(cfgDir, cacheYAML); err != nil {
-			logger.Error("Failed to resolve cache configuration", "error", err)
-		} else {
-			c.WithCacheConfig(resolvedCache)
-		}
+		c.WithCacheConfig(func() (config.ResolvedCacheConfig, error) { return config.LoadCacheConfig(cfgDir) })
 		return
 	}
 	type limitsSetter interface {

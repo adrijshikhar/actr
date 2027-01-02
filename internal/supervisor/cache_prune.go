@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/cache"
@@ -14,27 +15,9 @@ import (
 
 const defaultIdleMaintenanceInterval = 5 * time.Minute
 
-type maintenancePolicy struct {
-	baseDir     string
-	pruneCache  bool
-	maxLogBytes int64
-}
-
-func buildMaintenancePolicy(cfg *config.SupervisorConfig, sockPath string) maintenancePolicy {
-	if cfg == nil {
-		return maintenancePolicy{}
-	}
-	baseDir := supervisorConfigBaseDir(cfg, sockPath)
-	return maintenancePolicy{
-		baseDir:     baseDir,
-		pruneCache:  shouldRunIdleCachePrune(cfg, baseDir),
-		maxLogBytes: maxDaemonLogBytes(cfg),
-	}
-}
-
-// RunIdleMaintenance checks whether idle cache pruning or daemon log rotation
-// is enabled, acquires the ResourceManager maintenance gate without blocking jobs,
-// and executes maintenance before releasing the gate.
+// RunIdleMaintenance reads the cache limits and the log limit, acquires the
+// ResourceManager maintenance gate without blocking jobs, and executes maintenance
+// before releasing the gate.
 func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -44,56 +27,82 @@ func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 	}
 
 	s.mu.RLock()
-	policy := s.maintPolicy
+	baseDir := supervisorConfigBaseDir(s.cfg, s.sockPath)
 	resMgr := s.resMgr
 	pruneFn := s.pruneCacheFn
 	s.mu.RUnlock()
 
-	if resMgr == nil || (!policy.pruneCache && policy.maxLogBytes <= 0) {
-		return nil
+	prune, maxLogBytes, readErr := maintenanceLimits(baseDir)
+	if resMgr == nil || (!prune && maxLogBytes <= 0) {
+		return readErr
 	}
 
 	release, err := resMgr.BeginMaintenance()
 	if errors.Is(err, ErrMaintenanceBusy) || errors.Is(err, ErrMaintenanceActive) {
-		return nil
+		return readErr
 	}
 	if err != nil {
 		return err
 	}
 	defer release()
 
-	var firstErr error
-	if policy.pruneCache {
-		if pruneFn == nil {
-			pruneFn = cache.Prune
-		}
-		rep, err := pruneFn(ctx, cache.PruneOptions{
-			ConfigDir: policy.baseDir,
-		})
-		if err != nil {
-			logger.Warn("supervisor: idle cache prune failed", "error", err)
-			firstErr = err
-		} else if rep != nil && rep.TotalFreedBytes > 0 {
-			logger.Info("supervisor: idle cache prune completed",
-				"freedBytes", rep.TotalFreedBytes,
-				"targets", len(rep.Targets),
-			)
-		}
+	var pruneErr, logErr error
+	if prune {
+		pruneErr = pruneIdleCaches(ctx, baseDir, pruneFn)
 	}
+	if maxLogBytes > 0 {
+		logErr = rotateDaemonLog(baseDir, maxLogBytes)
+	}
+	return errors.Join(readErr, pruneErr, logErr)
+}
 
-	if policy.maxLogBytes > 0 {
-		logPath := service.DaemonLogPath(policy.baseDir)
-		rotated, freed, err := storage.RotateLogIfExceeds(logPath, policy.maxLogBytes)
-		if err != nil {
-			logger.Warn("supervisor: daemon log rotation failed", "path", logPath, "error", err)
-			if firstErr == nil {
-				firstErr = err
-			}
-		} else if rotated {
-			logger.Info("supervisor: rotated daemon log", "path", logPath, "freedBytes", freed)
-		}
+// maintenanceLimits reads the settings anew, so that a change needs no restart.
+func maintenanceLimits(baseDir string) (prune bool, maxLogBytes int64, err error) {
+	cacheCfg, cacheErr := config.LoadCacheConfig(baseDir)
+	if cacheErr != nil {
+		logger.Warn("supervisor: cache settings not readable", "error", cacheErr)
+		cacheErr = fmt.Errorf("load cache settings: %w", cacheErr)
 	}
-	return firstErr
+	retention, _, logErr := config.LoadRetention(baseDir)
+	if logErr != nil {
+		logger.Warn("supervisor: log limit not readable", "error", logErr)
+		logErr = fmt.Errorf("load log limit: %w", logErr)
+	}
+	if mb := retention.MaxDaemonLogMB; mb != nil && *mb > 0 {
+		maxLogBytes = *mb * 1024 * 1024
+	}
+	return cacheErr == nil && cacheCfg.HasLimit(), maxLogBytes, errors.Join(cacheErr, logErr)
+}
+
+func pruneIdleCaches(ctx context.Context, baseDir string, pruneFn func(context.Context, cache.PruneOptions) (*cache.PruneReport, error)) error {
+	if pruneFn == nil {
+		pruneFn = cache.Prune
+	}
+	rep, err := pruneFn(ctx, cache.PruneOptions{ConfigDir: baseDir})
+	if err != nil {
+		logger.Warn("supervisor: idle cache prune failed", "error", err)
+		return fmt.Errorf("prune idle caches: %w", err)
+	}
+	if rep != nil && rep.TotalFreedBytes > 0 {
+		logger.Info("supervisor: idle cache prune completed",
+			"freedBytes", rep.TotalFreedBytes,
+			"targets", len(rep.Targets),
+		)
+	}
+	return nil
+}
+
+func rotateDaemonLog(baseDir string, maxBytes int64) error {
+	logPath := service.DaemonLogPath(baseDir)
+	rotated, freed, err := storage.RotateLogIfExceeds(logPath, maxBytes)
+	if err != nil {
+		logger.Warn("supervisor: daemon log rotation failed", "path", logPath, "error", err)
+		return fmt.Errorf("rotate daemon log: %w", err)
+	}
+	if rotated {
+		logger.Info("supervisor: rotated daemon log", "path", logPath, "freedBytes", freed)
+	}
+	return nil
 }
 
 // triggerIdleMaintenance schedules RunIdleMaintenance on a non-blocking background
@@ -102,13 +111,9 @@ func (s *Supervisor) triggerIdleMaintenance() {
 	s.mu.RLock()
 	running := s.running
 	ctx := s.pollingCtx
-	policy := s.maintPolicy
 	s.mu.RUnlock()
 
 	if !running || ctx == nil || ctx.Err() != nil {
-		return
-	}
-	if !policy.pruneCache && policy.maxLogBytes <= 0 {
 		return
 	}
 	if !s.maintRunning.CompareAndSwap(false, true) {
@@ -121,34 +126,4 @@ func (s *Supervisor) triggerIdleMaintenance() {
 		defer s.maintRunning.Store(false)
 		_ = s.RunIdleMaintenance(ctx)
 	}()
-}
-
-func shouldRunIdleCachePrune(cfg *config.SupervisorConfig, baseDir string) bool {
-	if cfg == nil {
-		return false
-	}
-	if globalResolved, err := config.ResolveCacheConfig(baseDir, cfg.Global.Cache); err == nil {
-		if hasIdlePruneThreshold(globalResolved) {
-			return true
-		}
-	}
-	for _, repo := range cfg.Repos {
-		if rc, err := config.ResolveRepoCacheConfig(baseDir, cfg.Global.Cache, repo.Cache); err == nil {
-			if hasIdlePruneThreshold(rc) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func hasIdlePruneThreshold(rc config.ResolvedCacheConfig) bool {
-	return rc.PruneOnIdle && (rc.MaxDiskMB > 0 || rc.MaxAgeDays > 0 || rc.MinFreeGB > 0)
-}
-
-func maxDaemonLogBytes(cfg *config.SupervisorConfig) int64 {
-	if cfg == nil || cfg.Global.Retention.MaxDaemonLogMB == nil || *cfg.Global.Retention.MaxDaemonLogMB <= 0 {
-		return 0
-	}
-	return *cfg.Global.Retention.MaxDaemonLogMB * 1024 * 1024
 }

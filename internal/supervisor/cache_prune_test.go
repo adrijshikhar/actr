@@ -16,73 +16,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func boolPtr(v bool) *bool    { return &v }
-func int64Ptr(v int64) *int64 { return &v }
-
-func TestRunIdleMaintenance_SkipsWhenDisabledOrNoThreshold(t *testing.T) {
-	cfgDir := t.TempDir()
-	cfg := &config.SupervisorConfig{
-		Version:   "1",
-		ConfigDir: cfgDir,
-		Global: config.GlobalConfig{
-			MaxConcurrentJobs: 1,
-			Cache: config.CacheYAMLConfig{
-				Isolate:     boolPtr(true),
-				PruneOnIdle: boolPtr(false),
-				MaxDiskMB:   int64Ptr(1),
-			},
-		},
-		Repos: map[string]config.RepoConfig{
-			"aim": {URL: "https://github.com/example/aim", ConfigDir: filepath.Join(cfgDir, "repos", "aim")},
-		},
+// maintenanceSupervisor returns a supervisor whose config file in cfgDir holds the given global settings.
+func maintenanceSupervisor(t *testing.T, cfgDir, global string) *Supervisor {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, name := range []string{"PNPM_HOME", "GOCACHE", "GOMODCACHE", "npm_config_cache",
+		"npm_config_store_dir", "XDG_CACHE_HOME", "XDG_DATA_HOME"} {
+		t.Setenv(name, "")
 	}
-
+	writeMaintenanceConfig(t, cfgDir, global)
+	cfg, err := config.LoadSupervisorConfig(filepath.Join(cfgDir, "config.yaml"))
+	require.NoError(t, err)
 	s, err := NewSupervisor(cfg, "")
 	require.NoError(t, err)
+	return s
+}
 
+func writeMaintenanceConfig(t *testing.T, cfgDir, global string) {
+	t.Helper()
+	content := "version: \"1\"\nglobal:\n  max_concurrent_jobs: 1\n" + global +
+		"repos:\n  aim:\n    url: https://github.com/example/aim\n"
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(content), 0o600))
+}
+
+func countPrunes(s *Supervisor) *atomic.Int32 {
 	var calls atomic.Int32
 	s.pruneCacheFn = func(context.Context, cache.PruneOptions) (*cache.PruneReport, error) {
 		calls.Add(1)
 		return &cache.PruneReport{}, nil
 	}
+	return &calls
+}
+
+const limitedCache = "  cache:\n    isolate: true\n    max_disk_mb: 1\n"
+
+func TestRunIdleMaintenance_ReadsLimitsEachRun(t *testing.T) {
+	cfgDir := t.TempDir()
+	s := maintenanceSupervisor(t, cfgDir, "  cache:\n    isolate: true\n")
+	calls := countPrunes(s)
 
 	require.NoError(t, s.RunIdleMaintenance(context.Background()))
-	assert.Equal(t, int32(0), calls.Load())
+	assert.Equal(t, int32(0), calls.Load(), "no limit = no maintenance")
 
-	// Enable PruneOnIdle without any threshold > 0 -> still skips.
-	cfg.Global.Cache.PruneOnIdle = boolPtr(true)
-	cfg.Global.Cache.MaxDiskMB = int64Ptr(0)
-	require.NoError(t, s.Reload(cfg))
+	writeMaintenanceConfig(t, cfgDir, limitedCache)
 	require.NoError(t, s.RunIdleMaintenance(context.Background()))
-	assert.Equal(t, int32(0), calls.Load())
+	assert.Equal(t, int32(1), calls.Load(), "a new limit counts without a reload")
+
+	writeMaintenanceConfig(t, cfgDir, "  cache:\n    max_disk_mb: -1\n")
+	require.Error(t, s.RunIdleMaintenance(context.Background()))
+	assert.Equal(t, int32(1), calls.Load())
+	assert.False(t, s.resMgr.InMaintenance())
 }
 
 func TestRunIdleMaintenance_SkipsImmediatelyWhenBusyOrActive(t *testing.T) {
-	cfgDir := t.TempDir()
-	cfg := &config.SupervisorConfig{
-		Version:   "1",
-		ConfigDir: cfgDir,
-		Global: config.GlobalConfig{
-			MaxConcurrentJobs: 1,
-			Cache: config.CacheYAMLConfig{
-				Isolate:     boolPtr(true),
-				PruneOnIdle: boolPtr(true),
-				MaxDiskMB:   int64Ptr(1),
-			},
-		},
-		Repos: map[string]config.RepoConfig{
-			"aim": {URL: "https://github.com/example/aim", ConfigDir: filepath.Join(cfgDir, "repos", "aim")},
-		},
-	}
-
-	s, err := NewSupervisor(cfg, "")
-	require.NoError(t, err)
-
-	var calls atomic.Int32
-	s.pruneCacheFn = func(context.Context, cache.PruneOptions) (*cache.PruneReport, error) {
-		calls.Add(1)
-		return &cache.PruneReport{}, nil
-	}
+	s := maintenanceSupervisor(t, t.TempDir(), limitedCache)
+	calls := countPrunes(s)
 
 	// Busy job -> returns immediately without running prune or blocking.
 	p, err := s.resMgr.Acquire(context.Background())
@@ -108,29 +96,11 @@ func TestRunIdleMaintenance_SkipsImmediatelyWhenBusyOrActive(t *testing.T) {
 
 func TestRunIdleMaintenance_PrunesOnDiskAndReleasesGate(t *testing.T) {
 	cfgDir := t.TempDir()
-	cfgYAML := `version: "1"
-global:
-  max_concurrent_jobs: 1
-  cache:
-    isolate: true
-    prune_on_idle: true
-    max_disk_mb: 1
-repos:
-  aim:
-    url: https://github.com/example/aim
-`
-	cfgPath := filepath.Join(cfgDir, "config.yaml")
-	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgYAML), 0o600))
-
-	cfg, err := config.LoadSupervisorConfig(cfgPath)
-	require.NoError(t, err)
+	s := maintenanceSupervisor(t, cfgDir, limitedCache)
 
 	goBuild := filepath.Join(cfgDir, "_cache", "global", "go-build", "obj")
 	require.NoError(t, os.MkdirAll(filepath.Dir(goBuild), 0o755))
 	require.NoError(t, os.WriteFile(goBuild, make([]byte, 1200*1024), 0o644))
-
-	s, err := NewSupervisor(cfg, "")
-	require.NoError(t, err)
 
 	require.NoError(t, s.RunIdleMaintenance(context.Background()))
 	assert.NoFileExists(t, goBuild)
@@ -138,32 +108,9 @@ repos:
 }
 
 func TestSupervisor_PeriodicIdleMaintenanceAndSingleflight(t *testing.T) {
-	cfgDir := t.TempDir()
-	cfg := &config.SupervisorConfig{
-		Version:   "1",
-		ConfigDir: cfgDir,
-		Global: config.GlobalConfig{
-			MaxConcurrentJobs: 1,
-			Cache: config.CacheYAMLConfig{
-				Isolate:     boolPtr(true),
-				PruneOnIdle: boolPtr(true),
-				MaxDiskMB:   int64Ptr(1),
-			},
-		},
-		Repos: map[string]config.RepoConfig{
-			"aim": {URL: "https://github.com/example/aim", ConfigDir: filepath.Join(cfgDir, "repos", "aim")},
-		},
-	}
-
-	s, err := NewSupervisor(cfg, "")
-	require.NoError(t, err)
+	s := maintenanceSupervisor(t, t.TempDir(), limitedCache)
 	s.idleMaintInterval = 20 * time.Millisecond
-
-	var calls atomic.Int32
-	s.pruneCacheFn = func(context.Context, cache.PruneOptions) (*cache.PruneReport, error) {
-		calls.Add(1)
-		return &cache.PruneReport{}, nil
-	}
+	calls := countPrunes(s)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -184,22 +131,7 @@ func TestRunIdleMaintenance_RotatesDaemonLog(t *testing.T) {
 	logPath := service.DaemonLogPath(cfgDir)
 	require.NoError(t, os.WriteFile(logPath, bytes.Repeat([]byte("L"), 2*1024*1024), 0o600))
 
-	cfg := &config.SupervisorConfig{
-		Version:   "1",
-		ConfigDir: cfgDir,
-		Global: config.GlobalConfig{
-			MaxConcurrentJobs: 1,
-			Retention: config.RetentionYAMLConfig{
-				MaxDaemonLogMB: int64Ptr(1),
-			},
-		},
-		Repos: map[string]config.RepoConfig{
-			"aim": {URL: "https://github.com/example/aim", ConfigDir: filepath.Join(cfgDir, "repos", "aim")},
-		},
-	}
-
-	s, err := NewSupervisor(cfg, "")
-	require.NoError(t, err)
+	s := maintenanceSupervisor(t, cfgDir, "  retention:\n    max_daemon_log_mb: 1\n")
 
 	require.NoError(t, s.RunIdleMaintenance(context.Background()))
 

@@ -85,9 +85,7 @@ func newCacheStatusCmd(configDirFlag *string) *cobra.Command {
 func newCacheCleanCmd(configDirFlag *string) *cobra.Command {
 	var (
 		dryRunFlag             bool
-		repoFlag               string
 		kindFlag               string
-		allFlag                bool
 		includeHostGoCacheFlag bool
 		jsonFlag               bool
 	)
@@ -114,9 +112,7 @@ func newCacheCleanCmd(configDirFlag *string) *cobra.Command {
 			report, err := cache.Clean(ctx, cache.CleanOptions{
 				ConfigDir:          cfgDir,
 				DryRun:             dryRunFlag,
-				Repo:               repoFlag,
 				Kind:               kindFlag,
-				All:                allFlag,
 				IncludeHostGoCache: includeHostGoCacheFlag,
 			})
 			if err != nil {
@@ -131,9 +127,7 @@ func newCacheCleanCmd(configDirFlag *string) *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&dryRunFlag, "dry-run", false, "show what would be cleaned without deleting files")
-	cmd.Flags().StringVar(&repoFlag, "repo", "", "clean per-repo caches only for this repository alias")
-	cmd.Flags().StringVar(&kindFlag, "kind", "", "clean only one cache kind (go-build, go-mod, cargo, npm, pnpm)")
-	cmd.Flags().BoolVar(&allFlag, "all", false, "include all cache kinds and any discovered per-repo caches")
+	cmd.Flags().StringVar(&kindFlag, "kind", "", "clean only one cache kind (go-build, go-mod, npm, pnpm)")
 	cmd.Flags().BoolVar(&includeHostGoCacheFlag, "include-host-go-cache", false, "also run 'go clean -cache' for the host Go build cache")
 	cmd.Flags().BoolVar(&jsonFlag, "json", false, "output result as JSON")
 
@@ -202,12 +196,8 @@ func printCacheStatus(w io.Writer, r *cache.StatusReport) error {
 	fmt.Fprintf(w, "Isolation:  %s\n\n", isolation)
 
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "KIND\tSCOPE\tSTATE\tSIZE\tPATH")
+	fmt.Fprintln(tw, "KIND\tSTATE\tSIZE\tPATH")
 	for _, t := range r.Targets {
-		scope := t.Scope
-		if t.Repo != "" {
-			scope = "repo:" + t.Repo
-		}
 		state := "missing"
 		if t.Symlink {
 			state = "symlink (skipped)"
@@ -218,7 +208,7 @@ func printCacheStatus(w io.Writer, r *cache.StatusReport) error {
 				state = "present"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.Kind, scope, state, formatHumanBytes(t.Bytes), t.Path)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.Kind, state, formatHumanBytes(t.Bytes), t.Path)
 	}
 	_ = tw.Flush()
 
@@ -256,13 +246,9 @@ func printCacheClean(w io.Writer, r *cache.CleanReport) error {
 	}
 	if len(r.Targets) > 0 {
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "KIND\tSCOPE\tBYTES\tPATH")
+		fmt.Fprintln(tw, "KIND\tBYTES\tPATH")
 		for _, t := range r.Targets {
-			scope := t.Scope
-			if t.Repo != "" {
-				scope = "repo:" + t.Repo
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.Kind, scope, formatHumanBytes(t.FreedBytes), t.Path)
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", t.Kind, formatHumanBytes(t.FreedBytes), t.Path)
 		}
 		_ = tw.Flush()
 	}

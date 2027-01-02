@@ -21,6 +21,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/action"
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
@@ -51,7 +52,7 @@ type Coordinator struct {
 	repoURL           string
 	defaultRepo       string
 	repoAlias         string
-	cacheCfg          config.ResolvedCacheConfig
+	cacheCfg          func() (config.ResolvedCacheConfig, error)
 	tracer            *telemetry.Manager
 	ownsDefaultTracer bool
 	actionResolver    action.Resolver
@@ -105,11 +106,11 @@ func (c *Coordinator) WithRepoAlias(alias string) *Coordinator {
 	return c
 }
 
-// WithCacheConfig configures opt-in host-driver cache isolation settings for this Coordinator.
-func (c *Coordinator) WithCacheConfig(cfg config.ResolvedCacheConfig) *Coordinator {
+// WithCacheConfig sets where the host-driver cache isolation settings are read at each job start.
+func (c *Coordinator) WithCacheConfig(load func() (config.ResolvedCacheConfig, error)) *Coordinator {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.cacheCfg = cfg
+	c.cacheCfg = load
 	return c
 }
 
@@ -2760,32 +2761,32 @@ func hydrateJobEnvironment(
 
 func (c *Coordinator) applyIsolatedCaches(d driver.Driver, job *protocol.JobSpecification, env map[string]string) error {
 	c.mu.RLock()
-	cacheCfg := c.cacheCfg
-	repoAlias := c.repoAlias
-	runnerName := c.runnerName
+	load := c.cacheCfg
 	c.mu.RUnlock()
 
-	if !cacheCfg.Isolate {
-		return nil
-	}
-	if d == nil || !strings.EqualFold(d.Name(), "host") {
+	if load == nil || d == nil || !strings.EqualFold(d.Name(), "host") {
 		return nil
 	}
 	if job != nil && job.Container != nil {
 		return nil
 	}
+	cacheCfg, err := load()
+	if err != nil {
+		logger.Warn("cache settings not readable, job runs without own caches", "error", err)
+		return nil
+	}
+	if !cacheCfg.Isolate {
+		return nil
+	}
 
-	alias := cacheRepoAlias(repoAlias, runnerName)
 	entries := []struct {
 		kind   string
 		envVar string
-		dir    string
 	}{
-		{config.CacheKindGoBuild, "GOCACHE", cacheCfg.GoBuildDir()},
-		{config.CacheKindGoMod, "GOMODCACHE", cacheCfg.GoModDir()},
-		{config.CacheKindCargo, "CARGO_TARGET_DIR", cacheCfg.CargoTargetDir(alias)},
-		{config.CacheKindNPM, "npm_config_cache", cacheCfg.NPMCacheDir()},
-		{config.CacheKindPNPM, "PNPM_STORE_DIR", cacheCfg.PNPMStoreDir()},
+		{config.CacheKindGoBuild, "GOCACHE"},
+		{config.CacheKindGoMod, "GOMODCACHE"},
+		{config.CacheKindNPM, "npm_config_cache"},
+		{config.CacheKindPNPM, "PNPM_STORE_DIR"},
 	}
 	for _, entry := range entries {
 		if !cacheCfg.HasKind(entry.kind) {
@@ -2794,23 +2795,13 @@ func (c *Coordinator) applyIsolatedCaches(d driver.Driver, job *protocol.JobSpec
 		if _, exists := env[entry.envVar]; exists {
 			continue
 		}
-		if err := os.MkdirAll(entry.dir, 0o700); err != nil {
-			return fmt.Errorf("create %s cache dir %q: %w", entry.kind, entry.dir, err)
+		dir := cacheCfg.KindDir(entry.kind)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("create %s cache dir %q: %w", entry.kind, dir, err)
 		}
-		env[entry.envVar] = entry.dir
+		env[entry.envVar] = dir
 	}
 	return nil
-}
-
-func cacheRepoAlias(repoAlias, runnerName string) string {
-	trimmed := strings.TrimSpace(repoAlias)
-	if config.ValidateRepoAlias(trimmed) == nil {
-		return trimmed
-	}
-	if trimmed != "" {
-		return driver.SanitizeFileComponent(trimmed, "default")
-	}
-	return driver.SanitizeFileComponent(strings.TrimSpace(runnerName), "default")
 }
 
 func (c *Coordinator) startLeaseRenewal(

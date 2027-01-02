@@ -32,8 +32,6 @@ type StatusOptions struct {
 // TargetStatus describes one configured or discovered runner cache directory.
 type TargetStatus struct {
 	Kind     string `json:"kind"`
-	Scope    string `json:"scope"`
-	Repo     string `json:"repo,omitempty"`
 	Path     string `json:"path"`
 	Exists   bool   `json:"exists"`
 	Symlink  bool   `json:"symlink,omitempty"`
@@ -54,7 +52,6 @@ type HostCacheHint struct {
 type StatusReport struct {
 	ConfigDir       string          `json:"config_dir"`
 	CacheDir        string          `json:"cache_dir"`
-	MultiRepo       bool            `json:"multi_repo"`
 	Isolate         bool            `json:"isolate"`
 	Targets         []TargetStatus  `json:"targets"`
 	TotalCacheBytes int64           `json:"total_cache_bytes"`
@@ -71,9 +68,7 @@ type StatusReport struct {
 type CleanOptions struct {
 	ConfigDir          string
 	DryRun             bool
-	Repo               string
 	Kind               string
-	All                bool
 	IncludeHostGoCache bool
 	HostGoEnv          func(name string) string
 	RunHostGoClean     func(ctx context.Context) error
@@ -82,8 +77,6 @@ type CleanOptions struct {
 // CleanedTarget reports the outcome for a single cache target.
 type CleanedTarget struct {
 	Kind       string `json:"kind"`
-	Scope      string `json:"scope"`
-	Repo       string `json:"repo,omitempty"`
 	Path       string `json:"path"`
 	FreedBytes int64  `json:"freed_bytes"`
 	Deleted    bool   `json:"deleted"`
@@ -103,8 +96,6 @@ type CleanReport struct {
 
 type cacheTargetSpec struct {
 	kind     string
-	scope    string
-	repo     string
 	rootDir  string
 	rel      string
 	isolated bool
@@ -134,23 +125,13 @@ func Status(ctx context.Context, opts StatusOptions) (*StatusReport, error) {
 		historyDBPath = filepath.Join(cfgDir, "history.db")
 	}
 
-	anyIsolated := loaded.Global.Isolate
-	for _, r := range loaded.Repos {
-		if r.Cache.Isolate {
-			anyIsolated = true
-			break
-		}
-	}
-
-	specs := collectTargetSpecs(loaded, true)
+	specs := collectTargetSpecs(loaded)
 	targets := make([]TargetStatus, 0, len(specs))
 	var totalBytes int64
 	for _, spec := range specs {
 		fullPath := filepath.Join(spec.rootDir, spec.rel)
 		ts := TargetStatus{
 			Kind:     spec.kind,
-			Scope:    spec.scope,
-			Repo:     spec.repo,
 			Path:     fullPath,
 			Isolated: spec.isolated,
 		}
@@ -189,9 +170,8 @@ func Status(ctx context.Context, opts StatusOptions) (*StatusReport, error) {
 
 	report := &StatusReport{
 		ConfigDir:       cfgDir,
-		CacheDir:        loaded.Global.Dir,
-		MultiRepo:       loaded.MultiRepo,
-		Isolate:         anyIsolated,
+		CacheDir:        loaded.Dir,
+		Isolate:         loaded.Isolate,
 		Targets:         targets,
 		TotalCacheBytes: totalBytes,
 		StaleWorkDirs:   staleCount,
@@ -202,7 +182,7 @@ func Status(ctx context.Context, opts StatusOptions) (*StatusReport, error) {
 		HistoryDBBytes:  historyBytes,
 	}
 
-	if !anyIsolated {
+	if !loaded.Isolate {
 		report.HostHints = measureHostGoHints(ctx, opts.HostGoEnv)
 	}
 
@@ -216,19 +196,9 @@ func Clean(ctx context.Context, opts CleanOptions) (*CleanReport, error) {
 		return nil, err
 	}
 	kindFilter := strings.TrimSpace(opts.Kind)
-	if kindFilter != "" && !config.ValidCacheKind(kindFilter) {
-		return nil, fmt.Errorf("invalid cache kind %q; expected one of go-build, go-mod, cargo, npm, pnpm", opts.Kind)
+	if kindFilter != "" && !slices.Contains(config.CacheKinds, kindFilter) {
+		return nil, fmt.Errorf("invalid cache kind %q; expected one of go-build, go-mod, npm, pnpm", opts.Kind)
 	}
-	repoFilter := strings.TrimSpace(opts.Repo)
-	if repoFilter != "" {
-		if err := config.ValidateRepoAlias(repoFilter); err != nil {
-			return nil, err
-		}
-		if kindFilter == config.CacheKindGoBuild || kindFilter == config.CacheKindGoMod || kindFilter == config.CacheKindNPM || kindFilter == config.CacheKindPNPM {
-			return nil, fmt.Errorf("cache kind %q is global and cannot be scoped to --repo %q", kindFilter, repoFilter)
-		}
-	}
-
 	cfgDir := opts.ConfigDir
 	if cfgDir == "" {
 		cfgDir = config.DefaultConfigDir()
@@ -238,21 +208,10 @@ func Clean(ctx context.Context, opts CleanOptions) (*CleanReport, error) {
 		return nil, err
 	}
 
-	if repoFilter != "" && loaded.MultiRepo {
-		known := slices.ContainsFunc(loaded.Repos, func(r config.RepoCacheEntry) bool { return r.Alias == repoFilter })
-		onDisk := dirExists(filepath.Join(loaded.Global.Dir, "repos", repoFilter))
-		if !known && !onDisk {
-			return nil, fmt.Errorf("unknown repository alias %q", repoFilter)
-		}
-	}
-
-	specs := collectTargetSpecs(loaded, opts.All || !loaded.MultiRepo || repoFilter != "")
+	specs := collectTargetSpecs(loaded)
 	filtered := make([]cacheTargetSpec, 0, len(specs))
 	for _, spec := range specs {
 		if kindFilter != "" && spec.kind != kindFilter {
-			continue
-		}
-		if repoFilter != "" && (spec.scope != "repo" || spec.repo != repoFilter) {
 			continue
 		}
 		if err := verifyTargetContainmentAndNoSymlinks(cfgDir, spec.rootDir, spec.rel); err != nil {
@@ -263,7 +222,7 @@ func Clean(ctx context.Context, opts CleanOptions) (*CleanReport, error) {
 
 	report := &CleanReport{
 		ConfigDir: cfgDir,
-		CacheDir:  loaded.Global.Dir,
+		CacheDir:  loaded.Dir,
 		DryRun:    opts.DryRun,
 		Targets:   make([]CleanedTarget, 0, len(filtered)),
 	}
@@ -283,8 +242,6 @@ func Clean(ctx context.Context, opts CleanOptions) (*CleanReport, error) {
 			}
 			report.Targets = append(report.Targets, CleanedTarget{
 				Kind:       spec.kind,
-				Scope:      spec.scope,
-				Repo:       spec.repo,
 				Path:       fullPath,
 				FreedBytes: size,
 				Deleted:    false,
@@ -300,8 +257,6 @@ func Clean(ctx context.Context, opts CleanOptions) (*CleanReport, error) {
 		}
 		report.Targets = append(report.Targets, CleanedTarget{
 			Kind:       spec.kind,
-			Scope:      spec.scope,
-			Repo:       spec.repo,
 			Path:       fullPath,
 			FreedBytes: freed,
 			Deleted:    true,
@@ -343,98 +298,16 @@ func Clean(ctx context.Context, opts CleanOptions) (*CleanReport, error) {
 	return report, nil
 }
 
-func collectTargetSpecs(loaded config.LoadedCacheConfig, includeDiskRepos bool) []cacheTargetSpec {
-	var specs []cacheTargetSpec
-	seenPaths := map[string]bool{}
-	add := func(spec cacheTargetSpec) {
-		full := filepath.Join(spec.rootDir, spec.rel)
-		if seenPaths[full] {
-			return
-		}
-		seenPaths[full] = true
-		specs = append(specs, spec)
-	}
-
-	roots := []string{loaded.Global.Dir}
-	rootGlobalIsolated := map[string]config.ResolvedCacheConfig{
-		loaded.Global.Dir: loaded.Global,
-	}
-	for _, repo := range loaded.Repos {
-		if !slices.Contains(roots, repo.Cache.Dir) {
-			roots = append(roots, repo.Cache.Dir)
-			rootGlobalIsolated[repo.Cache.Dir] = repo.Cache
-		}
-	}
-
-	for _, root := range roots {
-		rc := rootGlobalIsolated[root]
-		add(cacheTargetSpec{
-			kind:     config.CacheKindGoBuild,
-			scope:    "global",
-			rootDir:  root,
-			rel:      filepath.Join("global", config.CacheKindGoBuild),
-			isolated: rc.Isolate && rc.HasKind(config.CacheKindGoBuild),
-		})
-		add(cacheTargetSpec{
-			kind:     config.CacheKindGoMod,
-			scope:    "global",
-			rootDir:  root,
-			rel:      filepath.Join("global", config.CacheKindGoMod),
-			isolated: rc.Isolate && rc.HasKind(config.CacheKindGoMod),
-		})
-		add(cacheTargetSpec{
-			kind:     config.CacheKindNPM,
-			scope:    "global",
-			rootDir:  root,
-			rel:      filepath.Join("global", config.CacheKindNPM),
-			isolated: rc.Isolate && rc.HasKind(config.CacheKindNPM),
-		})
-		add(cacheTargetSpec{
-			kind:     config.CacheKindPNPM,
-			scope:    "global",
-			rootDir:  root,
-			rel:      filepath.Join("global", "pnpm-store"),
-			isolated: rc.Isolate && rc.HasKind(config.CacheKindPNPM),
+func collectTargetSpecs(rc config.ResolvedCacheConfig) []cacheTargetSpec {
+	specs := make([]cacheTargetSpec, 0, len(config.CacheKinds))
+	for _, kind := range config.CacheKinds {
+		specs = append(specs, cacheTargetSpec{
+			kind:     kind,
+			rootDir:  rc.Dir,
+			rel:      filepath.Join("global", kind),
+			isolated: rc.Isolate && rc.HasKind(kind),
 		})
 	}
-
-	for _, repo := range loaded.Repos {
-		add(cacheTargetSpec{
-			kind:     config.CacheKindCargo,
-			scope:    "repo",
-			repo:     repo.Alias,
-			rootDir:  repo.Cache.Dir,
-			rel:      filepath.Join("repos", repo.Alias, "cargo-target"),
-			isolated: repo.Cache.Isolate && repo.Cache.HasKind(config.CacheKindCargo),
-		})
-	}
-
-	if includeDiskRepos {
-		for _, root := range roots {
-			reposDir := filepath.Join(root, "repos")
-			entries, err := os.ReadDir(reposDir)
-			if err != nil {
-				continue
-			}
-			for _, entry := range entries {
-				if entry.Type()&fs.ModeSymlink != 0 || !entry.IsDir() {
-					continue
-				}
-				alias := entry.Name()
-				if config.ValidateRepoAlias(alias) != nil {
-					continue
-				}
-				add(cacheTargetSpec{
-					kind:    config.CacheKindCargo,
-					scope:   "repo",
-					repo:    alias,
-					rootDir: root,
-					rel:     filepath.Join("repos", alias, "cargo-target"),
-				})
-			}
-		}
-	}
-
 	return specs
 }
 
@@ -576,9 +449,4 @@ func runDefaultHostGoClean(ctx context.Context) error {
 		return fmt.Errorf("go clean -cache: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func dirExists(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.IsDir()
 }

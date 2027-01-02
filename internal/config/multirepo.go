@@ -188,7 +188,6 @@ type RepoConfig struct {
 	MaxConcurrentJobs int              `json:"max_concurrent_jobs,omitempty" yaml:"max_concurrent_jobs,omitempty"`
 	Driver            string           `json:"driver,omitempty" yaml:"driver,omitempty"`
 	Limits            LimitsYAMLConfig `json:"limits" yaml:"limits"`
-	Cache             CacheYAMLConfig  `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Vault             VaultYAMLConfig  `json:"vault,omitempty" yaml:"vault,omitempty"`
 }
 
@@ -341,9 +340,6 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 		}
 		if _, err := repo.ParseLimits(); err != nil {
 			return nil, fmt.Errorf("repo %q: %w", alias, err)
-		}
-		if _, err := ResolveRepoCacheConfig(absBaseDir, cfg.Global.Cache, repo.Cache); err != nil {
-			return nil, fmt.Errorf("repo %q cache: %w", alias, err)
 		}
 		cfg.Repos[alias] = repo
 	}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,15 +19,14 @@ import (
 
 // PruneOptions configures automatic threshold-based cache and stale workspace pruning.
 type PruneOptions struct {
-	ConfigDir    string
-	RunningJobs  []*monitor.JobInfo
-	DryRun       bool
-	MaxDiskMB    int64
-	MaxAgeDays   int
-	MinFreeGB    int64
-	Now          func() time.Time
-	DiskFreeFn   func(path string) (uint64, error)
-	RunPNPMPrune func(ctx context.Context, storeDir string) error
+	ConfigDir   string
+	RunningJobs []*monitor.JobInfo
+	DryRun      bool
+	MaxDiskMB   int64
+	MaxAgeDays  int
+	MinFreeGB   int64
+	Now         func() time.Time
+	DiskFreeFn  func(path string) (uint64, error)
 }
 
 // PruneReport summarizes an automatic Prune pass.
@@ -51,7 +49,6 @@ type measuredCacheTarget struct {
 	fullPath   string
 	bytes      int64
 	newestTime time.Time
-	maxAgeDays int
 }
 
 // Prune enforces configured max_disk_mb (with 85% hysteresis target), max_age_days,
@@ -59,9 +56,8 @@ type measuredCacheTarget struct {
 //  1. Stale completed _work/<job> directories
 //  2. go-build
 //  3. npm
-//  4. pnpm (runs `pnpm store prune` first; full wipe only if still over threshold)
-//  5. cargo (per-repo, oldest mtime first)
-//  6. go-mod (last, full wipe only for space/free-disk thresholds)
+//  4. pnpm (only for space/free-disk thresholds)
+//  5. go-mod (last, only for space/free-disk thresholds)
 func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -76,40 +72,27 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		return nil, err
 	}
 
-	maxDiskMB := loaded.Global.MaxDiskMB
+	maxDiskMB := loaded.MaxDiskMB
 	if opts.MaxDiskMB > 0 {
 		maxDiskMB = opts.MaxDiskMB
 	}
-	maxAgeDays := loaded.Global.MaxAgeDays
+	maxAgeDays := loaded.MaxAgeDays
 	if opts.MaxAgeDays > 0 {
 		maxAgeDays = opts.MaxAgeDays
 	}
-	minFreeGB := loaded.Global.MinFreeGB
+	minFreeGB := loaded.MinFreeGB
 	if opts.MinFreeGB > 0 {
 		minFreeGB = opts.MinFreeGB
 	}
 
-	repoMaxAge := make(map[string]int, len(loaded.Repos))
-	anyRepoMaxAge := false
-	for _, r := range loaded.Repos {
-		age := r.Cache.MaxAgeDays
-		if opts.MaxAgeDays > 0 {
-			age = opts.MaxAgeDays
-		}
-		repoMaxAge[r.Alias] = age
-		if age > 0 {
-			anyRepoMaxAge = true
-		}
-	}
-
 	report := &PruneReport{
 		ConfigDir: cfgDir,
-		CacheDir:  loaded.Global.Dir,
+		CacheDir:  loaded.Dir,
 		DryRun:    opts.DryRun,
 		Targets:   []CleanedTarget{},
 	}
 
-	if maxDiskMB <= 0 && maxAgeDays <= 0 && minFreeGB <= 0 && !anyRepoMaxAge {
+	if maxDiskMB <= 0 && maxAgeDays <= 0 && minFreeGB <= 0 {
 		report.Skipped = true
 		return report, nil
 	}
@@ -125,8 +108,8 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		diskFreeFn = platform.AvailableDiskBytes
 	}
 
-	specs := collectTargetSpecs(loaded, true)
-	byKind := make(map[string][]measuredCacheTarget)
+	specs := collectTargetSpecs(loaded)
+	byKind := make(map[string]measuredCacheTarget)
 	var totalCacheBytes int64
 
 	for _, spec := range specs {
@@ -153,21 +136,13 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("inspect mtime for %q: %w", fullPath, err)
 		}
-		ageLimit := maxAgeDays
-		if spec.scope == "repo" && spec.repo != "" {
-			if ra, ok := repoMaxAge[spec.repo]; ok {
-				ageLimit = ra
-			}
-		}
-
 		totalCacheBytes += sz
-		byKind[spec.kind] = append(byKind[spec.kind], measuredCacheTarget{
+		byKind[spec.kind] = measuredCacheTarget{
 			spec:       spec,
 			fullPath:   fullPath,
 			bytes:      sz,
 			newestTime: newest,
-			maxAgeDays: ageLimit,
-		})
+		}
 	}
 
 	report.BeforeBytes = totalCacheBytes
@@ -188,12 +163,12 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		if minFreeBytes == 0 {
 			return 0, nil
 		}
-		return diskFreeFn(loaded.Global.Dir)
+		return diskFreeFn(loaded.Dir)
 	}
 
 	availBefore, err := checkAvail()
 	if err != nil {
-		return nil, fmt.Errorf("check available disk space for %q: %w", loaded.Global.Dir, err)
+		return nil, fmt.Errorf("check available disk space for %q: %w", loaded.Dir, err)
 	}
 	report.AvailableBefore = availBefore
 	report.AvailableAfter = availBefore
@@ -211,7 +186,7 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		if minFreeBytes > 0 {
 			avail, err := checkAvail()
 			if err != nil {
-				return fmt.Errorf("re-check available disk space for %q: %w", loaded.Global.Dir, err)
+				return fmt.Errorf("re-check available disk space for %q: %w", loaded.Dir, err)
 			}
 			report.AvailableAfter = avail
 			needFreePrune = avail < minFreeBytes
@@ -242,7 +217,6 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		if opts.DryRun {
 			report.Targets = append(report.Targets, CleanedTarget{
 				Kind:       "work",
-				Scope:      "work",
 				Path:       fullPath,
 				FreedBytes: sw.Bytes,
 				Deleted:    false,
@@ -265,7 +239,6 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		}
 		report.Targets = append(report.Targets, CleanedTarget{
 			Kind:       "work",
-			Scope:      "work",
 			Path:       fullPath,
 			FreedBytes: freed,
 			Deleted:    true,
@@ -281,8 +254,6 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		if opts.DryRun {
 			report.Targets = append(report.Targets, CleanedTarget{
 				Kind:       t.spec.kind,
-				Scope:      t.spec.scope,
-				Repo:       t.spec.repo,
 				Path:       t.fullPath,
 				FreedBytes: t.bytes,
 				Deleted:    false,
@@ -302,8 +273,6 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		}
 		report.Targets = append(report.Targets, CleanedTarget{
 			Kind:       t.spec.kind,
-			Scope:      t.spec.scope,
-			Repo:       t.spec.repo,
 			Path:       t.fullPath,
 			FreedBytes: freed,
 			Deleted:    true,
@@ -312,108 +281,26 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		return updateThresholds(freed)
 	}
 
-	// 2. go-build (age-eligible and space-eligible).
-	for _, t := range byKind[config.CacheKindGoBuild] {
+	// 2-5. Each cache is deleted whole; pnpm and go-mod never by age.
+	for _, step := range []struct {
+		kind  string
+		byAge bool
+	}{
+		{config.CacheKindGoBuild, true},
+		{config.CacheKindNPM, true},
+		{config.CacheKindPNPM, false},
+		{config.CacheKindGoMod, false},
+	} {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !needDiskPrune && !needFreePrune && !isAgeExpired(t.newestTime, t.maxAgeDays, now) {
+		t, ok := byKind[step.kind]
+		if !ok {
 			continue
 		}
-		if err := removeCacheTarget(t); err != nil {
-			return nil, err
-		}
-	}
-
-	// 3. npm (age-eligible and space-eligible).
-	for _, t := range byKind[config.CacheKindNPM] {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !needDiskPrune && !needFreePrune && !isAgeExpired(t.newestTime, t.maxAgeDays, now) {
+		expired := step.byAge && isAgeExpired(t.newestTime, maxAgeDays, now)
+		if !needDiskPrune && !needFreePrune && !expired {
 			continue
-		}
-		if err := removeCacheTarget(t); err != nil {
-			return nil, err
-		}
-	}
-
-	// 4. pnpm (space-eligible only; never age-delete individual files).
-	// Run `pnpm store prune` first when pnpm is available, then fall back to full store wipe only if still over threshold.
-	for _, t := range byKind[config.CacheKindPNPM] {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !needDiskPrune && !needFreePrune {
-			break
-		}
-		if opts.DryRun {
-			if err := removeCacheTarget(t); err != nil {
-				return nil, err
-			}
-			continue
-		}
-
-		if err := runPNPMStorePruneIfAvailable(ctx, t.fullPath, opts.RunPNPMPrune); err == nil {
-			afterPrune, merr := storage.MeasureDir(t.fullPath)
-			if merr == nil {
-				freedByStorePrune := t.bytes - min(t.bytes, afterPrune)
-				t.bytes = afterPrune
-				if freedByStorePrune > 0 {
-					report.Targets = append(report.Targets, CleanedTarget{
-						Kind:       t.spec.kind,
-						Scope:      t.spec.scope,
-						Repo:       t.spec.repo,
-						Path:       t.fullPath,
-						FreedBytes: freedByStorePrune,
-						Deleted:    afterPrune == 0,
-					})
-					report.TotalFreedBytes += freedByStorePrune
-					if err := updateThresholds(freedByStorePrune); err != nil {
-						return nil, err
-					}
-				}
-			}
-		}
-
-		if !needDiskPrune && !needFreePrune {
-			break
-		}
-		if err := removeCacheTarget(t); err != nil {
-			return nil, err
-		}
-	}
-
-	// 5. cargo (per-repo, oldest mtime first; age-eligible and space-eligible).
-	cargoTargets := slices.Clone(byKind[config.CacheKindCargo])
-	slices.SortFunc(cargoTargets, func(a, b measuredCacheTarget) int {
-		if !a.newestTime.Equal(b.newestTime) {
-			return a.newestTime.Compare(b.newestTime)
-		}
-		if c := strings.Compare(a.spec.repo, b.spec.repo); c != 0 {
-			return c
-		}
-		return strings.Compare(a.fullPath, b.fullPath)
-	})
-	for _, t := range cargoTargets {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !needDiskPrune && !needFreePrune && !isAgeExpired(t.newestTime, t.maxAgeDays, now) {
-			continue
-		}
-		if err := removeCacheTarget(t); err != nil {
-			return nil, err
-		}
-	}
-
-	// 6. go-mod (last, space-eligible only; never age-delete individual files).
-	for _, t := range byKind[config.CacheKindGoMod] {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !needDiskPrune && !needFreePrune {
-			break
 		}
 		if err := removeCacheTarget(t); err != nil {
 			return nil, err
@@ -456,25 +343,4 @@ func newestTreeModTime(root string, fallback time.Time) (time.Time, error) {
 		return nil
 	})
 	return newest, err
-}
-
-func runPNPMStorePruneIfAvailable(ctx context.Context, storeDir string, custom func(context.Context, string) error) error {
-	if custom != nil {
-		return custom(ctx, storeDir)
-	}
-	pnpmBin, err := exec.LookPath("pnpm")
-	if err != nil {
-		return err
-	}
-	qCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	cmd := platform.CommandContext(qCtx, pnpmBin, "store", "prune")
-	platform.ApplyCommandEnv(cmd, platform.SanitizeHostEnv(os.Environ()), map[string]string{
-		"PNPM_STORE_DIR": storeDir,
-	})
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("pnpm store prune: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
 }

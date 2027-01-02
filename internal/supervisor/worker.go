@@ -238,12 +238,12 @@ func (w *RepoWorker) WithPowerManager(pm *power.Manager) *RepoWorker {
 	return w
 }
 
-// WithCacheConfig configures opt-in cache isolation settings on the worker's coordinator.
-func (w *RepoWorker) WithCacheConfig(cfg config.ResolvedCacheConfig) *RepoWorker {
+// WithCacheConfig sets where the worker's coordinator reads the cache settings.
+func (w *RepoWorker) WithCacheConfig(load func() (config.ResolvedCacheConfig, error)) *RepoWorker {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if c, ok := w.coordinator.(*engine.Coordinator); ok {
-		c.WithCacheConfig(cfg)
+		c.WithCacheConfig(load)
 	}
 	return w
 }

@@ -137,7 +137,6 @@ type ServerConfig struct {
 	UptimeProvider    UptimeProvider
 	Masker            Masker
 	Storage           StorageManager
-	Cache             CacheManager
 	Limits            LimitsManager
 	Updates           UpdateManager
 }
@@ -258,14 +257,6 @@ func NewServer(cfg ServerConfig) *Server {
 	return s
 }
 
-// WithCacheManager attaches or replaces the CacheManager used by /api/cache routes.
-func (s *Server) WithCacheManager(cm CacheManager) *Server {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cfg.Cache = cm
-	return s
-}
-
 // routes sets up API endpoints and static SPA / dev proxy routing.
 func (s *Server) routes() {
 	// Minimal unauthenticated liveness probe (no sensitive data)
@@ -303,11 +294,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/service/start", s.handleServiceStart)
 	s.mux.HandleFunc("POST /api/service/stop", s.handleServiceStop)
 
-	// Settings: storage, cache, history limits and updates
+	// Settings: storage, history limits and updates
 	s.mux.HandleFunc("GET /api/storage", s.handleStorage)
 	s.mux.HandleFunc("POST /api/storage/cleanup", s.handleStorageCleanUp)
-	s.mux.HandleFunc("GET /api/cache", s.handleCacheStatus)
-	s.mux.HandleFunc("POST /api/cache/clean", s.handleCacheClean)
 	s.mux.HandleFunc("GET /api/storage/limits", s.handleLimits)
 	s.mux.HandleFunc("GET /api/storage/limits/preview", s.handleLimitsPreview)
 	s.mux.HandleFunc("PUT /api/storage/limits", s.handleLimitsSave)
