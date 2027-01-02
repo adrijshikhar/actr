@@ -573,3 +573,14 @@ func TestStepWriter_MasksSecretAcrossBoundedChunkBoundary(t *testing.T) {
 		assert.Equal(t, strings.Repeat("a", 50000)+"***tail", joined)
 	})
 }
+
+func TestMaskAccessKeys(t *testing.T) {
+	k := "actr_key_" + strings.Repeat("a2", 26)
+	var none *SecretMasker
+	other := NewSecretMasker()
+	other.AddMask("hunter2")
+	for _, m := range []*SecretMasker{NewSecretMasker(), other, none} {
+		assert.Equal(t, "key=***", m.Mask("key="+k))
+		assert.Equal(t, "actr_key_short", m.Mask("actr_key_short"))
+	}
+}
