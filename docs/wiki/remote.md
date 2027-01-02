@@ -184,15 +184,15 @@ actr web install --host 192.168.1.20 --name home-server
 actr web start
 ```
 
-It prints the key `main`, with the role `admin`. As in [way 3](#three-ways-to-reach-the-server), this connection is not encrypted. On your own computer:
+The first command prints the address and, if no access key works there yet, a new key `main` with the role `admin`. Otherwise use a key you have, or make one: `actr keys create dashboard --role admin`. As in [way 3](#three-ways-to-reach-the-server), this connection is not encrypted. On your own computer:
 
 ```sh
 actr web
 ```
 
-In the page, open **Settings → Servers → Add server**, and enter the address `http://192.168.1.20:18490` and the key. The page then shows `home-server`. A key with the role `observer` works too, if you only want to look.
+In the page, open **Settings → Servers → Add server**, and enter the printed address (here `http://192.168.1.20:18490`) and the key. The page then shows `home-server`. A key with the role `observer` works too, if you only want to look.
 
-- **Log in.** `actr web` logs in the browser that it opens, so you need no key for this computer. If the dashboard already runs as a service, `actr web` opens that one. Adding servers and managing keys always need a login: if the page says `Run actr web to log in`, run that command. A dashboard that others can reach (a network `host` or a `public_url`) asks for an access key instead.
+- **Log in.** `actr web` logs in the browser that it opens, so you need no key for this computer. If the dashboard already runs, `actr web` opens that one. Adding servers and managing keys always need a login: if the page says `Run actr web to log in`, run that command. A dashboard that others can reach (a network `host` or a `public_url`) asks for an access key instead.
 - **Switch.** Choose `host` or a saved server. The choice is part of the page address (`?server=home-server`), so you can bookmark it.
 - **Saved keys.** The servers and their keys are stored on this computer, in `servers.yaml` in the config folder (`~/.actr`), readable only by you.
 - **Access keys.** **Settings → Access keys** lists the keys of the chosen server. There you make a key (role `observer` or `admin`, with or without an expiry), rotate one and revoke one. A new key is shown one time. You cannot revoke the key you are using.

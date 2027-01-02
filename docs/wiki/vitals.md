@@ -24,7 +24,7 @@ Checked against v0.5.0.
 
 ## Where it is shown
 
-- **Web, run detail.** The chart "CPU and memory" (`web/src/views/run-detail/CpuMemoryChart.tsx`). While the run is active, it reads the run's metrics again every 10 s. It shows step values only: CPU is step CPU divided by the number of cores (at most 100%), memory is step RSS. Without a step value, the line is at 0.
+- **Web, run detail.** The chart "CPU and memory" (`web/src/views/run-detail/CpuMemoryChart.tsx`). While the run is active and the Metrics tab is open, it reads the run's metrics again every 10 s. It shows step values only: CPU is step CPU divided by the number of cores (the plain step CPU while that number is not known), at most 100%, memory is step RSS. Without a step value, the line is at 0.
 - **`actr monitor`, RUN VITALS box** (`internal/tui/telemetry.go`). CPU and RAM show step values. The RAM bar falls back to host memory total when the step RSS is 0.
 - **Between jobs.** The monitor shows `● IDLE` after a snapshot with no active job (`applySnapshot` in `internal/tui/dashboard.go` clears the sample). Until that snapshot arrives, the last sample stays on screen. The web chart shows the selected run's stored samples, or a "will stream in real time" note if none exist.
 

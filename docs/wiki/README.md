@@ -35,4 +35,3 @@ These are gaps in v0.5.0. They are easy to mistake for a crash or for a passing 
 4. **Step logs are on this machine, not at GitHub.** No code path uploads step output to GitHub. See [life-of-a-job.md](life-of-a-job.md#10-run-the-steps).
 5. **`defaults.run.working-directory` is ignored.** The job parser never reads the `defaults` block. Set `working-directory` on each step instead. See [life-of-a-job.md](life-of-a-job.md#known-limits).
 6. **A step with both a `name:` and an `id:` loses its id.** `steps.<id>.outputs.*` is then empty. Remove the `name:` from that step, or pass the value through `$GITHUB_ENV`. See [workflow-support.md](workflow-support.md#steps).
-7. **With several servers (added after v0.5.0), a wrong saved key can go unnoticed.** A server that asks for no login accepts any key when you add it. You see the error only once that server asks for one. See [remote.md](remote.md#several-servers).
