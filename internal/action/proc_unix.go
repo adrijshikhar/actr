@@ -5,6 +5,8 @@ package action
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/adrijshikhar/actr/internal/platform"
 )
 
 func setProcessGroup(cmd *exec.Cmd) {
@@ -15,9 +17,5 @@ func killProcessGroup(cmd *exec.Cmd) error {
 	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
 		return nil
 	}
-	err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	if err == syscall.ESRCH {
-		return nil
-	}
-	return err
+	return platform.KillProcessGroup(cmd.Process.Pid)
 }

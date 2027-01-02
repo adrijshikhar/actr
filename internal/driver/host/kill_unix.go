@@ -2,14 +2,17 @@
 
 package host
 
-import "syscall"
+import (
+	"syscall"
+
+	"github.com/adrijshikhar/actr/internal/platform"
+)
 
 func killProcessGroupOrPID(pid int) {
-	if pid <= 0 {
+	if pid <= 1 {
 		return
 	}
-	// Attempt to kill process group first (negative pid)
-	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}
+	_ = platform.KillProcessGroup(pid)
+	// pid may not lead a group of its own.
+	_ = syscall.Kill(pid, syscall.SIGKILL)
 }

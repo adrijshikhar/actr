@@ -5,7 +5,7 @@ Checked against v0.5.0. Polling and cancel were checked against the code after i
 ## Short answer
 
 - Press Cancel at GitHub. GitHub sends the runner a `JobCancellation` message, and actr stops that job and no other.
-- actr sends SIGKILL to the running step's process group. Processes outside that group are not killed by this. One exception: on Linux with cgroup limits active (see item 6).
+- actr sends SIGKILL to the running step's process group and, on macOS, Linux and Android, to the step's child processes that left the group. Processes that are no longer children of the step are not killed by this. One exception: on Linux with cgroup limits active (see item 6).
 - How long this takes at GitHub has not been checked on a real repository. The behaviour is tested against a fake broker only.
 
 ## What the code does
@@ -20,7 +20,7 @@ Checked against v0.5.0. Polling and cancel were checked against the code after i
    - Any other error (5xx, timeout, network) is ignored and resets the count. Renewal keeps going.
    - When it cancels, it adds `::warning::Job lease lost or cancelled on server` to the monitor's step log (`NotifyJobStepLog`). The line has no step ID. The web run view can show it live, with no step selected. `actr monitor` does not show it, and it is not saved to `history.db` or `daemon.log`. Read from code; not observed.
 
-3. **The cancel reaches the running step.** Both paths cancel the job context, and the running step uses that context. On the host driver (`internal/driver/host/host.go`), `cmd.Cancel` calls `killProcessGroup` (`proc_unix.go`), which sends SIGKILL to `-pid`. The step shell is started with `Setpgid`, so its whole group dies at once. `cmd.WaitDelay` is 5 s.
+3. **The cancel reaches the running step.** Both paths cancel the job context, and the running step uses that context. On the host driver (`internal/driver/host/host.go`), `cmd.Cancel` calls `killProcessGroup` (`proc_unix.go`), which sends SIGKILL to `-pid`. The step shell is started with `Setpgid`, so its whole group dies at once. Child processes in other groups are listed before that and killed one by one (`KillProcessGroup` in `internal/platform/proctree_kill_unix.go`). `cmd.WaitDelay` is 5 s.
 
 4. **After a cancel only cleanup runs.** `executeJobStep` sets `jobCancelled`. A step runs only if its condition calls a status function and evaluates to true, for example `always()`, `cancelled()` or `!success()` (`shouldExecuteStep` in `internal/engine/expression.go`). Those steps and the post hooks run on `context.WithoutCancel` (`internal/engine/coordinator.go`). Each such step gets its own 5-minute limit. All post hooks share one 5-minute limit. The cancel does not stop them. A repo `limits.timeout` cancels the job through the same kill path.
 
@@ -30,8 +30,8 @@ Checked against v0.5.0. Polling and cancel were checked against the code after i
 
 6. **What is not killed.**
    - Processes left behind by a step that has already ended. After the step shell exits, the host driver does not kill its group. The kill in item 3 applies only to the step whose context was cancelled. `CleanupJob` on the host driver only clears limits.
-   - Processes that moved to another process group (`setsid`, `setpgid`) during the running step.
-   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when its shell exits. That kills the processes left in it, including ones that left the process group (`internal/driver/host/limits_linux.go`). Not checked on a machine.
+   - Processes whose parent ended before the cancel, so that they are no longer children of the step (for example a daemon that forks twice), and processes that start while actr is killing.
+   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when its shell exits. That kills the processes left in it, including these (`internal/driver/host/limits_linux.go`). Not checked on a machine.
    - Docker steps: `CleanupJob` in `internal/driver/docker/docker.go` force-removes the container at job end. How fast is not checked.
 
 ## Certain, and only reported
@@ -63,7 +63,7 @@ kill -KILL -- -<PGID>
 actr runner stop
 ```
 
-`actr runner stop` does the same. Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 10 s first. Do not count on these 10 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
+Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 10 s first. Do not count on these 10 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
 
 ```
 ps -axo pid,command | grep "[a]ctr run "
@@ -99,6 +99,6 @@ For Docker steps, run `docker ps`. If a container from a job is still there, rem
 - A cancel that arrives after a job was received but before its steps start is missed. So is one for a job that still waits for a slot. Lease renewal notices it later: GitHub ends a cancelled job after five minutes, and the next renewal fails.
 - The same holds while the daemon stops and waits for running jobs, because it does not poll then.
 - Ending an open poll to change the status could lose a message that GitHub sent at that moment. With the global limit, one repository's job also ends the other repositories' polls, so this can hit a job offered to them. Whether GitHub offers such a job again has not been checked.
-- actr does not kill processes that are outside the running step's group, or that were left by an earlier step (exception: Linux cgroup limits, item 6).
+- actr does not kill processes that are no longer children of the running step, or that were left by an earlier step (exception: Linux cgroup limits, item 6).
 - After a cancel, each cleanup step can run for up to 5 minutes. Post hooks share 5 minutes.
 - Not checked: what the OS service manager does to child processes when the service stops.
