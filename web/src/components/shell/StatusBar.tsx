@@ -49,9 +49,19 @@ function LoadingBar() {
 }
 
 export function StatusBar() {
-  const { status, isLoading, isUnauthorized, lastRefreshed } = useAppContext();
+  const { status, isLoading, isUnauthorized, serverProblem, lastRefreshed } = useAppContext();
   const { daemon, activeJobs } = useShellState();
 
+  if (serverProblem === 'no_answer') {
+    return (
+      <footer className={BAR}>
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-red-700" aria-hidden="true" />
+          <span>No answer</span>
+        </span>
+      </footer>
+    );
+  }
   if (isUnauthorized) {
     return <footer className={BAR}><Item icon={Lock} text="Not authorized" /></footer>;
   }

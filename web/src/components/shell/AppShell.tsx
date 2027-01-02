@@ -6,6 +6,7 @@ import { useAppContext, type AppShellSlots } from '@/context/AppContext';
 import { BottomBar } from './BottomBar';
 import { PageBoundary } from './PageBoundary';
 import { PhoneTopBar } from './PhoneTopBar';
+import { ServerNotes } from './ServerNotes';
 import { ShellBanners } from './ShellBanners';
 import { Sidebar } from './Sidebar';
 import { StatusBar } from './StatusBar';
@@ -53,6 +54,7 @@ export function AppShell({ children, slots }: AppShellProps) {
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               {isPhone ? <PhoneTopBar /> : <TopBar />}
               <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 md:gap-4">
+                <ServerNotes />
                 <ShellBanners />
                 <FadeIn key={page} className="flex flex-1 flex-col gap-3 md:gap-4">
                   <PageBoundary resetKey={`${activeTab} ${activeRunId}`}>{children}</PageBoundary>

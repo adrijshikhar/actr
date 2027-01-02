@@ -4,6 +4,7 @@ import {
   type RunnerInfo,
   type RunRecord,
   type SecretMetadata,
+  type ServerProblem,
   type ServiceStatusResponse,
   type StatusResponse,
 } from '@/lib/api';
@@ -48,6 +49,7 @@ export interface AppContextValue {
   isLoading: boolean;
   isRefreshing: boolean;
   isUnauthorized: boolean;
+  serverProblem: ServerProblem;
   connectionLost: boolean;
   requestError: string | null;
   lastRefreshed: Date | null;
@@ -240,8 +242,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const activeJobs = React.useRef(0);
   activeJobs.current = Math.max(data.status?.active_jobs ?? 0, data.runs.filter((r) => isRunningStatus(r.status)).length);
   const { setStopModalOpen, openSettings } = nav;
+  const severalServers = React.useRef(false);
   const askAgain = React.useCallback((action: DaemonAction) => {
-    if (action === 'start' || activeJobs.current === 0) return false;
+    if (action === 'start' || (activeJobs.current === 0 && !severalServers.current)) return false;
     if (action === 'stop') setStopModalOpen(true);
     else openSettings('daemon'); // the restart confirmation lives there
     return true;
@@ -258,6 +261,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (nav.activeTab === 'history') void refreshRuns();
     if (nav.activeTab === 'secrets') void refreshSecrets();
   }, [nav.activeTab, data.isUnauthorized, refreshRunners, refreshRuns, refreshSecrets]);
+
+  severalServers.current = servers.others;
 
   const refreshAll = React.useCallback(async () => {
     setIsRefreshing(true);

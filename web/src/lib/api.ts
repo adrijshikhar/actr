@@ -24,6 +24,18 @@ export function isUnauthorizedError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
 
+/** What is wrong with the chosen server, as the passing-on server reports it. */
+export type ServerProblem = '' | 'no_answer' | 'wrong_key' | 'login_local' | 'unknown_server';
+
+const PROBLEMS: Partial<Record<string, ServerProblem>> = {
+  no_answer: 'no_answer', bad_answer: 'no_answer', wrong_key: 'wrong_key',
+  login_local: 'login_local', unknown_server: 'unknown_server',
+};
+
+export function serverProblemOf(err: unknown): ServerProblem {
+  return err instanceof ApiError && chosenServer() ? (PROBLEMS[err.code ?? ''] ?? '') : '';
+}
+
 export function isNetworkError(err: unknown): boolean {
   return err instanceof NetworkError;
 }

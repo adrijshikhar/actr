@@ -4,6 +4,7 @@ import { CancelButton } from '@/components/dialogs/CancelButton';
 import { Button } from '@/components/ui/button';
 import { Checkbox, Skeleton } from '@/components/ui/controls';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
+import { ServerTitle, useAskedServer } from '@/components/ui/server-title';
 import { formatBytes } from '@/lib/format';
 import type { StorageItem, StorageItemId } from '@/lib/settings-api';
 import { cn } from '@/lib/utils';
@@ -55,12 +56,13 @@ function ItemRow({ row, storage, measuring }: { row: (typeof ROWS)[number]; stor
 
 function ConfirmLog({ open, isPhone, onClose, onConfirm }: { open: boolean; isPhone: boolean; onClose: () => void; onConfirm: () => void }) {
   const size = isPhone ? 'large' : 'medium';
+  const server = useAskedServer();
   return (
     <ResponsiveDialog
       isPhone={isPhone}
       open={open}
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="Empty the daemon log?"
+      title={<ServerTitle server={server} isPhone={isPhone}>Empty the daemon log</ServerTitle>}
       footer={
         <>
           <CancelButton size={size} onClick={onClose} />

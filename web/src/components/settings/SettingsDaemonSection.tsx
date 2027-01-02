@@ -1,11 +1,14 @@
 import * as React from 'react';
 import { Power, RotateCw } from 'lucide-react';
 import { CancelButton } from '@/components/dialogs/CancelButton';
+import { shouldConfirmStop } from '@/components/dialogs/StopDaemonDialog';
 import { Button } from '@/components/ui/button';
 import { ActionLink } from '@/components/ui/card';
 import { CommandBox, Dot } from '@/components/ui/controls';
 import { Note } from '@/components/ui/note';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
+import { ServerTitle, useAskedServer, useOtherServer } from '@/components/ui/server-title';
+import { Tooltip } from '@/components/ui/tooltip';
 import {
   type RunnerInfo,
   type RunRecord,
@@ -94,13 +97,14 @@ function RestartConfirmDialog({
 }) {
   const size = isPhone ? 'large' : 'medium';
   const confirm = () => { onOpenChange(false); onConfirm(); };
+  const server = useAskedServer();
 
   return (
     <ResponsiveDialog
       isPhone={isPhone}
       open={open}
       onOpenChange={onOpenChange}
-      title="Restart the daemon?"
+      title={<ServerTitle server={server} isPhone={isPhone}>Restart the daemon</ServerTitle>}
       footer={
         <>
           <CancelButton size={size} onClick={() => onOpenChange(false)} />
@@ -109,10 +113,16 @@ function RestartConfirmDialog({
       }
     >
       <div className="copy-14 flex flex-col gap-2 text-gray-900">
-        <p className="font-medium text-gray-1000">
-          {activeJobs} running {activeJobs === 1 ? 'job' : 'jobs'} will be interrupted.
-        </p>
-        <p>Live log streams will disconnect.</p>
+        {server && activeJobs === 0 ? (
+          <p>New jobs wait until it is back.</p>
+        ) : (
+          <>
+            <p className="font-medium text-gray-1000">
+              {activeJobs} running {activeJobs === 1 ? 'job' : 'jobs'} will be interrupted.
+            </p>
+            <p>Live log streams will disconnect.</p>
+          </>
+        )}
       </div>
     </ResponsiveDialog>
   );
@@ -136,9 +146,17 @@ function DaemonStatusControls({
   onStartClick: () => void;
 }) {
   const size = isPhone ? 'large' : 'small';
+  const other = useOtherServer();
   if (view.mode === 'terminal' || view.mode === 'unknown') return null;
   if (view.mode === 'not-installed') {
-    return <CommandBox command="actr service install" size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
+    const install = <CommandBox command="actr service install" size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
+    if (!other) return install;
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="copy-13 text-gray-900">Run this on {other}:</p>
+        {install}
+      </div>
+    );
   }
   if (view.mode === 'stopped') {
     return (
@@ -224,16 +242,23 @@ function VersionGroup({ version }: { version?: string }) {
 function ConnectedToAndVersion({ view, props }: { view: DaemonViewState; props: SettingsDaemonSectionProps }) {
   const { isPhone, serviceStatus, status } = props;
   const connected = view.mode === 'running' || view.mode === 'stopping' || view.mode === 'terminal';
-  const box = (command: string) => (
-    <CommandBox command={command} size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />
+  const box = (command: string, width = 'w-[260px]') => (
+    <CommandBox command={command} size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : width} />
   );
+  const other = useOtherServer();
+  const address = useOptionalAppContext()?.servers?.saved.find((s) => s.name === other)?.address;
   return (
     <>
       <Group title="Connected to">
         <Row name="GitHub" caption={repositoryLine(view, props.runners)}>
           {connected && <ActionLink label="Runners" onClick={props.onOpenRunners} />}
         </Row>
-        <Row name="This dashboard" stack={isPhone}>{box(window.location.origin)}</Row>
+        {!other && <Row name="This dashboard" stack={isPhone}>{box(window.location.origin)}</Row>}
+        {address && (
+          <Row name="Address" stack={isPhone}>
+            <Tooltip content={address}><div>{box(address, 'w-[360px]')}</div></Tooltip>
+          </Row>
+        )}
         {serviceStatus?.daemon_socket && (
           <Row name="Daemon socket" stack={isPhone}>{box(serviceStatus.daemon_socket)}</Row>
         )}
@@ -305,6 +330,7 @@ function computeDaemonStatusProps(props: SettingsDaemonSectionProps, localAction
 export function SettingsDaemonSection(props: SettingsDaemonSectionProps) {
   const [restartConfirmOpen, setRestartConfirmOpen] = React.useState(false);
   const actions = useDaemonActions(props);
+  const several = useAskedServer() !== '';
   const { activeJobs, view } = computeDaemonStatusProps(props, actions.localAction);
 
   const controls = view.mode === 'terminal' || view.mode === 'unknown' ? null : (
@@ -313,8 +339,8 @@ export function SettingsDaemonSection(props: SettingsDaemonSectionProps) {
       isPhone={props.isPhone}
       isStarting={actions.localAction === 'starting' || (props.serviceActionPending && view.mode === 'stopped')}
       hasStartError={actions.failure !== null}
-      onRestartClick={() => (activeJobs > 0 ? setRestartConfirmOpen(true) : void actions.run('restarting'))}
-      onStopClick={() => (activeJobs > 0 ? props.setStopModalOpen(true) : void actions.run('stopping'))}
+      onRestartClick={() => (shouldConfirmStop(activeJobs, several) ? setRestartConfirmOpen(true) : void actions.run('restarting'))}
+      onStopClick={() => (shouldConfirmStop(activeJobs, several) ? props.setStopModalOpen(true) : void actions.run('stopping'))}
       onStartClick={() => void actions.run('starting')}
     />
   );

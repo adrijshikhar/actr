@@ -6,6 +6,7 @@ import { useOptionalAppContext } from '@/views/secrets/helpers';
 import { Button } from '@/components/ui/button';
 import { CancelButton } from './CancelButton';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
+import { ServerTitle, useAskedServer } from '@/components/ui/server-title';
 
 export interface StopDaemonDialogProps {
   open?: boolean;
@@ -17,8 +18,9 @@ export interface StopDaemonDialogProps {
   isPhone?: boolean;
 }
 
-export function shouldConfirmStop(activeJobs: number): boolean {
-  return Number.isFinite(activeJobs) && activeJobs > 0;
+/** With several servers a stop always asks, so that it cannot hit the wrong one. */
+export function shouldConfirmStop(activeJobs: number, severalServers = false): boolean {
+  return severalServers || (Number.isFinite(activeJobs) && activeJobs > 0);
 }
 
 function formatInterruptedJobsLine(activeJobs: number): string | null {
@@ -77,12 +79,12 @@ function useStopDaemonAction(opts: {
   return { stopping, error, confirmStop };
 }
 
-function StopDialogBody({ activeJobs, stopping, error }: { activeJobs: number; stopping: boolean; error: string | null }) {
+function StopDialogBody({ activeJobs, server, stopping, error }: { activeJobs: number; server: string; stopping: boolean; error: string | null }) {
   const jobsLine = formatInterruptedJobsLine(activeJobs);
   return (
     <div className="copy-14 flex flex-col gap-2 text-gray-900">
       {jobsLine && <p className="font-medium text-gray-1000">{jobsLine}</p>}
-      <p>Live log streams will disconnect.</p>
+      <p>{server && !jobsLine ? 'Jobs will not run until you start it.' : 'Live log streams will disconnect.'}</p>
       {stopping && (
         <div>
           <p className="flex items-center gap-2 font-medium text-gray-1000">
@@ -121,6 +123,7 @@ export function StopDaemonDialog({
   const setOpen = onOpenChangeProp ?? ctx?.setStopModalOpen;
   const isPhone = isPhoneProp ?? ctx?.isPhone ?? false;
   const activeJobs = useResolvedActiveJobs(activeJobsProp);
+  const server = useAskedServer();
 
   const onSuccess = async () => {
     setOpen?.(false);
@@ -135,7 +138,7 @@ export function StopDaemonDialog({
       isPhone={isPhone}
       open={open}
       onOpenChange={handleOpenChange}
-      title="Stop the daemon?"
+      title={<ServerTitle server={server} isPhone={isPhone}>Stop the daemon</ServerTitle>}
       footer={
         <>
           <CancelButton size={size} disabled={stopping} onClick={() => handleOpenChange(false)} />
@@ -145,7 +148,7 @@ export function StopDaemonDialog({
         </>
       }
     >
-      <StopDialogBody activeJobs={activeJobs} stopping={stopping} error={error} />
+      <StopDialogBody activeJobs={activeJobs} server={server} stopping={stopping} error={error} />
     </ResponsiveDialog>
   );
 }

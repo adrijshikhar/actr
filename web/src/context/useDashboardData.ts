@@ -7,9 +7,11 @@ import {
   fetchStatus,
   isNetworkError,
   isUnauthorizedError,
+  serverProblemOf,
   type RunnerInfo,
   type RunRecord,
   type SecretMetadata,
+  type ServerProblem,
   type ServiceStatusResponse,
   type StatusResponse,
 } from '@/lib/api';
@@ -26,6 +28,8 @@ export interface DashboardDataState {
   serviceStatus: ServiceStatusResponse | null;
   isLoading: boolean;
   isUnauthorized: boolean;
+  /** Set together with isUnauthorized: the login page is not the answer then. */
+  serverProblem: ServerProblem;
   connectionLost: boolean;
   requestError: string | null;
   lastRefreshed: Date | null;
@@ -42,6 +46,7 @@ const INITIAL_DATA_STATE: DashboardDataState = {
   serviceStatus: null,
   isLoading: true,
   isUnauthorized: false,
+  serverProblem: '',
   connectionLost: false,
   requestError: null,
   lastRefreshed: null,
@@ -54,25 +59,37 @@ function isAbortError(err: unknown): boolean {
 function useErrorHandler(
   pushToast: (toast: ToastItemInput) => void,
   setState: React.Dispatch<React.SetStateAction<DashboardDataState>>,
-  connectionLostRef: React.MutableRefObject<boolean>
+  connectionLostRef: React.MutableRefObject<boolean>,
+  authHeld?: React.RefObject<boolean>,
+  answeredRef?: React.MutableRefObject<boolean>
 ) {
-  const markUnauthorized = React.useCallback(() => {
+  const markUnauthorized = React.useCallback((serverProblem: ServerProblem = '') => {
     connectionLostRef.current = false;
+    if (answeredRef) answeredRef.current = false;
     setState({
       ...INITIAL_DATA_STATE,
       isLoading: false,
       isUnauthorized: true,
+      serverProblem,
     });
-  }, [connectionLostRef, setState]);
+  }, [connectionLostRef, answeredRef, setState]);
 
   const handleError = React.useCallback(
     (err: unknown) => {
       if (isAbortError(err)) return;
-      if (isUnauthorizedError(err)) {
-        markUnauthorized();
+      const problem = serverProblemOf(err);
+      if (problem && authHeld?.current) return;
+      // After a good answer, silence is a lost connection like any other.
+      const lost = isNetworkError(err) || (problem === 'no_answer' && answeredRef?.current);
+      if (problem && !lost) {
+        markUnauthorized(problem);
         return;
       }
-      if (isNetworkError(err)) {
+      if (isUnauthorizedError(err)) {
+        if (!authHeld?.current) markUnauthorized();
+        return;
+      }
+      if (lost) {
         if (!connectionLostRef.current) {
           connectionLostRef.current = true;
           setState((prev) => ({ ...prev, connectionLost: true }));
@@ -90,7 +107,7 @@ function useErrorHandler(
       const message = err instanceof Error ? err.message : 'Request failed';
       setState((prev) => ({ ...prev, requestError: message }));
     },
-    [markUnauthorized, pushToast, setState, connectionLostRef]
+    [markUnauthorized, pushToast, setState, connectionLostRef, authHeld, answeredRef]
   );
 
   return { handleError, markUnauthorized };
@@ -216,19 +233,21 @@ function applySnapshotToState(
     runners: secondary.runners ?? prev.runners,
     serviceStatus: secondary.service,
     isUnauthorized: false,
+    serverProblem: '',
     // A refresh that failed in part leaves the marks of the last good one.
     ...(secondary.failed ? {} : { connectionLost: false, requestError: null, lastRefreshed: new Date() }),
     isLoading: false,
   };
 }
 
-export function useDashboardData(pushToast: (toast: ToastItemInput) => void) {
+export function useDashboardData(pushToast: (toast: ToastItemInput) => void, authHeld?: React.RefObject<boolean>) {
   const [state, setState] = React.useState<DashboardDataState>(INITIAL_DATA_STATE);
   const connectionLostRef = React.useRef(false);
   const pollCh = useChannelController();
   const pollStartedAt = React.useRef(0); // 0 while no poll runs
   const newestRef = React.useRef<Newest>({ seq: 0, runs: 0, runners: 0 });
-  const { handleError } = useErrorHandler(pushToast, setState, connectionLostRef);
+  const answeredRef = React.useRef(false);
+  const { handleError } = useErrorHandler(pushToast, setState, connectionLostRef, authHeld, answeredRef);
 
   const pollGlobal = React.useCallback(async (): Promise<boolean> => {
     const req = pollCh.start();
@@ -244,6 +263,7 @@ export function useDashboardData(pushToast: (toast: ToastItemInput) => void) {
       if (newest.runners > seq) secondary.runners = null;
       else if (secondary.runners) newest.runners = seq;
       setState((prev) => applySnapshotToState(prev, statusRes, secondary, requestedAt));
+      answeredRef.current = true;
       if (secondary.failed) {
         handleError(secondary.failed.reason);
         return false;
@@ -265,11 +285,12 @@ export function useDashboardData(pushToast: (toast: ToastItemInput) => void) {
 
   React.useEffect(() => { void pollGlobal(); }, [pollGlobal]);
   React.useEffect(() => {
-    if (state.isUnauthorized) return;
+    // A server that does not answer is asked again, so that the page comes back by itself.
+    if (state.isUnauthorized && state.serverProblem !== 'no_answer') return;
     // A slow answer (a phone over SSH) must not be cancelled by the next tick; one that never comes must.
     const timer = setInterval(() => { if (Date.now() - pollStartedAt.current >= 30_000) void pollGlobal(); }, 5000);
     return () => clearInterval(timer);
-  }, [pollGlobal, state.isUnauthorized]);
+  }, [pollGlobal, state.isUnauthorized, state.serverProblem]);
 
   const setServiceStatus = React.useCallback((serviceStatus: ServiceStatusResponse | null) => {
     setState((prev) => ({ ...prev, serviceStatus }));

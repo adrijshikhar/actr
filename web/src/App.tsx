@@ -35,7 +35,7 @@ function ActiveView() {
           onNavigateTab={(tab) => setActiveTab(tab as NavTab)}
           onToggleService={() => {
             if (status?.daemon_connected) {
-              if (shouldConfirmStop(activeJobs)) {
+              if (shouldConfirmStop(activeJobs, ctx.servers.others)) {
                 ctx.setStopModalOpen(true);
               } else {
                 void ctx.handleStopDaemon();
@@ -70,8 +70,8 @@ const APP_SLOTS: AppShellSlots = {
 };
 
 function Gate() {
-  const { isUnauthorized } = useAppContext();
-  if (isUnauthorized) return <LoginPage />;
+  const { isUnauthorized, serverProblem } = useAppContext();
+  if (isUnauthorized && !serverProblem) return <LoginPage />;
   return (
     <AppShell slots={APP_SLOTS}>
       <ActiveView />

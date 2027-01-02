@@ -2,6 +2,7 @@ import { Terminal } from 'lucide-react';
 import { ActionLink } from '@/components/ui/card';
 import { CommandBox } from '@/components/ui/controls';
 import { EmptyState } from '@/components/ui/empty-state';
+import { useOtherServer } from '@/components/ui/server-title';
 
 export function NoRunsState({ onGetStarted }: { onGetStarted: () => void }) {
   return (
@@ -20,15 +21,15 @@ export function NoRunsState({ onGetStarted }: { onGetStarted: () => void }) {
 }
 
 export function FirstStartState({ isPhone, onGetStarted }: { isPhone: boolean; onGetStarted: () => void }) {
+  const other = useOtherServer();
+  const here = isPhone
+    ? 'Run this on the computer, in the folder of the repository:'
+    : 'Run this in the folder of the repository:';
   return (
     <EmptyState
       icon={<Terminal strokeWidth={1.5} />}
       title="Connect a repository"
-      description={
-        isPhone
-          ? 'Run this on the computer, in the folder of the repository:'
-          : 'Run this in the folder of the repository:'
-      }
+      description={other ? `Run this on ${other}, in the folder of the repository:` : here}
       action={
         isPhone ? (
           <CommandBox command="actr register" className="w-full" />
