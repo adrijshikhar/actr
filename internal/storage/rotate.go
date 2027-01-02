@@ -20,8 +20,8 @@ func BackupLog(logPath string) string {
 
 // RotateLogIfExceeds rotates logPath when its regular file size exceeds maxBytes.
 // Under launchd, StandardOutPath/StandardErrorPath holds an open fd to logPath, so
-// logPath is copied atomically to "<logPath>.1" (single backup, overwriting any
-// previous .1) and truncated in-place via os.Truncate so the inode stays intact.
+// its newest maxBytes are copied atomically to "<logPath>.1" (single backup, overwriting
+// any previous .1) and logPath is truncated in-place so the inode stays intact.
 func RotateLogIfExceeds(logPath string, maxBytes int64) (rotated bool, freedBytes int64, err error) {
 	if maxBytes <= 0 || strings.TrimSpace(logPath) == "" {
 		return false, 0, nil
@@ -52,7 +52,7 @@ func RotateLogIfExceeds(logPath string, maxBytes int64) (rotated bool, freedByte
 		return false, 0, fmt.Errorf("stat backup log %q: %w", backupPath, bErr)
 	}
 
-	if err := copyFileAtomic(logPath, backupPath, 0o600); err != nil {
+	if err := copyEndAtomic(logPath, backupPath, maxBytes, 0o600); err != nil {
 		return false, 0, fmt.Errorf("copy log to backup %q: %w", backupPath, err)
 	}
 
@@ -62,12 +62,16 @@ func RotateLogIfExceeds(logPath string, maxBytes int64) (rotated bool, freedByte
 	return true, size, nil
 }
 
-func copyFileAtomic(srcPath, dstPath string, mode os.FileMode) error {
+// copyEndAtomic copies the last n bytes: a log that grew for months must not need its size again.
+func copyEndAtomic(srcPath, dstPath string, n int64, mode os.FileMode) error {
 	src, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = src.Close() }()
+	if _, err := src.Seek(-n, io.SeekEnd); err != nil {
+		return err
+	}
 
 	dir := filepath.Dir(dstPath)
 	tmp, err := os.CreateTemp(dir, ".rotate-*")

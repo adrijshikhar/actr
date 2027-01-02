@@ -64,7 +64,8 @@ func TestRotateLogIfExceeds_PreservesOpenFileDescriptorAndOverwritesSingleBackup
 	beforeStat, err := os.Lstat(logPath)
 	require.NoError(t, err)
 
-	chunk1 := bytes.Repeat([]byte("A"), 256)
+	newest := bytes.Repeat([]byte("A"), 100)
+	chunk1 := append(bytes.Repeat([]byte("a"), 156), newest...)
 	_, err = fd.Write(chunk1)
 	require.NoError(t, err)
 
@@ -81,7 +82,7 @@ func TestRotateLogIfExceeds_PreservesOpenFileDescriptorAndOverwritesSingleBackup
 
 	b1, err := os.ReadFile(backupPath)
 	require.NoError(t, err)
-	assert.Equal(t, chunk1, b1)
+	assert.Equal(t, newest, b1, "the old log is never larger than the limit")
 	bInfo, err := os.Lstat(backupPath)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), bInfo.Mode().Perm())
@@ -95,7 +96,7 @@ func TestRotateLogIfExceeds_PreservesOpenFileDescriptorAndOverwritesSingleBackup
 	require.NoError(t, err)
 	assert.Equal(t, chunk2, cur)
 
-	// Second rotation overwrites .1 with chunk2 and truncates daemon.log again.
+	// Second rotation overwrites .1 with the end of chunk2 and truncates daemon.log again.
 	rotated, freed, err = RotateLogIfExceeds(logPath, 100)
 	require.NoError(t, err)
 	assert.True(t, rotated)
@@ -103,7 +104,7 @@ func TestRotateLogIfExceeds_PreservesOpenFileDescriptorAndOverwritesSingleBackup
 
 	b2, err := os.ReadFile(backupPath)
 	require.NoError(t, err)
-	assert.Equal(t, chunk2, b2)
+	assert.Equal(t, chunk2[50:], b2)
 
 	cur2, err := os.ReadFile(logPath)
 	require.NoError(t, err)

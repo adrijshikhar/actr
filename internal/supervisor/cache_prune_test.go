@@ -151,7 +151,7 @@ func TestRunIdleMaintenance_RotatesDaemonLog(t *testing.T) {
 
 	backupInfo, err := os.Lstat(logPath + ".1")
 	require.NoError(t, err)
-	assert.Equal(t, int64(2*1024*1024), backupInfo.Size())
+	assert.Equal(t, int64(1024*1024), backupInfo.Size())
 	assert.False(t, s.resMgr.InMaintenance())
 }
 
