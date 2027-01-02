@@ -56,6 +56,33 @@ async function fetchInitialMetrics(runId: string, signal?: AbortSignal): Promise
   return metrics?.length ? metrics : null;
 }
 
+const METRICS_POLL_MS = 10_000;
+
+/** The samples of a long job are megabytes: they are read again only while they are shown. */
+function useLiveMetrics(
+  runId: string | null,
+  live: boolean,
+  shown: boolean,
+  setMetrics: React.Dispatch<React.SetStateAction<TelemetrySample[]>>
+) {
+  useEffect(() => {
+    if (!runId || !live || !shown) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let polling = false;
+    const poll = () => {
+      if (polling) return;
+      polling = true;
+      void fetchInitialMetrics(runId, signal).then((metrics) => {
+        if (!signal.aborted && metrics) setMetrics(metrics);
+      }).catch(() => { /* Retry on the next poll. */ }).finally(() => { polling = false; });
+    };
+    poll();
+    const timer = setInterval(poll, METRICS_POLL_MS);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [runId, live, shown, setMetrics]);
+}
+
 function useLiveStreamEffect(
   runId: string | null,
   runStatus: string | undefined,
@@ -63,7 +90,6 @@ function useLiveStreamEffect(
   checkLogs: () => Promise<void>,
   setRun: React.Dispatch<React.SetStateAction<RunRecord | null>>,
   setSteps: React.Dispatch<React.SetStateAction<StepMetadata[]>>,
-  setMetrics: React.Dispatch<React.SetStateAction<TelemetrySample[]>>,
   setStreamOpen: React.Dispatch<React.SetStateAction<string | null>>
 ) {
   const live = isLiveStatus(runStatus);
@@ -77,7 +103,6 @@ function useLiveStreamEffect(
     let stepsVersion = 0;
     let runRequest = 0;
     let pollingRun = false;
-    let pollingMetrics = false;
 
     async function refreshRun() {
       const request = ++runRequest;
@@ -141,12 +166,6 @@ function useLiveStreamEffect(
         pollingRun = true;
         void refreshRun().finally(() => { pollingRun = false; });
       }
-      if (!pollingMetrics) {
-        pollingMetrics = true;
-        void fetchInitialMetrics(runId, signal).then((metrics) => {
-          if (!signal.aborted && metrics) setMetrics(metrics);
-        }).catch(() => {}).finally(() => { pollingMetrics = false; });
-      }
     }, 2500);
     return () => {
       controller.abort();
@@ -154,7 +173,7 @@ function useLiveStreamEffect(
       unsub();
       clearInterval(interval);
     };
-  }, [runId, live, appendLog, checkLogs, setRun, setSteps, setMetrics, setStreamOpen]);
+  }, [runId, live, appendLog, checkLogs, setRun, setSteps, setStreamOpen]);
 }
 
 function useTerminalRefresh(
@@ -196,7 +215,7 @@ function useOpenOnFailedStep(
   }, [runStatus, steps, decidedRef, setSelectedStepId]);
 }
 
-export function useRunDetail(runId: string | null) {
+export function useRunDetail(runId: string | null, metricsShown = false) {
   const [run, setRun] = useState<RunRecord | null>(null);
   const [steps, setSteps] = useState<StepMetadata[]>([]);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
@@ -269,7 +288,8 @@ export function useRunDetail(runId: string | null) {
   useEffect(() => { void loadRunData(); }, [loadRunData]);
   useOpenOnFailedStep(runStatus, steps, userSelectedStepRef, setSelectedStepId);
   useTerminalRefresh(runId, runStatus, loadRunData);
-  useLiveStreamEffect(runId, runStatus, appendLog, checkLogs, setRun, setSteps, setMetrics, setStreamOpen);
+  useLiveStreamEffect(runId, runStatus, appendLog, checkLogs, setRun, setSteps, setStreamOpen);
+  useLiveMetrics(runId, isLiveStatus(runStatus), metricsShown, setMetrics);
 
   const logLines = runLogs.current?.lines ?? [];
   return {
