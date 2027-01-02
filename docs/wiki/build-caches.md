@@ -11,7 +11,7 @@ Newer than v0.5.0. Read from the code.
 
 ## Settings
 
-With one repository, `cache:` is at the top level of `config.yaml`. With several (`repos:`), it is under `global:`. A repository has no `cache:` of its own.
+Without `repos:` in `config.yaml`, `cache:` is at the top level. With `repos:`, also when it lists only one repository, it is under `global:`. A repository has no `cache:` of its own.
 
 ```yaml
 cache:
@@ -23,7 +23,7 @@ cache:
   min_free_gb: 0       # 0 = no limit (default)
 ```
 
-A relative `dir` must stay inside the config folder. A `~` at the start is refused; write the full path. Each cache is in `<dir>/global/<kind>`.
+A relative `dir` must stay inside the config folder. A `~` at the start is refused; write the full path. Each cache is in `<dir>/global/<kind>`. Give these caches a folder of their own: actr deletes what is in `<dir>/global/<kind>`, and two daemons must not share it.
 
 A change counts from the next job on. You do not have to restart the daemon.
 
@@ -36,11 +36,11 @@ A change counts from the next job on. You do not have to restart the daemon.
 | `npm` | `npm_config_cache` |
 | `pnpm` | `npm_config_store_dir` (pnpm 9 and 10), `pnpm_config_store_dir` (pnpm 11) |
 
-A value from the `env:` of the workflow or the job wins, in any letter case. In the `env:` of one step, or in `GITHUB_ENV`, use exactly these names, for pnpm both. Only jobs that run on this computer get these variables, not jobs with `container:` or on the Docker driver.
+A value from the `env:` of the workflow or the job wins, in any letter case. In the `env:` of one step, or in `GITHUB_ENV`, use exactly these names, for pnpm both. Only jobs that run on this computer get these variables, not jobs with `container:` or on the Docker driver. When actr cannot create one of the folders, it writes a warning and the job uses your own cache of that kind.
 
 ## Above a limit
 
-actr cleans up only when no job runs: it looks after each job and every 5 minutes. It takes a whole cache, never single files from it: it renames the cache first and deletes it afterwards. A job that starts meanwhile gets a new one and does not wait. The limits also work with `isolate: false`.
+actr cleans up only when no job runs: it looks after each job and every 5 minutes. It takes a whole cache, never single files from it: it renames the cache first and deletes it afterwards. A job that starts meanwhile gets a new one. With `repos:` it does not wait; without, actr asks for the next job when the clean-up is done. The limits also work with `isolate: false`.
 
 | Limit | What is deleted |
 |---|---|
@@ -61,13 +61,16 @@ actr cache clean                   # delete the caches of actr
 actr cache clean --kind go-build   # delete one kind only
 ```
 
-`--json` works with `status` and `clean`. `actr cache clean` deletes nothing while a job runs. A cache that cannot be deleted, or that is a link, is reported; the others are still deleted.
+`--json` works with `status` and `clean`. `actr cache clean` does not start while a job runs. A cache that cannot be deleted, or that is a link, is reported; the others are still deleted.
 
 ## Known limits
 
 - Docker jobs do not get these caches. A workflow can mount a folder or volume itself with `container.volumes`. Not tested.
 - Cargo is left out: two jobs of one repository that share one target folder can run each other's program.
 - npm 11 and 12 print one warning line, `Unknown env config "store-dir"`, because pnpm 9 and 10 need that name. An `include` without `pnpm` stops it.
+- `--include-host-go-cache` keeps new jobs away for 30 seconds only. A job that starts while Go still deletes can fail.
+- `actr cache status` measures the history in the config folder, not in a folder set with `--runs-dir`.
+- A relative work folder counts from the config folder here. `actr run` without `repos:` puts it into the folder in which you start it, so start it in the config folder.
 - All repositories of one runner share these caches.
 - The first job after you switch this on downloads and builds everything again.
 - When `min_free_gb` cannot be reached, each clean-up empties the caches again.
