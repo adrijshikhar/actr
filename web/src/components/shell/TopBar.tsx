@@ -5,7 +5,7 @@ import { useTopBarSlots } from './TopBarSlots';
 
 export const PAGE_TITLES: Record<NavTab, string> = {
   dashboard: 'Dashboard',
-  vitals: 'Host vitals',
+  vitals: 'Vitals',
   runners: 'Runners',
   'runner-log': 'Runner log',
   history: 'History',

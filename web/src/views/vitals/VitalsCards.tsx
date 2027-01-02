@@ -3,8 +3,8 @@ import { MetricCard } from '@/components/ui/card';
 import type { Reading, Readings } from './vitalsReadings';
 
 const CARDS: Array<{ key: keyof Readings; title: string; icon: LucideIcon; tone?: 'accent' | 'ok' }> = [
-  { key: 'cpu', title: 'Host CPU', icon: Cpu, tone: 'accent' },
-  { key: 'memory', title: 'Host memory', icon: MemoryStick, tone: 'ok' },
+  { key: 'cpu', title: 'CPU', icon: Cpu, tone: 'accent' },
+  { key: 'memory', title: 'Memory', icon: MemoryStick, tone: 'ok' },
   { key: 'disk', title: 'Disk write', icon: HardDrive },
   { key: 'network', title: 'Network', icon: Network },
 ];

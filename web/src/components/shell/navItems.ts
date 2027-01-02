@@ -5,7 +5,7 @@ import type { NavTab } from '@/context/AppContext';
 
 export const NAV_ITEMS = [
   { tab: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { tab: 'vitals', label: 'Host vitals', icon: Activity },
+  { tab: 'vitals', label: 'Vitals', icon: Activity },
   { tab: 'runners', label: 'Runners', icon: Server },
   { tab: 'history', label: 'History', icon: History },
   { tab: 'secrets', label: 'Secrets', icon: KeyRound },
