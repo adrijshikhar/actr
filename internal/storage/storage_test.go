@@ -147,9 +147,9 @@ func TestCleanUpKeepsRunningJobs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ready", status.State)
 	assert.Equal(t, 4, status.JobsRunning)
-	assert.Less(t, status.Items[0].Bytes, status.TotalBytes-status.Items[3].Bytes)
-	assert.Equal(t, []string{"", "jobs_running", "jobs_running", ""}, []string{
-		status.Items[0].Blocked, status.Items[1].Blocked, status.Items[2].Blocked, status.Items[3].Blocked,
+	assert.Less(t, status.Items[0].Bytes, status.TotalBytes-status.Items[4].Bytes)
+	assert.Equal(t, []string{"", "jobs_running", "jobs_running", "jobs_running", ""}, []string{
+		status.Items[0].Blocked, status.Items[1].Blocked, status.Items[2].Blocked, status.Items[3].Blocked, status.Items[4].Blocked,
 	})
 	assert.ErrorIs(t, m.CleanUp(t.Context(), []web.StorageItemID{web.StorageTools}), web.ErrStorageJobsRunning)
 
@@ -264,7 +264,7 @@ func TestDaemonState(t *testing.T) {
 			require.NoError(t, err)
 			m.Wait()
 			assert.Equal(t, "daemon_unknown", status.Items[0].Blocked)
-			assert.Empty(t, status.Items[3].Blocked)
+			assert.Empty(t, status.Items[4].Blocked)
 		})
 	}
 }
@@ -341,7 +341,7 @@ func TestOldDaemonLogBelongsToTheDaemonLog(t *testing.T) {
 	m.Wait()
 	status, err := m.Status(t.Context())
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, status.Items[3].Bytes, int64(64<<10))
+	assert.GreaterOrEqual(t, status.Items[4].Bytes, int64(64<<10))
 
 	result := cleanAll(t, m, web.StorageDaemonLog)
 	assert.GreaterOrEqual(t, result.FreedBytes, int64(64<<10))

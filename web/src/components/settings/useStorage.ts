@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { ApiError } from '@/lib/api';
 import { formatBytes } from '@/lib/format';
-import { cleanUpStorage, fetchStorage, type StorageCleanUp, type StorageItemId, type StorageStatus } from '@/lib/settings-api';
+import { cleanUpStorage, fetchStorage, saveCaches, type StorageCleanUp, type StorageItemId, type StorageStatus } from '@/lib/settings-api';
 import type { ToastItemInput } from '@/lib/toast-queue';
 
 const DEFAULT_CHOICE: StorageItemId[] = ['job_folders'];
@@ -92,13 +92,38 @@ function usePoll(paused: boolean, round: number, apply: (s: StorageStatus) => vo
   }, [paused, round]);
 }
 
+/** The switch shows the wanted value while it is sent; a second press does nothing. */
+function useCacheSwitch(apply: (s: StorageStatus) => void) {
+  const [wanted, setWanted] = React.useState<boolean | null>(null);
+  const [switchFailed, setSwitchFailed] = React.useState(false);
+  const busy = React.useRef(false);
+  const switchCaches = async (next: boolean): Promise<boolean> => {
+    if (busy.current) return false;
+    busy.current = true;
+    setWanted(next);
+    setSwitchFailed(false);
+    try {
+      apply(await saveCaches(next));
+      return true;
+    } catch {
+      setSwitchFailed(true);
+      return false;
+    } finally {
+      busy.current = false;
+      setWanted(null);
+    }
+  };
+  return { wanted, switchFailed, switchCaches };
+}
+
 export function useStorage(pushToast: (toast: ToastItemInput) => void) {
   const watch = useCleanUpWatch(pushToast);
   const [failed, setFailed] = React.useState(false);
   const [round, setRound] = React.useState(0);
   const [sending, setSending] = React.useState(false);
   const sendingRef = React.useRef(false);
-  usePoll(sending, round, watch.apply, setFailed);
+  const caches = useCacheSwitch(watch.apply);
+  usePoll(sending || caches.wanted !== null, round, watch.apply, setFailed);
 
   const running = sending || watch.status?.clean_up?.state === 'running';
   const selected = (watch.status?.items ?? []).filter(
@@ -132,6 +157,9 @@ export function useStorage(pushToast: (toast: ToastItemInput) => void) {
     running,
     selected,
     cleanUp,
+    separate: caches.wanted ?? watch.status?.separate_caches ?? null,
+    switchFailed: caches.switchFailed,
+    switchCaches: caches.switchCaches,
   };
 }
 

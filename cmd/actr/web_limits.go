@@ -33,14 +33,43 @@ func validateLimits(l web.RetentionLimits) error {
 	return nil
 }
 
+// validateSave allows nil limits, which leave the history alone, only with a cache limit.
+func validateSave(limits *web.RetentionLimits, cacheGB *int64) error {
+	if limits != nil {
+		return validateLimits(*limits)
+	}
+	if cacheGB == nil {
+		return web.ErrLimitsInvalid
+	}
+	return nil
+}
+
 func (m *limitsManager) Limits(context.Context) (web.RetentionLimits, error) {
 	retention, _, err := config.LoadRetention(m.cfgDir)
 	if err != nil {
 		return web.RetentionLimits{}, fmt.Errorf("load history limits: %w", err)
 	}
+	cacheGB, err := m.cacheGB()
+	if err != nil {
+		return web.RetentionLimits{}, err
+	}
 	return web.RetentionLimits{
 		MaxRuns: retention.MaxRuns, MaxLogMB: retention.MaxDiskMB, MaxMetricDays: retention.MaxTelemetryDays,
+		MaxCacheGB: cacheGB,
 	}, nil
+}
+
+// cacheGB rounds the file's MB to whole GB; 0 means no limit, and a limit below 1 GB shows as 1.
+func (m *limitsManager) cacheGB() (int64, error) {
+	caches, err := config.LoadCacheConfig(m.cfgDir)
+	if err != nil {
+		return 0, fmt.Errorf("load cache limit: %w", err)
+	}
+	mb := caches.MaxDiskMB
+	if mb == 0 {
+		return 0, nil
+	}
+	return max(1, mb/1024+(mb%1024)/512), nil
 }
 
 func (m *limitsManager) Preview(_ context.Context, limits web.RetentionLimits) (int, error) {
@@ -54,12 +83,28 @@ func (m *limitsManager) Preview(_ context.Context, limits web.RetentionLimits) (
 	return count, nil
 }
 
-func (m *limitsManager) Save(ctx context.Context, limits web.RetentionLimits) (web.SavedLimits, error) {
-	if err := validateLimits(limits); err != nil {
+func (m *limitsManager) Save(ctx context.Context, history *web.RetentionLimits, cacheGB *int64) (web.SavedLimits, error) {
+	if err := validateSave(history, cacheGB); err != nil {
 		return web.SavedLimits{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// The cache limit first: once the history limits are written, nothing may return before the daemon knows them.
+	// The daemon reads this one when it cleans up, so there is nothing to tell it.
+	if cacheGB != nil {
+		if err := config.SaveCacheLimit(m.cfgDir, *cacheGB*1024); err != nil {
+			return web.SavedLimits{}, fmt.Errorf("save cache limit: %w", err)
+		}
+	}
+	if history == nil {
+		limits, err := m.Limits(ctx)
+		return web.SavedLimits{RetentionLimits: limits}, err
+	}
+	limits := *history
+	var err error
+	if limits.MaxCacheGB, err = m.cacheGB(); err != nil {
+		return web.SavedLimits{}, err
+	}
 	if err := config.SaveRetention(m.cfgDir, limits.MaxRuns, limits.MaxLogMB, limits.MaxMetricDays); err != nil {
 		return web.SavedLimits{}, fmt.Errorf("save history limits: %w", err)
 	}

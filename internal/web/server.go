@@ -297,6 +297,7 @@ func (s *Server) routes() {
 	// Settings: storage, history limits and updates
 	s.mux.HandleFunc("GET /api/storage", s.handleStorage)
 	s.mux.HandleFunc("POST /api/storage/cleanup", s.handleStorageCleanUp)
+	s.mux.HandleFunc("PUT /api/storage/caches", s.handleStorageCaches)
 	s.mux.HandleFunc("GET /api/storage/limits", s.handleLimits)
 	s.mux.HandleFunc("GET /api/storage/limits/preview", s.handleLimitsPreview)
 	s.mux.HandleFunc("PUT /api/storage/limits", s.handleLimitsSave)

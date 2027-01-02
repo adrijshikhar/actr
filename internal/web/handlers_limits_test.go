@@ -14,6 +14,7 @@ import (
 type fakeLimits struct {
 	err   error
 	saved []RetentionLimits
+	cache []*int64
 }
 
 func (f *fakeLimits) Limits(context.Context) (RetentionLimits, error) {
@@ -24,8 +25,16 @@ func (f *fakeLimits) Preview(_ context.Context, l RetentionLimits) (int, error) 
 	return l.MaxRuns, f.err
 }
 
-func (f *fakeLimits) Save(_ context.Context, l RetentionLimits) (SavedLimits, error) {
+func (f *fakeLimits) Save(_ context.Context, history *RetentionLimits, cacheGB *int64) (SavedLimits, error) {
+	var l RetentionLimits
+	if history != nil {
+		l = *history
+	}
 	f.saved = append(f.saved, l)
+	f.cache = append(f.cache, cacheGB)
+	if cacheGB != nil {
+		l.MaxCacheGB = *cacheGB
+	}
 	return SavedLimits{RetentionLimits: l, DeletedRuns: 3}, f.err
 }
 
@@ -67,6 +76,42 @@ func TestLimitsHandlers(t *testing.T) {
 			response := serveLimits(s, tc.method, tc.path, tc.body)
 			assert.Equal(t, tc.code, response.Code)
 			assert.JSONEq(t, tc.want, response.Body.String())
+		})
+	}
+}
+
+func TestLimitsHandlersCacheLimit(t *testing.T) {
+	gb := func(v int64) *int64 { return &v }
+	const head = `{"max_runs":5,"max_log_mb":6,"max_metric_days":7`
+	for value, want := range map[string]struct {
+		code   int
+		cache  *int64
+		answer string
+	}{
+		``:      {200, nil, ``},
+		`null`:  {200, gb(0), ``},
+		`1`:     {200, gb(1), `"max_cache_gb":1,`},
+		`10000`: {200, gb(10000), `"max_cache_gb":10000,`},
+		`0`:     {400, nil, ``},
+		`-1`:    {400, nil, ``},
+		`10001`: {400, nil, ``},
+		`1.5`:   {400, nil, ``},
+		`"20"`:  {400, nil, ``},
+	} {
+		t.Run(value, func(t *testing.T) {
+			body := head + "}"
+			if value != "" {
+				body = head + `,"max_cache_gb":` + value + "}"
+			}
+			manager := &fakeLimits{}
+			response := serveLimits(NewServer(ServerConfig{Limits: manager}), "PUT", "", body)
+			assert.Equal(t, want.code, response.Code, response.Body.String())
+			if want.code != http.StatusOK {
+				assert.Empty(t, manager.saved)
+				return
+			}
+			assert.Equal(t, []*int64{want.cache}, manager.cache)
+			assert.JSONEq(t, head+`,`+want.answer+`"deleted_runs":3,"restart_needed":false}`, response.Body.String())
 		})
 	}
 }
