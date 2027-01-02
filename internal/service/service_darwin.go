@@ -284,16 +284,13 @@ func Uninstall() error {
 }
 
 // InstallWeb writes the launchd plist for the web dashboard service.
-func InstallWeb(binPath, configDir string, opts WebOptions) error {
+func InstallWeb(binPath, configDir string, noOpen bool) error {
 	resolvedBin, err := resolveBinPath(binPath)
 	if err != nil {
 		return err
 	}
 	workDir := resolveWorkDir(configDir)
-	content, err := GenerateDarwinWebPlist(resolvedBin, workDir, opts)
-	if err != nil {
-		return err
-	}
+	content := GenerateDarwinWebPlist(resolvedBin, workDir, noOpen)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("create web working directory: %w", err)
 	}

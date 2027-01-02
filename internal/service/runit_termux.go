@@ -54,18 +54,14 @@ exec %s run --config-dir %s 2>&1
 }
 
 // GenerateTermuxWebRunScript returns the runit run script for actr-web on Termux.
-func GenerateTermuxWebRunScript(binPath, workDir string, opts WebOptions) (string, error) {
-	norm, err := opts.Normalize()
-	if err != nil {
-		return "", err
-	}
-	args := webCLIArgs(workDir, norm)
+func GenerateTermuxWebRunScript(binPath, workDir string, noOpen bool) string {
+	args := WebCLIArgs(workDir, noOpen)
 	quoted := make([]string, 0, len(args)+1)
 	quoted = append(quoted, shellSingleQuote(binPath))
 	for _, arg := range args {
 		quoted = append(quoted, shellSingleQuote(arg))
 	}
-	return fmt.Sprintf("#!/bin/sh\nexec %s 2>&1\n", strings.Join(quoted, " ")), nil
+	return fmt.Sprintf("#!/bin/sh\nexec %s 2>&1\n", strings.Join(quoted, " "))
 }
 
 // GenerateTermuxLogRunScript returns the runit log/run script using svlogd.

@@ -232,6 +232,8 @@ type webStartOptions struct {
 	host         string
 	authToken    string
 	secureCookie bool
+	publicURL    string
+	allowHTTP    bool
 	devMode      bool
 	noOpen       bool
 	demoMode     bool
@@ -240,12 +242,21 @@ type webStartOptions struct {
 	sockPath     string
 }
 
+func effectivePort(port int, managed bool) int {
+	if managed && port == 0 {
+		return service.DefaultWebPort
+	}
+	return port
+}
+
 func configureWebStartCmd(cmd *cobra.Command) {
 	var (
 		port          int
 		host          string
 		authToken     string
 		secureCookie  bool
+		publicURL     string
+		allowHTTP     bool
 		devMode       bool
 		noOpen        bool
 		foreground    bool
@@ -260,6 +271,9 @@ func configureWebStartCmd(cmd *cobra.Command) {
 		if err := applyWebYAMLDefaults(cmd, cfgDir, &port, &host, &authToken, &secureCookie, &noOpen); err != nil {
 			return err
 		}
+		if err := applyPublicDefaults(cmd, cfgDir, &publicURL, &allowHTTP); err != nil {
+			return err
+		}
 		if !foreground && cmd.Name() == "start" &&
 			!managed &&
 			!cmd.Flags().Changed("config-dir") &&
@@ -267,6 +281,8 @@ func configureWebStartCmd(cmd *cobra.Command) {
 			!cmd.Flags().Changed("host") &&
 			!cmd.Flags().Changed("auth-token") &&
 			!cmd.Flags().Changed("secure-cookie") &&
+			!cmd.Flags().Changed("public-url") &&
+			!cmd.Flags().Changed("allow-http") &&
 			!cmd.Flags().Changed("no-open") &&
 			!cmd.Flags().Changed("dev") &&
 			!cmd.Flags().Changed("demo") &&
@@ -297,10 +313,12 @@ func configureWebStartCmd(cmd *cobra.Command) {
 			}
 		}
 		opts := webStartOptions{
-			port:         port,
+			port:         effectivePort(port, managed),
 			host:         host,
 			authToken:    authToken,
 			secureCookie: secureCookie,
+			publicURL:    publicURL,
+			allowHTTP:    allowHTTP,
 			devMode:      devMode,
 			noOpen:       noOpen,
 			demoMode:     demoMode,
@@ -318,6 +336,8 @@ func configureWebStartCmd(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), fmt.Sprintf("host/interface to bind on (default %s or ACTR_WEB_HOST)", service.DefaultWebHost))
 	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "bearer token for API authentication (env ACTR_WEB_TOKEN; auto-generated for non-loopback --host)")
 	cmd.Flags().BoolVar(&secureCookie, "secure-cookie", resolveDefaultSecureCookie(), "set Secure flag on auth cookie (env ACTR_WEB_SECURE_COOKIE; enable behind TLS-terminating reverse proxies)")
+	cmd.Flags().StringVar(&publicURL, "public-url", "", "HTTPS address that people use")
+	cmd.Flags().BoolVar(&allowHTTP, "allow-http", false, "serve plain HTTP on the network")
 	cmd.Flags().BoolVar(&devMode, "dev", false, "run in development proxy mode")
 	cmd.Flags().BoolVar(&noOpen, "no-open", resolveDefaultNoOpen(), "do not open browser automatically (env ACTR_WEB_NO_OPEN)")
 	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "run in foreground attached to terminal")
@@ -382,16 +402,22 @@ func newWebInstallCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
+			cfg, err := config.LoadWebYAMLConfig(cfgDir)
+			if err != nil {
+				return err
+			}
 			if err := applyWebYAMLDefaults(cmd, cfgDir, &port, &host, nil, &secureCookie, &noOpen); err != nil {
 				return err
 			}
-			opts := service.WebOptions{
-				Host:         host,
-				Port:         port,
-				SecureCookie: secureCookie,
-				NoOpen:       noOpen,
+			p := port
+			sc := secureCookie
+			cfg.Host = host
+			cfg.Port = &p
+			cfg.SecureCookie = &sc
+			if err := config.SaveWebConfig(cfgDir, cfg); err != nil {
+				return fmt.Errorf("save web config: %w", err)
 			}
-			if err := webInstallFunc(binPath, cfgDir, opts); err != nil {
+			if err := webInstallFunc(binPath, cfgDir, noOpen); err != nil {
 				return fmt.Errorf("install web service: %w", err)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "Web service installed successfully")
@@ -594,6 +620,8 @@ func buildBackgroundWebArgs(opts webStartOptions) []string {
 		"--host", opts.host,
 		"--no-open",
 		fmt.Sprintf("--secure-cookie=%t", opts.secureCookie),
+		"--public-url", opts.publicURL,
+		fmt.Sprintf("--allow-http=%t", opts.allowHTTP),
 	}
 	if opts.devMode {
 		args = append(args, "--dev")

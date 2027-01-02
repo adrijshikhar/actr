@@ -909,11 +909,11 @@ global:
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.yaml"), []byte(cfgContent), 0o600))
 
 	var gotBin, gotCfgDir string
-	var gotOpts service.WebOptions
-	webInstallFunc = func(binPath, configDir string, opts service.WebOptions) error {
+	var gotNoOpen bool
+	webInstallFunc = func(binPath, configDir string, noOpen bool) error {
 		gotBin = binPath
 		gotCfgDir = configDir
-		gotOpts = opts
+		gotNoOpen = noOpen
 		return nil
 	}
 	uninstallCalled := false
@@ -932,13 +932,20 @@ global:
 	require.Equal(t, 0, code, "stderr: %s", stderr.String())
 	assert.Equal(t, "/usr/local/bin/actr", gotBin)
 	assert.Equal(t, tmpDir, gotCfgDir)
-	assert.Equal(t, service.WebOptions{
-		Host:         "0.0.0.0",
-		Port:         19999,
-		SecureCookie: true,
-		NoOpen:       true,
-	}, gotOpts)
+	assert.True(t, gotNoOpen)
 	assert.Contains(t, stdout.String(), "Web service installed successfully")
+
+	savedWeb, err := config.LoadWebYAMLConfig(tmpDir)
+	require.NoError(t, err)
+	assert.Equal(t, "0.0.0.0", savedWeb.Host)
+	require.NotNil(t, savedWeb.Port)
+	assert.Equal(t, 19999, *savedWeb.Port)
+	require.NotNil(t, savedWeb.SecureCookie)
+	assert.True(t, *savedWeb.SecureCookie)
+
+	gotConfigYAML, err := os.ReadFile(filepath.Join(tmpDir, "config.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, cfgContent, string(gotConfigYAML))
 
 	stdout.Reset()
 	stderr.Reset()
@@ -1138,19 +1145,19 @@ func TestWebCmd_YAMLBoolAndPortPrecedence(t *testing.T) {
 
 func TestWebCmd_ServiceWebCLIArgsRoundTrip(t *testing.T) {
 	tmpDir := t.TempDir()
-	cfgContent := "version: '1'\nglobal:\n  web:\n    secure_cookie: true\n    no_open: true\n"
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.yaml"), []byte(cfgContent), 0o600))
+	require.NoError(t, config.SaveWebConfig(tmpDir, config.WebYAMLConfig{
+		Host:         "0.0.0.0",
+		Port:         func() *int { p := 19000; return &p }(),
+		SecureCookie: func() *bool { b := true; return &b }(),
+		NoOpen:       func() *bool { b := true; return &b }(),
+	}))
 
-	cliArgs, err := service.WebCLIArgs(tmpDir, service.WebOptions{
-		Host:         "127.0.0.1",
-		Port:         18490,
-		SecureCookie: false,
-		NoOpen:       false,
-	})
-	require.NoError(t, err)
+	cliArgs := service.WebCLIArgs(tmpDir, false)
 	require.NotEmpty(t, cliArgs)
 	require.Equal(t, "web", cliArgs[0])
 	assert.Contains(t, cliArgs, "--managed")
+	assert.NotContains(t, cliArgs, "--host")
+	assert.NotContains(t, cliArgs, "--port")
 
 	cmd := newWebCmd()
 	require.NoError(t, cmd.Flags().Parse(cliArgs[1:]))
@@ -1164,17 +1171,86 @@ func TestWebCmd_ServiceWebCLIArgsRoundTrip(t *testing.T) {
 	assert.True(t, managed)
 
 	require.NoError(t, applyWebYAMLDefaults(cmd, tmpDir, &port, &host, &token, &secure, &noOpen))
-	assert.False(t, secure, "explicit --secure-cookie=false from service args must override config.yaml true")
-	assert.False(t, noOpen, "explicit --no-open=false from service args must override config.yaml true")
+	assert.Equal(t, 19000, port)
+	assert.Equal(t, "0.0.0.0", host)
+	assert.True(t, secure)
+	assert.False(t, noOpen, "explicit --no-open=false from service args must override web.yaml true")
+
+	// Old service argument lists with --host, --port, and --secure-cookie=false still override web.yaml.
+	legacyArgs := []string{"--foreground", "--managed", "--host", "127.0.0.1", "--port", "19002", "--secure-cookie=false", "--no-open=false", "--config-dir", tmpDir}
+	legacyCmd := newWebCmd()
+	require.NoError(t, legacyCmd.Flags().Parse(legacyArgs))
+	port, _ = legacyCmd.Flags().GetInt("port")
+	host, _ = legacyCmd.Flags().GetString("host")
+	token, _ = legacyCmd.Flags().GetString("auth-token")
+	secure, _ = legacyCmd.Flags().GetBool("secure-cookie")
+	noOpen, _ = legacyCmd.Flags().GetBool("no-open")
+	require.NoError(t, applyWebYAMLDefaults(legacyCmd, tmpDir, &port, &host, &token, &secure, &noOpen))
+	assert.Equal(t, "127.0.0.1", host)
+	assert.Equal(t, 19002, port)
+	assert.False(t, secure)
+	assert.False(t, noOpen)
 
 	bgArgs := buildBackgroundWebArgs(webStartOptions{
 		port:         18490,
 		host:         "127.0.0.1",
 		secureCookie: false,
+		publicURL:    "https://a.example",
+		allowHTTP:    true,
 		cfgDir:       tmpDir,
 	})
 	assert.Contains(t, bgArgs, "--no-open")
 	assert.Contains(t, bgArgs, "--secure-cookie=false")
+	assert.Contains(t, bgArgs, "--public-url")
+	assert.Contains(t, bgArgs, "https://a.example")
+	assert.Contains(t, bgArgs, "--allow-http=true")
+}
+
+func TestWebCmd_ManagedPortZeroUsesDefault(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, config.WebConfigFile), []byte("port: 0\n"), 0o600))
+
+	cmd := newWebCmd()
+	require.NoError(t, cmd.Flags().Parse([]string{"--managed", "--foreground", "--config-dir", tmpDir}))
+	port, err := cmd.Flags().GetInt("port")
+	require.NoError(t, err)
+	managed, err := cmd.Flags().GetBool("managed")
+	require.NoError(t, err)
+	require.NoError(t, applyWebYAMLDefaults(cmd, tmpDir, &port, nil, nil, nil, nil))
+	assert.Equal(t, 0, port)
+	assert.Equal(t, service.DefaultWebPort, effectivePort(port, managed))
+	assert.Equal(t, 0, effectivePort(0, false))
+	assert.Equal(t, 19000, effectivePort(19000, true))
+}
+
+func TestWebCmd_PublicURLAndAllowHTTPDefaults(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, config.SaveWebConfig(tmpDir, config.WebYAMLConfig{
+		PublicURL: "https://a.example",
+		AllowHTTP: true,
+	}))
+
+	cmd := newWebCmd()
+	require.NoError(t, cmd.Flags().Parse([]string{"--config-dir", tmpDir}))
+	pub, err := cmd.Flags().GetString("public-url")
+	require.NoError(t, err)
+	allow, err := cmd.Flags().GetBool("allow-http")
+	require.NoError(t, err)
+	require.NoError(t, applyPublicDefaults(cmd, tmpDir, &pub, &allow))
+	assert.Equal(t, "https://a.example", pub)
+	assert.True(t, allow)
+
+	cmdOverride := newWebCmd()
+	require.NoError(t, cmdOverride.Flags().Parse([]string{"--config-dir", tmpDir, "--public-url", "https://b.example", "--allow-http=false"}))
+	pub, _ = cmdOverride.Flags().GetString("public-url")
+	allow, _ = cmdOverride.Flags().GetBool("allow-http")
+	require.NoError(t, applyPublicDefaults(cmdOverride, tmpDir, &pub, &allow))
+	assert.Equal(t, "https://b.example", pub)
+	assert.False(t, allow)
+
+	startCmd := newWebStartCmd()
+	require.NotNil(t, startCmd.Flag("public-url"))
+	require.NotNil(t, startCmd.Flag("allow-http"))
 }
 
 func TestWebCmd_StatusHeadlessTipTTYOnly(t *testing.T) {
@@ -1434,12 +1510,6 @@ func TestWebCmd_YAMLPortZeroPrecedence(t *testing.T) {
 			assert.Equal(t, tc.wantPort, port)
 		})
 	}
-
-	t.Run("managed WebOptions port 0 normalizes to 18490", func(t *testing.T) {
-		norm, err := (service.WebOptions{Port: 0}).Normalize()
-		require.NoError(t, err)
-		assert.Equal(t, service.DefaultWebPort, norm.Port)
-	})
 }
 
 func TestWebCmd_HistoryAdapterSearchWorkflowCaseInsensitiveAndCancelled(t *testing.T) {
