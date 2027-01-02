@@ -5,7 +5,7 @@ import type { RunnerInfo } from '@/lib/api';
 import { useIsPhone } from '@/context/useToastController';
 import { resolveDaemonRunning } from './dashboard/dashboardUtils';
 import { PhoneRunnerLog } from './runners/PhoneRunnerLog';
-import { RunnerCards, RunnerLogLink, slotTexts } from './runners/RunnerCards';
+import { RunnerCards, RunnerLogCard, slotTexts } from './runners/RunnerCards';
 import { RunnerLogPanel } from './runners/RunnerLogPanel';
 import { isDaemonStopped, useOptionalAppContext } from './runners/useOptionalAppContext';
 
@@ -72,18 +72,18 @@ export function RunnersView(props: RunnersViewProps) {
   if (phone) {
     const summary = stopped ? 'Daemon is stopped' : texts?.slots;
     return (
-      <div className="flex shrink-0 flex-col gap-4">
-        {summary && <p className="label-14 tabular-nums text-gray-900">{summary}</p>}
+      <div className="flex shrink-0 flex-col gap-3">
+        {summary && <p className="label-13 tabular-nums text-gray-900">{summary}</p>}
         {cards}
-        <RunnerLogLink runners={runners} timeMode={timeMode} onOpen={() => context?.setActiveTab('runner-log')} />
+        <RunnerLogCard runners={runners} timeMode={timeMode} onOpen={() => context?.setActiveTab('runner-log')} />
       </div>
     );
   }
   return (
-    <div className="flex flex-1 flex-col gap-6">
+    <div className="flex flex-1 flex-col gap-4">
       {texts && (
         <TopBarExtra>
-          <div className="label-14 flex shrink-0 items-baseline gap-4 tabular-nums text-gray-900">
+          <div className="label-13 flex shrink-0 items-baseline gap-4 tabular-nums text-gray-900">
             {stopped ? <span>Daemon is stopped</span> : <><span>{texts.slots}</span><span>{texts.runners}</span></>}
           </div>
         </TopBarExtra>

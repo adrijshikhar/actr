@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 
 export interface TopBarOptions {
   title?: string;
+  /** Second line of the phone top bar. */
+  sub?: string;
   onBack?: () => void;
   /** Used only by the phone top bar. */
   onReload?: () => void | Promise<void>;
@@ -41,7 +43,7 @@ export function useTopBarSlots() {
   return { ...setters, ...values };
 }
 
-export function useTopBar({ title, onBack, onReload }: TopBarOptions) {
+export function useTopBar({ title, sub, onBack, onReload }: TopBarOptions) {
   const setOptions = React.useContext(SetterContext)?.setOptions;
   const latest = React.useRef<TopBarOptions>({});
   latest.current = { onBack, onReload };
@@ -51,11 +53,12 @@ export function useTopBar({ title, onBack, onReload }: TopBarOptions) {
   React.useLayoutEffect(() => {
     setOptions?.({
       title,
+      sub,
       onBack: hasBack ? () => latest.current.onBack?.() : undefined,
       onReload: hasReload ? () => latest.current.onReload?.() : undefined,
     });
     return () => setOptions?.({});
-  }, [setOptions, title, hasBack, hasReload]);
+  }, [setOptions, title, sub, hasBack, hasReload]);
 }
 
 function Slot({ name, children }: { name: 'extraEl' | 'actionsEl'; children: React.ReactNode }) {

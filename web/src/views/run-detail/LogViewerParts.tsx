@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { ChevronDown, ChevronUp, LoaderCircle, Search, Terminal, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, LoaderCircle, Search, Terminal, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { IconButton } from '@/components/ui/button';
 import type { ParsedLogLine } from './log-lines';
@@ -49,9 +49,9 @@ export function LogSearchBar({
   inputRef, isPhone, query, matchCount, activeMatchIndex, onChangeQuery, onPrev, onNext, onClose,
 }: LogSearchBarProps) {
   const matchLabel = query.trim() ? (matchCount > 0 ? `${activeMatchIndex + 1} of ${matchCount}` : 'No matches') : '';
-  const button = { variant: 'tertiary', size: isPhone ? 'phone' : 'default' } as const;
+  const button = { variant: 'tertiary', size: isPhone ? 'phone' : 'tiny' } as const;
   return (
-    <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b pl-4 pr-2 font-sans">
+    <div className={cn('flex shrink-0 items-center justify-between gap-2 border-b pl-4 pr-2 pt-px font-sans', isPhone ? 'h-12' : 'h-10')}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Search className="h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
         <input
@@ -99,6 +99,8 @@ export interface LogLineRowProps {
   searchQuery: string;
   isMatch: boolean;
   isCurrentMatch: boolean;
+  /** Desktop: the digits of the longest line number. */
+  digits?: number;
 }
 
 function rowTone(isError: boolean, isMatch: boolean, isCurrentMatch: boolean): string {
@@ -118,13 +120,17 @@ function LineMessage({ parsed, searchQuery }: { parsed: ParsedLogLine; searchQue
   );
 }
 
+function PassedIcon({ className }: { className?: string }) {
+  return <Check role="img" aria-label="Passed" aria-hidden={false} className={cn('h-4 w-4 text-green-900', className)} strokeWidth={1.5} />;
+}
+
 function PhoneLine({ lineIdx, parsed, searchQuery, isMatch, isCurrentMatch }: LogLineRowProps) {
   const isError = parsed.kind === 'error';
   return (
-    <div id={`log-line-${lineIdx}`} className={cn('label-12-mono flex items-start gap-2 px-4 py-0.5', rowTone(isError, isMatch, isCurrentMatch))}>
+    <div id={`log-line-${lineIdx}`} className={cn('label-12-mono flex items-start gap-2 px-4 py-px', rowTone(isError, isMatch, isCurrentMatch))}>
       {parsed.time && <span className="flex-none tabular-nums text-gray-900">{parsed.time}</span>}
       <div className={cn('min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere', isError ? 'text-red-900' : 'text-gray-1000')}>
-        {parsed.mark === 'check' && <span className="text-green-900">✓ </span>}
+        {parsed.mark === 'check' && <PassedIcon className="mr-1 inline-block align-top" />}
         <LineMessage parsed={parsed} searchQuery={searchQuery} />
       </div>
     </div>
@@ -132,17 +138,17 @@ function PhoneLine({ lineIdx, parsed, searchQuery, isMatch, isCurrentMatch }: Lo
 }
 
 export function LogLineRow(props: LogLineRowProps) {
-  const { lineIdx, parsed, isPhone, searchQuery, isMatch, isCurrentMatch } = props;
+  const { lineIdx, parsed, isPhone, searchQuery, isMatch, isCurrentMatch, digits = 1 } = props;
   if (isPhone) return <PhoneLine {...props} />;
   const isError = parsed.kind === 'error';
   return (
-    <div id={`log-line-${lineIdx}`} className={cn('label-13-mono flex h-[22px] items-center pr-4', rowTone(isError, isMatch, isCurrentMatch))}>
-      <span className="w-12 flex-none select-none text-right tabular-nums text-gray-900">{lineIdx + 1}</span>
-      <span className="ml-4 w-[8ch] flex-none tabular-nums text-gray-900">{parsed.time}</span>
-      <span className={cn('ml-4 flex min-w-0 flex-1 items-center gap-2 whitespace-pre', isError ? 'text-red-900' : 'text-gray-1000')}>
+    <div id={`log-line-${lineIdx}`} className={cn('label-13-mono flex h-5 items-center px-4', rowTone(isError, isMatch, isCurrentMatch))}>
+      <span className="box-content flex-none select-none text-right tabular-nums text-gray-900" style={{ width: `${digits}ch` }}>{lineIdx + 1}</span>
+      <span className="ml-3 w-[8ch] flex-none tabular-nums text-gray-900">{parsed.time}</span>
+      <span className={cn('ml-3 flex min-w-0 flex-1 items-center gap-2 whitespace-pre', isError ? 'text-red-900' : 'text-gray-1000')}>
         <span className="flex w-4 flex-none justify-center">
           {parsed.mark === 'group' && <ChevronDown className="h-4 w-4 text-gray-900" strokeWidth={1.5} aria-hidden="true" />}
-          {parsed.mark === 'check' && <span className="text-green-900">✓</span>}
+          {parsed.mark === 'check' && <PassedIcon />}
         </span>
         <LineMessage parsed={parsed} searchQuery={searchQuery} />
       </span>

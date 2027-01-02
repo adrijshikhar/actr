@@ -22,6 +22,9 @@ const DATE_FORMAT = {
   utc: new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }),
 };
 
+export const zoneLabel = (mode: LogTimeMode) => (mode === 'utc' ? 'UTC' : 'Local');
+export const zoneLine = (mode: LogTimeMode) => (mode === 'utc' ? 'Times in UTC' : 'Local times');
+
 /** `date` as 2027-01-01, `short` as 01 Jan; both empty with a missing time. */
 export function logTime(at: string, mode: LogTimeMode) {
   const date = new Date(at);

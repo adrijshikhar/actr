@@ -1,6 +1,6 @@
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ChartTooltipBox } from '@/components/charts/ChartTooltipBox';
-import type { Axis } from './vitalsScale';
+import { timeIndexes, type Axis } from './vitalsScale';
 
 export interface VitalsPoint {
   index: number;
@@ -28,6 +28,8 @@ export interface VitalsPlotProps {
   phone: boolean;
 }
 
+/** About the width of `19:30:00` at 12 px. */
+const TIME_LABEL_WIDTH = 48;
 const TICK_TEXT = { fontSize: 12, fill: 'var(--ds-gray-900)' };
 
 interface TickProps {
@@ -36,16 +38,12 @@ interface TickProps {
   payload?: { value: number };
 }
 
-function timeIndexes(length: number, count: number): number[] {
-  const all = Array.from({ length: count }, (_, i) => Math.round((i * (length - 1)) / (count - 1)));
-  return [...new Set(all)];
-}
-
 function TimeTick({ x, y, payload, points }: TickProps & { points: VitalsPoint[] }) {
   const index = payload?.value ?? 0;
-  const anchor = index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle';
+  // From flush left at the first to flush right at the last, so that the labels are evenly apart.
+  const shift = TIME_LABEL_WIDTH * (0.5 - index / Math.max(1, points.length - 1));
   return (
-    <text x={x} y={y} dy={12} textAnchor={anchor} {...TICK_TEXT} className="tabular-nums">
+    <text x={x} y={y} dx={shift} dy={12} textAnchor="middle" {...TICK_TEXT} className="tabular-nums">
       {points[index]?.time}
     </text>
   );
@@ -100,11 +98,11 @@ export function VitalsPlot({ points, series, axis, phone }: VitalsPlotProps) {
           dataKey="index"
           type="number"
           domain={['dataMin', 'dataMax']}
-          ticks={timeIndexes(points.length, phone ? 3 : 5)}
+          ticks={timeIndexes(points.length, phone ? 3 : 6)}
           tick={<TimeTick points={points} />}
           tickLine={false}
           axisLine={false}
-          interval="preserveStartEnd"
+          interval={0}
           height={24}
         />
         <YAxis {...yAxisProps(axis, phone)} />

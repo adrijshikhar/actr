@@ -71,7 +71,7 @@ export function PhoneHistory(props: PhoneHistoryProps) {
 
   if (list.error === 'unauthorized') return null;
   return (
-    <div className="flex flex-col gap-3">
+    <div className="-mt-1 flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <Input type="text" sizeVariant="large" value={props.search} placeholder="Search runs" aria-label="Search runs"

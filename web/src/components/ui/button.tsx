@@ -43,6 +43,7 @@ const buttonVariants = cva(
         phone: LARGE,
         icon: 'h-8 w-8 rounded-md p-0',
         'icon-phone': 'h-10 w-10 rounded-lg p-0',
+        'icon-tiny': 'h-7 w-7 rounded-md p-0',
       },
     },
     defaultVariants: { variant: 'primary', size: 'medium' },
@@ -119,7 +120,7 @@ export interface IconButtonProps
   label: string;
   icon: ButtonIcon;
   variant?: ButtonProps['variant'];
-  size?: 'default' | 'phone';
+  size?: 'default' | 'phone' | 'tiny';
   pending?: boolean;
 }
 
@@ -131,7 +132,7 @@ const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
         <Button
           ref={ref}
           variant={variant}
-          size={size === 'phone' ? 'icon-phone' : 'icon'}
+          size={size === 'default' ? 'icon' : `icon-${size}`}
           aria-label={label}
           aria-busy={pending || undefined}
           disabled={disabled || pending}

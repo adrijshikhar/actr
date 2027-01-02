@@ -37,15 +37,15 @@ export function RunChartCard({ title, series, emptyText, isPhone = false, childr
   children: React.ReactElement;
 }) {
   return (
-    <Card className={cn('flex flex-col gap-4', isPhone ? 'flex-none' : 'min-h-[220px]')}>
-      <div className="flex flex-none flex-col gap-2">
-        <h3 className={cn('text-gray-1000', isPhone ? 'heading-16' : 'heading-14')}>{title}</h3>
+    <Card className={cn('flex min-h-[220px] flex-col', isPhone ? 'shrink gap-3 px-4 py-3 md:px-4 md:py-3' : 'gap-4')}>
+      <div className={cn('flex flex-none', isPhone ? 'flex-wrap items-center gap-x-4 gap-y-1' : 'flex-col gap-2')}>
+        <h3 className="heading-14 text-gray-1000">{title}</h3>
         {!emptyText && <div className="flex flex-wrap items-center gap-4">{series.map((s) => <Key key={s.name} {...s} isPhone={isPhone} />)}</div>}
       </div>
       {emptyText ? (
         <div className="copy-14 flex min-h-[144px] flex-1 items-center justify-center text-gray-900">{emptyText}</div>
       ) : (
-        <div className={cn('relative', isPhone ? 'h-36' : 'min-h-0 flex-1')}>
+        <div className={cn('relative', isPhone ? 'min-h-36 shrink basis-60' : 'min-h-0 flex-1')}>
           <div className="absolute inset-0">
             <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>{children}</ResponsiveContainer>
           </div>

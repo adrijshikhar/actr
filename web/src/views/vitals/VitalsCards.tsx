@@ -20,7 +20,7 @@ export function VitalsCards({ readings, isLoading }: { readings: Readings; isLoa
         <MetricCard
           key={key}
           title={title}
-          className="h-[168px] min-h-0"
+          size="compact"
           loading={isLoading}
           icon={<Icon size={16} strokeWidth={1.5} aria-hidden="true" />}
           figure={readings[key].value}

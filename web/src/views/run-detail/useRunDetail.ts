@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchRun,
   fetchRunMetrics,
@@ -9,6 +9,7 @@ import {
 } from '@/lib/api';
 import { subscribeLogs, type SSELogEvent } from '@/lib/sse';
 import { isRunningStatus, normalizeStatus } from '@/lib/status';
+import { isEndGroupLine } from './log-lines';
 import { findFailedStep } from './metrics';
 import { DEFAULT_LOG_LIMIT, useLogTail } from './useStepLogs';
 export { DEFAULT_LOG_LIMIT, MAX_LOG_LIMIT } from './useStepLogs';
@@ -215,6 +216,8 @@ function useOpenOnFailedStep(
   }, [runStatus, steps, decidedRef, setSelectedStepId]);
 }
 
+const NO_LINES: string[] = [];
+
 export function useRunDetail(runId: string | null, metricsShown = false) {
   const [run, setRun] = useState<RunRecord | null>(null);
   const [steps, setSteps] = useState<StepMetadata[]>([]);
@@ -291,9 +294,11 @@ export function useRunDetail(runId: string | null, metricsShown = false) {
   useLiveStreamEffect(runId, runStatus, appendLog, checkLogs, setRun, setSteps, setStreamOpen);
   useLiveMetrics(runId, isLiveStatus(runStatus), metricsShown, setMetrics);
 
-  const logLines = runLogs.current?.lines ?? [];
+  const logLines = runLogs.current?.lines ?? NO_LINES;
+  const wholeLog = isTerminalStatus(runStatus) && logLines.length > 0 && !runLogs.current?.truncated;
+  const shownLines = useMemo(() => wholeLog ? logLines.filter((line) => !isEndGroupLine(line)).length : undefined, [logLines, wholeLog]);
   return {
-    run, steps, selectedStepId, selectStep, logLines,
+    run, steps, selectedStepId, selectStep, logLines, shownLines,
     logsTruncated: Boolean(runLogs.current?.truncated),
     logLimit: runLogs.current?.limit ?? DEFAULT_LOG_LIMIT,
     loadingMoreLogs: Boolean(runLogs.current?.loadingMore),

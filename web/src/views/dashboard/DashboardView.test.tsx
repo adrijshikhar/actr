@@ -119,7 +119,7 @@ describe('DashboardView metrics and recent runs', () => {
     expect(screen.queryByText('Queued tasks')).not.toBeInTheDocument();
 
     const rows = screen.getAllByRole('row');
-    expect(rows).toHaveLength(11); // 1 header + 10 rows max
+    expect(rows).toHaveLength(13); // 1 header + all 12
     expect(screen.getByRole('img', { name: 'Queued' })).toBeInTheDocument();
     expect(screen.queryByText('Action')).not.toBeInTheDocument();
     expect(screen.queryByText('View', { exact: true })).not.toBeInTheDocument();
@@ -141,6 +141,32 @@ describe('DashboardView metrics and recent runs', () => {
 
     fireEvent.keyDown(rows[1], { key: 'Enter' });
     expect(onSelectRun).toHaveBeenCalledWith('run-1');
+  });
+});
+
+describe('DashboardView recent runs fill the card', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const show = (count: number, extra: Partial<React.ComponentProps<typeof DashboardView>> = {}) =>
+    render(
+      <DashboardView
+        status={BASE_STATUS} runs={Array.from({ length: count }, (_, i) => makeRun(`f${i}`))}
+        runners={BASE_RUNNERS} onSelectRun={vi.fn()} {...extra}
+      />
+    );
+
+  it.each([[500, 13], [320, 8], [2000, 20]])('draws the whole rows that fit into %i px: %i', (height, rows) => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height);
+    show(25);
+    expect(screen.getAllByRole('row')).toHaveLength(rows + 1);
+  });
+
+  it('draws as many skeleton rows as rows fit', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+    show(0, { status: null, isLoading: true });
+    expect(screen.getAllByRole('row')).toHaveLength(14);
   });
 });
 
@@ -277,7 +303,7 @@ describe('DashboardView 401 and loading states', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
-    expect(screen.getAllByRole('row')).toHaveLength(8); // 1 header + 7 skeleton rows
+    expect(screen.getAllByRole('row')).toHaveLength(21); // 1 header + 20 skeleton rows (height unknown)
   });
 });
 

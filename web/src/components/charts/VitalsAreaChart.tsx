@@ -137,9 +137,9 @@ function VitalsHeader({
     { label: 'RSS', value: formatBytes(latestSample.memory), dot: 'bg-green-700' },
   ];
   return (
-    <div className="mb-3 space-y-2">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <h3 className="heading-14 truncate text-gray-1000">{title}</h3>
-      {description && <p className="label-12 text-gray-900">{description}</p>}
+      {description && <p className="label-12 order-last w-full text-gray-900">{description}</p>}
       {showLegend && legend && (
         <div className="label-13 flex flex-wrap items-center gap-4 tabular-nums">
           {legend.map((item) => (
@@ -216,7 +216,7 @@ export function VitalsAreaChart({
 
   if (!showCard) return <div className={className}>{content}</div>;
   return (
-    <div style={height >= 360 ? { minHeight: height } : undefined} className={cn('flex flex-col rounded-md border bg-background-100 p-4 md:p-6', className)}>
+    <div style={height >= 360 ? { minHeight: height } : undefined} className={cn('flex flex-col rounded-md border bg-background-100 px-4 py-3 md:p-4', className)}>
       {content}
     </div>
   );

@@ -58,6 +58,31 @@ describe('SecretsView list and layout', () => {
   });
 });
 
+describe('SecretsView while the count is unknown', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('shows -- and a skeleton while loading, never 0 secrets', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    renderWithTooltip(<SecretsView />);
+    expect(screen.getByRole('heading', { name: '--' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading secrets')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('0 secrets')).not.toBeInTheDocument();
+    expect(screen.queryByText('No secrets stored')).not.toBeInTheDocument();
+  });
+
+  it('shows -- and no endless skeleton after an error, also after Dismiss', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(() => jsonRes({ error: 'vault locked' }, 500)));
+    renderWithTooltip(<SecretsView />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('vault locked');
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.getAllByText('--').length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Loading secrets')).not.toBeInTheDocument();
+    expect(screen.queryByText('No secrets stored')).not.toBeInTheDocument();
+    expect(screen.queryByText('0 secrets')).not.toBeInTheDocument();
+  });
+});
+
 describe('SecretsView key validation and Replace secret', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 

@@ -29,7 +29,8 @@ export interface LogViewerProps {
   isPhone?: boolean;
 }
 
-const LINE_HEIGHT = 22;
+// The height of `LogLineRow` on the desktop (`h-5`).
+const LINE_HEIGHT = 20;
 const OVERSCAN = 15;
 
 function parseAllLogLines(logs: string[], logTimes: LogTimeMode): ParsedLogLine[] {
@@ -132,7 +133,7 @@ function LogViewportBody({
         {parsedLines.slice(startIndex, endIndex).map((parsed, offset) => {
           const idx = startIndex + offset;
           return (
-            <LogLineRow key={idx} lineIdx={idx} parsed={parsed} isPhone={false} searchQuery={searchQuery} isMatch={matchSet.has(idx)} isCurrentMatch={activeMatchLine === idx} />
+            <LogLineRow key={idx} lineIdx={idx} parsed={parsed} isPhone={false} digits={String(parsedLines.length).length} searchQuery={searchQuery} isMatch={matchSet.has(idx)} isCurrentMatch={activeMatchLine === idx} />
           );
         })}
       </div>
@@ -268,13 +269,13 @@ export function LogViewer({
   return (
     <div ref={c.panelRef} role="region" aria-label="Run log output" tabIndex={-1} className={cn('flex select-text flex-col overflow-hidden bg-background-100 focus:outline-hidden', !isPhone && 'rounded-md border', c.isFullscreen ? 'fixed inset-0 z-50 h-screen w-screen rounded-none border-0' : 'min-h-0 flex-1', className)}>
       {!isPhone && (
-        <LogToolbar {...tools} lineCount={c.parsedLines.length} title={title} isStreaming={isStreaming} onReload={onReload}
+        <LogToolbar {...tools} logTimes={logTimes} lineCount={c.parsedLines.length} title={title} isStreaming={isStreaming} onReload={onReload}
           isFullscreen={c.isFullscreen} onToggleFullscreen={() => c.setIsFullscreen((p) => !p)} />
       )}
       {c.isSearchOpen && (
         <LogSearchBar inputRef={c.searchInputRef} isPhone={isPhone} query={c.searchQuery} matchCount={c.searchMatches.length} activeMatchIndex={c.activeMatchIndex} onChangeQuery={c.setSearchQuery} onPrev={() => c.setActiveMatchIndex((p) => (p - 1 + c.searchMatches.length) % matchCount)} onNext={() => c.setActiveMatchIndex((p) => (p + 1) % matchCount)} onClose={closeSearch} />
       )}
-      <div ref={c.containerRef} onScroll={c.handleScroll} className={cn('relative flex-1 select-text overflow-y-auto pt-2', isPhone ? 'overflow-x-hidden pb-20' : 'overflow-x-auto pb-2')}>
+      <div ref={c.containerRef} onScroll={c.handleScroll} className={cn('relative flex-1 select-text overflow-y-auto', isPhone ? 'overflow-x-hidden pb-20 pt-1' : 'overflow-x-auto py-2')}>
         <LogViewportBody phonePage={c.phonePage} setPhonePage={c.setPhonePage} parsedLines={c.parsedLines} isLoading={isLoading} isStreaming={isWaiting} emptyMessage={emptyMessage} isPhone={isPhone} searchQuery={c.searchQuery} matchSet={matchSet} activeMatchLine={c.searchMatches[c.activeMatchIndex]} startIndex={startIndex} endIndex={endIndex} />
         {!c.isStickyPinned && c.parsedLines.length > 10 && (
           <button type="button" onClick={resume} className={cn('label-13 hit-44 sticky bottom-2 flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded-2xl border border-gray-400 bg-background-100 px-3 font-sans font-medium text-gray-1000 hover:bg-gray-100', isPhone ? 'ml-3' : 'ml-auto mr-3')} aria-label="Resume autoscroll to bottom">
