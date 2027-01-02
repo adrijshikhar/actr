@@ -27,7 +27,7 @@ import { usePlace } from './usePlace';
 import { useServers, type ServersState } from './useServers';
 
 export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
-export type SettingsSection = 'general' | 'daemon' | 'updates' | 'storage' | 'shortcuts' | 'help';
+export type SettingsSection = 'general' | 'servers' | 'daemon' | 'updates' | 'storage' | 'keys' | 'shortcuts' | 'help';
 
 export interface AppShellSlots {
   renderSettingsDialog?: () => React.ReactNode;

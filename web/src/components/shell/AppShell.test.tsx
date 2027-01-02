@@ -58,7 +58,7 @@ describe('AppShell desktop', () => {
     renderShell(<Go tab="run-detail" />);
 
     expect(await screen.findByText('Daemon running')).toBeInTheDocument();
-    expect(screen.getByText('v0.5.0')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Server: host' })).toBeInTheDocument();
     expect(navButton(/Runners/)).toHaveTextContent('2');
     expect(navButton(/History/)).toHaveTextContent('1 active');
     expect(screen.getByText('Up 3d 4h')).toBeInTheDocument();
@@ -81,7 +81,6 @@ describe('AppShell desktop', () => {
 
     expect(await screen.findByText('Not authorized')).toBeInTheDocument();
     expect(screen.queryByText('Access token needed')).not.toBeInTheDocument();
-    expect(screen.queryByText('v0.5.0')).not.toBeInTheDocument();
     expect(navButton(/Runners/)).toHaveTextContent(/^Runners$/);
 
     const calls = fetchMock.mock.calls.length;

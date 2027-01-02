@@ -4,13 +4,13 @@ import { CircleQuestionMark } from '@/components/animate-ui/icons/circle-questio
 import { Settings } from '@/components/animate-ui/icons/settings';
 import { ActrLogo } from '@/components/ui/ActrLogo';
 import type { ButtonIcon } from '@/components/ui/button';
-import { Dot, Skeleton } from '@/components/ui/controls';
+import { Dot } from '@/components/ui/controls';
 import { RollingCount } from '@/components/ui/rolling-count';
 import { Highlight, HighlightItem } from '@/components/ui/motion';
 import { useAppContext } from '@/context/AppContext';
-import { formatAppVersion } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { activeSection, NAV_ITEMS } from './navItems';
+import { ServerSwitch } from './ServerSwitch';
 import { useShellState } from './useShellState';
 
 interface NavButtonProps {
@@ -47,18 +47,6 @@ function DotMark({ label }: { label: string }) {
   return (
     <span className="h-2 w-2 shrink-0 rounded-full bg-blue-700">
       <span className="sr-only">{label}</span>
-    </span>
-  );
-}
-
-function SidebarVersion() {
-  const { status, isLoading, isUnauthorized } = useAppContext();
-  if (isLoading) return <Skeleton className="h-3 w-12" />;
-  if (isUnauthorized || !status?.version) return null;
-  const version = formatAppVersion(status.version);
-  return (
-    <span title={version.full} className="label-12-mono whitespace-nowrap text-gray-900">
-      {version.display}
     </span>
   );
 }
@@ -103,9 +91,9 @@ function SidebarFoot() {
 export function Sidebar() {
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r bg-background-200 select-none">
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-6 pt-px">
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b pl-6 pr-3 pt-px">
         <ActrLogo kind="lockup" size={15} />
-        <SidebarVersion />
+        <ServerSwitch />
       </div>
       <SidebarNav />
       <SidebarFoot />

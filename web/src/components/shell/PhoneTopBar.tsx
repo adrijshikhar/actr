@@ -4,6 +4,7 @@ import { IconButton, ReloadButton } from '@/components/ui/button';
 import { Dot } from '@/components/ui/controls';
 import { useAppContext } from '@/context/AppContext';
 import { cn } from '@/lib/utils';
+import { PhoneServerSwitch } from './PhoneServerSheet';
 import { PAGE_TITLES } from './TopBar';
 import { useTopBarSlots } from './TopBarSlots';
 
@@ -24,6 +25,7 @@ export function PhoneTopBar() {
           </h1>
           {sub && <p className="label-12 truncate text-gray-900">{sub}</p>}
         </div>
+        {!onBack && <PhoneServerSwitch />}
         <ReloadButton variant="tertiary" size="phone" disabled={isLoading} onReload={onReload ?? refreshAll} />
         {!onBack && (
           <span className="relative">
