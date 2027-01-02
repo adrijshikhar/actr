@@ -45,9 +45,9 @@ function ItemRow({ row, storage, measuring }: { row: (typeof ROWS)[number]; stor
         <span className="copy-13 block text-gray-900">{caption}</span>
       </span>
       {measuring ? (
-        <Skeleton className="h-4 w-14 flex-shrink-0" />
+        <Skeleton className="h-4 w-14 shrink-0" />
       ) : (
-        <span className={cn('label-14 flex-shrink-0 tabular-nums', off ? 'text-gray-700' : 'text-gray-1000')}>{size}</span>
+        <span className={cn('label-14 shrink-0 tabular-nums', off ? 'text-gray-700' : 'text-gray-1000')}>{size}</span>
       )}
     </label>
   );
@@ -124,7 +124,7 @@ export function StorageCleanUp({ storage, isPhone }: { storage: Storage; isPhone
     <div>
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h4 className="heading-14 text-gray-1000">Clean up files</h4>
-        <span className="label-14 tabular-nums text-gray-900">
+        <span className="label-13 tabular-nums text-gray-900">
           {measuring ? 'Measuring…' : `${formatBytes(status.total_bytes)} in use`}
         </span>
       </div>

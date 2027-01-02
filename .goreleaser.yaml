@@ -49,6 +49,7 @@ archives:
       - README.md
       - LICENSE
       - web/src/components/animate-ui/icons/LICENSE.md
+      - web/src/fonts/OFL.txt
 
 checksum:
   name_template: "checksums.txt"

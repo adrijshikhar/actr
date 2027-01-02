@@ -57,8 +57,9 @@ export function buildMultiRunFailureToast(
   sinceLastVisit: boolean,
   onViewRuns: () => void
 ): ToastItemInput {
-  const verb = hasInterruptedRun(runs) ? 'failed or were interrupted' : 'failed';
-  const suffix = sinceLastVisit ? ' since your last visit' : '';
+  const interrupted = hasInterruptedRun(runs);
+  const verb = interrupted ? 'failed or were interrupted' : 'failed';
+  const suffix = sinceLastVisit && !interrupted ? ' since your last visit' : '';
   return {
     id: sinceLastVisit ? 'runs-failed-since-last-visit' : `runs-failed-batch-${Date.now()}`,
     kind: 'error',

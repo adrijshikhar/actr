@@ -23,7 +23,7 @@ function HistoryCard({ buffer, state }: { buffer: ReturnType<typeof useHistoryBu
   const newIds = useNewRunIds(buffer.runs, JSON.stringify([state.filters, buffer.page]));
   const showPager = buffer.runs.length > 0 && buffer.total !== null && buffer.total > 0;
   return (
-    <Card className="flex min-h-[240px] flex-1 flex-col overflow-hidden p-0 md:p-0 [contain:size]">
+    <Card className="flex min-h-[240px] flex-1 flex-col overflow-hidden p-0 md:p-0 contain-[size]">
       {(buffer.error === null || buffer.runs.length > 0) && (
         <HistoryTable runs={buffer.runs} newIds={newIds} loading={buffer.loading} hasFilters={state.hasFilters}
           onSelectRun={state.onSelectRun} onClearFilters={state.clearAll} />
@@ -44,7 +44,7 @@ export function DesktopHistory(props: DesktopHistoryProps) {
 
   if (buffer.error === 'unauthorized') return <AccessTokenBanner />;
   return (
-    <div className="flex flex-1 flex-col gap-6">
+    <div className="flex flex-1 flex-col gap-3">
       <HistoryFiltersBar
         searchQuery={props.search}
         onSearchChange={props.setSearch}

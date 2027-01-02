@@ -15,9 +15,5 @@ export function FadeIn({ children, className }: { children: React.ReactNode; cla
 
 /** A new row fades in and its tint fades out. Pass one element that takes a className. */
 export function RowFade({ children }: { children: React.ReactElement<{ className?: string }> }) {
-  return (
-    <Fade asChild transition={{ duration: 0.2 }}>
-      {React.cloneElement(children, { className: cn(children.props.className, 'row-new') })}
-    </Fade>
-  );
+  return React.cloneElement(children, { className: cn(children.props.className, 'row-new') });
 }

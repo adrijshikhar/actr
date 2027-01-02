@@ -17,7 +17,7 @@ const TableHeader = React.forwardRef<
   <thead
     ref={ref}
     className={cn(
-      'label-14 h-10 border-b font-medium text-gray-900',
+      'label-13 h-8 border-b font-medium text-gray-900',
       className
     )}
     {...props}
@@ -40,7 +40,7 @@ const TableRow = React.forwardRef<
   <tr
     ref={ref}
     className={cn(
-      'label-14 h-11 text-gray-1000 transition-colors duration-100',
+      'label-13 h-9 text-gray-1000 transition-colors duration-100',
       interactive &&
         'cursor-pointer hover:bg-gray-100 focus-visible:-outline-offset-2',
       className
@@ -56,7 +56,7 @@ const TableHead = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <th
     ref={ref}
-    className={cn('whitespace-nowrap px-2 align-middle font-medium first:pl-6 last:pr-6', className)}
+    className={cn('whitespace-nowrap px-2 align-middle font-medium first:pl-4 last:pr-4', className)}
     {...props}
   />
 ));
@@ -66,7 +66,7 @@ const TableCell = React.forwardRef<
   HTMLTableCellElement,
   React.TdHTMLAttributes<HTMLTableCellElement>
 >(({ className, ...props }, ref) => (
-  <td ref={ref} className={cn('px-2 align-middle first:pl-6 last:pr-6', className)} {...props} />
+  <td ref={ref} className={cn('px-2 align-middle first:pl-4 last:pr-4', className)} {...props} />
 ));
 TableCell.displayName = 'TableCell';
 

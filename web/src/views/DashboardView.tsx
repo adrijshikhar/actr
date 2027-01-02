@@ -148,7 +148,7 @@ export function DashboardView(props: DashboardViewProps) {
     // Not signed in: the note of the shell is the whole page.
     if (isUnauthorized) return null;
     return (
-      <FadeIn key={fadeKey} className="flex shrink-0 flex-col gap-4">
+      <FadeIn key={fadeKey} className="flex shrink-0 flex-col gap-3">
         <UpdateWaitingNote />
         <DashboardPhone
           {...shared} {...actions} runs={runs} counts={counts}
@@ -159,7 +159,7 @@ export function DashboardView(props: DashboardViewProps) {
   }
 
   return (
-    <FadeIn key={fadeKey} className="flex flex-1 flex-col gap-6">
+    <FadeIn key={fadeKey} className="flex flex-1 flex-col gap-4">
       {!isUnauthorized && <UpdateWaitingNote />}
       <DashboardMetricGrid
         {...shared} onOpenRunners={actions.onOpenRunners}

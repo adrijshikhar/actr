@@ -93,7 +93,7 @@ export function HostVitalsView(props: HostVitalsViewProps) {
   );
 
   return (
-    <div className={isPhone ? 'flex flex-col gap-4' : 'flex flex-1 flex-col gap-6'}>
+    <div className={isPhone ? 'flex flex-col gap-3' : 'flex flex-1 flex-col gap-4'}>
       {isPhone ? toolbar : <TopBarActions>{toolbar}</TopBarActions>}
       {state.disconnected && !isUnauthorized && (
         <Note tone="amber">Live values stopped. Trying again. The figures may be old.</Note>

@@ -6,7 +6,7 @@ import { formatRate } from '@/lib/utils';
 import { AXIS_PROPS, LINE_PROPS, RunChartCard, tipRows, type ChartSeries } from '@/views/run-detail/RunChartCard';
 import { buildTimeline, type TimedPoint } from '@/views/run-detail/chartTimeline';
 import { axisTickLabel } from './axisTickLabel';
-import { ChartTooltipBox } from './VitalsAreaChart';
+import { ChartTooltipBox } from './ChartTooltipBox';
 
 export interface ThroughputChartProps {
   data?: TelemetrySample[];
@@ -56,7 +56,7 @@ export function ThroughputChart({ data, logTimes = 'utc' }: ThroughputChartProps
         <CartesianGrid stroke="var(--ds-gray-400)" vertical={false} />
         <XAxis {...AXIS_PROPS} dataKey={xKey} minTickGap={50} />
         <YAxis {...AXIS_PROPS} interval={0} width={72} domain={[0, padDomain]} tickFormatter={(v: number) => axisTickLabel(formatRate(v, 0))} />
-        <Tooltip content={<ThroughputTooltip />} />
+        <Tooltip content={<ThroughputTooltip />} isAnimationActive={false} />
         <Line {...LINE_PROPS} dataKey="diskWriteRate" name="Disk" stroke="var(--ds-amber-900)" />
         <Line {...LINE_PROPS} dataKey="netRxRate" name="RX" stroke="var(--ds-green-700)" />
         <Line {...LINE_PROPS} dataKey="netTxRate" name="TX" stroke="var(--ds-purple-700)" />

@@ -22,9 +22,9 @@ export function Toggle(props: ToggleProps) {
     <SwitchPrimitive.Root
       className={cn(
         // The knob is placed by layout: its motion owns the transform.
-        'hit-44 inline-flex h-4 w-7 flex-shrink-0 cursor-pointer items-center justify-start rounded-full p-0.5 transition-colors duration-150 data-[state=checked]:justify-end',
+        'hit-44 inline-flex h-4 w-7 shrink-0 cursor-pointer items-center justify-start rounded-full p-0.5 transition-colors duration-150 data-[state=checked]:justify-end',
         'disabled:cursor-not-allowed disabled:opacity-50',
-        props.checked ? 'bg-blue-700' : 'bg-gray-600'
+        props.checked ? 'bg-blue-700' : 'bg-gray-700'
       )}
       {...props}
     >
@@ -71,7 +71,7 @@ function OneOfFew<T extends string>({ value, options, onValueChange, className, 
       className={cn('inline-flex h-8 select-none rounded-md border bg-background-100 p-[3px]', className)}
       {...props}
     >
-      <Highlight controlledItems value={value} className="inset-0 rounded bg-gray-200">
+      <Highlight controlledItems value={value} className="inset-0 rounded-sm bg-gray-200">
       {options.map((option, idx) => {
         const active = option.value === value;
         return (
@@ -85,7 +85,7 @@ function OneOfFew<T extends string>({ value, options, onValueChange, className, 
             onKeyDown={(e) => handleKeyDown(e, idx)}
             onClick={() => onValueChange(option.value)}
             className={cn(
-              'label-13 hit-44 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded px-2.5 font-medium transition-colors duration-150',
+              'label-13 hit-44 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2.5 font-medium transition-colors duration-150',
               active ? 'text-gray-1000' : 'text-gray-900 hover:bg-gray-100'
             )}
           >
@@ -125,7 +125,7 @@ export function Checkbox({ onCheckedChange, ...props }: CheckboxProps) {
     <CheckboxPrimitive.Root
       onCheckedChange={(next) => onCheckedChange(next === true)}
       className={cn(
-        'hit-44 inline-flex h-4 w-4 flex-shrink-0 cursor-pointer items-center justify-center rounded border transition-colors duration-150',
+        'hit-44 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-sm border transition-colors duration-150',
         'disabled:cursor-not-allowed disabled:opacity-50',
         checked ? 'border-gray-1000 bg-gray-1000 text-background-100' : 'border-gray-700 bg-background-100'
       )}
@@ -148,11 +148,11 @@ export function Keycap({ kind = 'default', children, className }: KeycapProps) {
   return (
     <kbd
       className={cn(
-        'label-12 inline-flex h-6 min-w-[24px] select-none items-center justify-center rounded border bg-background-100 px-1.5 font-sans text-gray-1000',
+        'label-12 inline-flex h-6 min-w-[24px] select-none items-center justify-center rounded-sm border bg-background-100 px-1.5 font-sans text-gray-1000',
         className
       )}
     >
-      {kind === 'command' ? <Command className="h-3 w-3" aria-label="Command" /> : children}
+      {kind === 'command' ? <Command className="h-3 w-3" aria-label="Command" aria-hidden={false} /> : children}
     </kbd>
   );
 }
@@ -200,9 +200,9 @@ export function CommandBox({ command, size = 'default', className }: CommandBoxP
     >
       <span className="truncate">{command}</span>
       {copied ? (
-        <Check animate size={16} strokeWidth={1.5} className="flex-shrink-0 text-green-900" aria-hidden="true" />
+        <Check animate size={16} strokeWidth={1.5} className="shrink-0 text-green-900" aria-hidden="true" />
       ) : (
-        <Copy size={16} strokeWidth={1.5} className="flex-shrink-0 text-gray-900" aria-hidden="true" />
+        <Copy size={16} strokeWidth={1.5} className="shrink-0 text-gray-900" aria-hidden="true" />
       )}
     </button>
     </AnimateIcon>
@@ -228,6 +228,6 @@ const DOT_TONE = {
 
 export function Dot({ tone = 'green', className }: { tone?: keyof typeof DOT_TONE; className?: string }) {
   return (
-    <span aria-hidden="true" className={cn('inline-block h-2 w-2 flex-shrink-0 rounded-full', DOT_TONE[tone], className)} />
+    <span aria-hidden="true" className={cn('inline-block h-2 w-2 shrink-0 rounded-full', DOT_TONE[tone], className)} />
   );
 }

@@ -23,16 +23,14 @@ export interface DashboardMetricGridProps {
 const SLOTS_TOOLTIP =
   'One slot runs one job. The config file sets the slots for each runner and a limit for all of them.';
 
-const CARD = 'h-[204px]';
-
 function LoadingBody({ bar = false }: { bar?: boolean }) {
   return (
     <div className="flex flex-1 flex-col" aria-busy="true">
-      <div className="mt-4 flex h-10 items-center"><Skeleton className="h-6 w-24" /></div>
-      <div className="mt-1 flex h-5 items-center"><Skeleton className="h-3 w-[120px]" /></div>
+      <div className="mt-2 flex h-8 items-center"><Skeleton className="h-6 w-24" /></div>
+      <div className="flex h-4 items-center"><Skeleton className="h-3 w-[120px]" /></div>
       <div className="flex-1" />
       {bar && <Skeleton className="h-1 w-full" />}
-      <div className="mt-3 flex h-5 items-center justify-between">
+      <div className="mt-2 flex h-5 items-center justify-between">
         <Skeleton className="h-3 w-[72px]" />
         <Skeleton className="h-3 w-20" />
       </div>
@@ -44,11 +42,15 @@ function icon(Icon: typeof Power) {
   return <Icon className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />;
 }
 
+function runnersCaption(runnerCount: number) {
+  return <>on <RollingCount value={runnerCount} /> {runnerCount === 1 ? 'runner' : 'runners'}</>;
+}
+
 function slotsBody(props: DashboardMetricGridProps): Partial<MetricCardProps> {
   const { status, slotSummary, runnerCount, daemonRunning, onOpenRunners } = props;
   if (!status) return { figure: '--' };
   if (!runnerCount) return { figure: '--', caption: 'No runners' };
-  const caption = `on ${runnerCount} ${runnerCount === 1 ? 'runner' : 'runners'}`;
+  const caption = runnersCaption(runnerCount);
   const footLink = { label: 'Runners', onClick: onOpenRunners };
   if (!daemonRunning) return { figure: '--', caption, footLeft: 'No jobs run', footLink };
   if (!slotSummary.hasRunners) return { figure: '--', caption, footLink };
@@ -56,7 +58,7 @@ function slotsBody(props: DashboardMetricGridProps): Partial<MetricCardProps> {
     figure: <RollingCount value={slotSummary.freeSlots} />,
     unit: 'free',
     caption,
-    footLeft: `${slotSummary.busyRunners} busy · ${slotSummary.idleRunners} idle`,
+    footLeft: <><RollingCount value={slotSummary.busyRunners} /> busy · <RollingCount value={slotSummary.idleRunners} /> idle</>,
     footLink,
   };
 }
@@ -66,10 +68,10 @@ function SlotsCard(props: DashboardMetricGridProps) {
   const known = Boolean(status) && daemonRunning && slotSummary.hasRunners;
   return (
     <div className="relative">
-      <MetricCard title="Slots" className={CARD} infoTooltip={SLOTS_TOOLTIP} {...(isLoading ? {} : slotsBody(props))}>
+      <MetricCard title="Slots" infoTooltip={SLOTS_TOOLTIP} {...(isLoading ? {} : slotsBody(props))}>
         {isLoading ? <LoadingBody /> : undefined}
       </MetricCard>
-      <div className="absolute right-6 top-14">
+      <div className="absolute right-[17px] top-[41px]">
         {isLoading ? (
           <Skeleton className="h-16 w-16 rounded-full" />
         ) : (
@@ -136,7 +138,7 @@ export function DashboardMetricGrid(props: DashboardMetricGridProps) {
     <div className="grid shrink-0 grid-cols-2 gap-4 xl:grid-cols-4">
       <SlotsCard {...props} />
       {plain.map((card) => (
-        <MetricCard key={card.title} title={card.title} icon={card.icon} className={CARD} {...(isLoading ? {} : card.body(props))}>
+        <MetricCard key={card.title} title={card.title} icon={card.icon} {...(isLoading ? {} : card.body(props))}>
           {isLoading ? <LoadingBody bar={card.bar} /> : undefined}
         </MetricCard>
       ))}

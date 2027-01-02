@@ -2,9 +2,9 @@ import * as React from 'react';
 import { captureLogAnchor, logLeadingRows, PAGE_SIZE, restoreLogAnchor, shouldLoadLogPage, type LogDirection, type LogRows } from './logBuffer';
 import type { LogState } from './logSession';
 
-export const ROW_HEIGHT = 32;
+export const ROW_HEIGHT = 24;
 /** Phone rows wrap, so this is only an estimate. */
-export const PHONE_ROW_HEIGHT = 76;
+export const PHONE_ROW_HEIGHT = 53;
 
 function windowIsVisible() {
   return document.visibilityState !== 'hidden';

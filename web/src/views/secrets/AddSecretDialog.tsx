@@ -21,7 +21,7 @@ function KeyFieldFooter({ keyError, isDuplicate }: { keyError: string | null; is
   if (isDuplicate) {
     return (
       <p className="label-13 mt-2 flex items-center gap-2 text-amber-900">
-        <TriangleAlert className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+        <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>This name exists. Saving replaces its value.</span>
       </p>
     );
@@ -105,7 +105,7 @@ function AddSecretFields({ form, isPhone }: { form: AddSecretState; isPhone: boo
           readOnly={form.submitting}
           onChange={(e) => form.setSecretValue(e.target.value)}
           placeholder="Paste the value"
-          className="font-mono"
+          className="block font-mono"
         />
       </div>
     </div>

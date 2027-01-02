@@ -41,3 +41,10 @@ export function memoryAxis(totalBytes: number): Axis {
 }
 
 export const CPU_AXIS: Axis = { ticks: ticksOf(25), format: (v) => `${v}%`, phoneZero: '0%' };
+
+/** Evenly spread samples for the time labels. With few samples, `count` of them would stand unevenly and touch. */
+export function timeIndexes(length: number, most: number): number[] {
+  const count = length < most * 2 ? 3 : most;
+  const all = Array.from({ length: count }, (_, i) => Math.round((i * (length - 1)) / (count - 1)));
+  return [...new Set(all)];
+}

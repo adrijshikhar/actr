@@ -1,10 +1,9 @@
 import * as React from 'react';
-import { CircleMinus, CircleSlash } from 'lucide-react';
+import { CircleDot, CircleMinus, CircleSlash } from 'lucide-react';
 import { CircleCheck } from '@/components/animate-ui/icons/circle-check';
 import { CircleX } from '@/components/animate-ui/icons/circle-x';
 import { Clock } from '@/components/animate-ui/icons/clock';
 import { LoaderCircle } from '@/components/animate-ui/icons/loader-circle';
-import { Radio } from '@/components/animate-ui/icons/radio';
 import { WifiOff } from '@/components/animate-ui/icons/wifi-off';
 import { getStatusMeta, type StatusIconName, type StatusTone } from '@/lib/status';
 import { cn } from '@/lib/utils';
@@ -25,14 +24,13 @@ const ICONS: Record<StatusIconName, React.ElementType> = {
   'circle-x': CircleX,
   'circle-slash': CircleSlash,
   'circle-minus': CircleMinus,
-  radio: Radio,
+  'circle-dot': CircleDot,
   'wifi-off': WifiOff,
 };
 
-// The waves pulse every 2 s; the middle dot has no pulse and stays.
+// Only work in progress moves. At rest, such as Idle, the icon stands still.
 const LIVE_PROPS: Partial<Record<StatusIconName, object>> = {
   'loader-circle': { animate: true, loop: true },
-  radio: { animate: true, loop: true, loopDelay: 1350, animation: 'pulse' },
 };
 
 // A run that ends while on screen draws its new icon once.
@@ -66,14 +64,14 @@ export function StatusIcon({ status, size = 16, decorative = false, className }:
       size={size}
       // 1.5 px line at every size
       strokeWidth={36 / size}
-      className={cn(SIZE_CLASS[size], 'flex-shrink-0', TONE_CLASS[meta.tone], className)}
+      className={cn(SIZE_CLASS[size], 'shrink-0', TONE_CLASS[meta.tone], className)}
     />
   );
   if (decorative) return icon;
 
   return (
     <Tooltip content={meta.label}>
-      <span role="img" aria-label={meta.accessibleLabel} className="inline-flex flex-shrink-0 align-middle">
+      <span role="img" aria-label={meta.accessibleLabel} className="inline-flex shrink-0 align-middle">
         {icon}
       </span>
     </Tooltip>
