@@ -54,7 +54,8 @@ function isAbortError(err: unknown): boolean {
 function useErrorHandler(
   pushToast: (toast: ToastItemInput) => void,
   setState: React.Dispatch<React.SetStateAction<DashboardDataState>>,
-  connectionLostRef: React.MutableRefObject<boolean>
+  connectionLostRef: React.MutableRefObject<boolean>,
+  authHeld?: React.RefObject<boolean>
 ) {
   const markUnauthorized = React.useCallback(() => {
     connectionLostRef.current = false;
@@ -69,7 +70,7 @@ function useErrorHandler(
     (err: unknown) => {
       if (isAbortError(err)) return;
       if (isUnauthorizedError(err)) {
-        markUnauthorized();
+        if (!authHeld?.current) markUnauthorized();
         return;
       }
       if (isNetworkError(err)) {
@@ -90,7 +91,7 @@ function useErrorHandler(
       const message = err instanceof Error ? err.message : 'Request failed';
       setState((prev) => ({ ...prev, requestError: message }));
     },
-    [markUnauthorized, pushToast, setState, connectionLostRef]
+    [markUnauthorized, pushToast, setState, connectionLostRef, authHeld]
   );
 
   return { handleError, markUnauthorized };
@@ -222,13 +223,13 @@ function applySnapshotToState(
   };
 }
 
-export function useDashboardData(pushToast: (toast: ToastItemInput) => void) {
+export function useDashboardData(pushToast: (toast: ToastItemInput) => void, authHeld?: React.RefObject<boolean>) {
   const [state, setState] = React.useState<DashboardDataState>(INITIAL_DATA_STATE);
   const connectionLostRef = React.useRef(false);
   const pollCh = useChannelController();
   const pollStartedAt = React.useRef(0); // 0 while no poll runs
   const newestRef = React.useRef<Newest>({ seq: 0, runs: 0, runners: 0 });
-  const { handleError } = useErrorHandler(pushToast, setState, connectionLostRef);
+  const { handleError } = useErrorHandler(pushToast, setState, connectionLostRef, authHeld);
 
   const pollGlobal = React.useCallback(async (): Promise<boolean> => {
     const req = pollCh.start();

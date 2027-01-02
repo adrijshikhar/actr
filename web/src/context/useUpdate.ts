@@ -39,7 +39,7 @@ function stored<T>(use: () => T): T | null {
 }
 
 /** Reads the status and reloads the page once when the program behind it changed. */
-function useUpdateStatus() {
+function useUpdateStatus(held?: React.RefObject<boolean>) {
   const [update, setUpdate] = React.useState<UpdateStatus | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [answers, setAnswers] = React.useState(0);
@@ -51,7 +51,8 @@ function useUpdateStatus() {
 
   const apply = React.useCallback((next: UpdateStatus) => {
     if (reloading.current) return;
-    if (version.current && next.current && next.current !== version.current) {
+    // Held (a new key is on screen): a later answer loads the page again.
+    if (!held?.current && version.current && next.current && next.current !== version.current) {
       reloading.current = true;
       stored(() => sessionStorage.setItem(storageKey(UPDATED_KEY), next.current));
       window.location.reload();
@@ -62,7 +63,7 @@ function useUpdateStatus() {
     setUpdate(next);
     setFailed(false);
     setAnswers((n) => n + 1);
-  }, []);
+  }, [held]);
 
   /** For answers to a button: a poll that started before is old. */
   const replace = React.useCallback((next: UpdateStatus) => {
@@ -197,8 +198,8 @@ function useUpdateActions({ update, load, replace, setUpdate }: Status, pushToas
   return { ...actions, updateError };
 }
 
-export function useUpdate(pushToast: Push, openSettings: (section: 'updates') => void) {
-  const status = useUpdateStatus();
+export function useUpdate(pushToast: Push, openSettings: (section: 'updates') => void, held?: React.RefObject<boolean>) {
+  const status = useUpdateStatus(held);
   const { update, failed, answers, running, load } = status;
   const isRunning = update !== null && runs(update.state);
   useUpdatePolling(load, isRunning);

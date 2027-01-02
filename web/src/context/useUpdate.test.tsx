@@ -117,6 +117,24 @@ describe('useUpdate while the server restarts', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('loads the page again only after a held new key is gone', async () => {
+    const server = fakeServer({ policy: 'idle' });
+    let hold!: (on: boolean) => void;
+    function Hold() {
+      hold = useAppContext().holdAuthErrors;
+      return null;
+    }
+    render(<AppProvider><Hold /></AppProvider>);
+    await pass(0);
+    act(() => hold(true));
+    server.update = { ...server.update, current: '0.6.0', available: false };
+    await pass(300_000);
+    expect(reload).not.toHaveBeenCalled();
+    act(() => hold(false));
+    await pass(300_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('still reports a lost connection when no update runs', async () => {
     const server = fakeServer({ policy: 'idle' });
     app();

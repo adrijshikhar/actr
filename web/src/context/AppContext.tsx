@@ -29,6 +29,14 @@ import { useServers, type ServersState } from './useServers';
 export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
 export type SettingsSection = 'general' | 'daemon' | 'updates' | 'storage' | 'shortcuts' | 'help';
 
+/** A new access key while it is on screen. */
+export interface ShownKey {
+  name: string;
+  key: string;
+  saving?: boolean;
+  saveError?: string;
+}
+
 export interface AppShellSlots {
   renderSettingsDialog?: () => React.ReactNode;
   renderStopDialog?: () => React.ReactNode;
@@ -97,6 +105,10 @@ export interface AppContextValue {
   anyDialogOpen: boolean;
   isPhone: boolean;
   servers: ServersState;
+  /** While on, a 401 changes no state and the page does not load again. */
+  holdAuthErrors: (on: boolean) => void;
+  shownKey: ShownKey | null;
+  setShownKey: React.Dispatch<React.SetStateAction<ShownKey | null>>;
 }
 
 const AppContext = React.createContext<AppContextValue | null>(null);
@@ -232,10 +244,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const refreshHandlerRef = React.useRef<(() => void | Promise<void>) | null>(null);
   const isPhone = useIsPhone();
-  const anyDialogOpen = Boolean(nav.settingsSection) || nav.stopModalOpen || nav.externalDialogOpen;
+  const [shownKey, setShownKey] = React.useState<ShownKey | null>(null);
+  const authHeld = React.useRef(false);
+  const holdAuthErrors = React.useCallback((on: boolean) => { authHeld.current = on; }, []);
+  const anyDialogOpen = Boolean(nav.settingsSection) || nav.stopModalOpen || nav.externalDialogOpen || shownKey !== null;
   const { visibleToasts, pushToast, dismissToast } = useToastController(anyDialogOpen, isPhone);
-  const { pushDataToast, ...updates } = useUpdate(pushToast, nav.openSettings);
-  const data = useDashboardData(pushDataToast);
+  const { pushDataToast, ...updates } = useUpdate(pushToast, nav.openSettings, authHeld);
+  const data = useDashboardData(pushDataToast, authHeld);
   // A retry comes later, so it counts the jobs of that moment and confirms like the first click.
   const activeJobs = React.useRef(0);
   activeJobs.current = Math.max(data.status?.active_jobs ?? 0, data.runs.filter((r) => isRunningStatus(r.status)).length);
@@ -275,6 +290,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ...data, ...service, ...prefs, ...nav, ...updates,
     isRefreshing, refreshHandlerRef, refreshAll,
     visibleToasts, pushToast, dismissToast, anyDialogOpen, isPhone, servers,
+    holdAuthErrors, shownKey, setShownKey,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
