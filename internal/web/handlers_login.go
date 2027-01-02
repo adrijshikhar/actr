@@ -114,7 +114,7 @@ func (s *Server) warnAtStart() {
 		return
 	}
 	// A damaged auth.json is logged by the store.
-	usable := func(k webauth.Key) bool { return k.Expires.IsZero() || s.now().Before(k.Expires) }
+	usable := func(k webauth.Key) bool { return k.Usable(s.now()) }
 	if keys, err := s.auth.Keys(); err == nil && !slices.ContainsFunc(keys, usable) {
 		logger.Warn(`no access key yet: run "actr keys create main --role admin" on this computer`)
 	}
