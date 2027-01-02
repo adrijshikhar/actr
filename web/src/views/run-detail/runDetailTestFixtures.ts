@@ -33,6 +33,7 @@ export function jsonRes(body: unknown, status = 200) {
 
 export function mockRunDetailFetch(run: RunRecord, logs: string[], metrics: TelemetrySample[]) {
   return vi.fn().mockImplementation((url: string) => {
+    if (url.includes('/stream')) return new Promise(() => {});
     if (url.startsWith('/api/status')) {
       return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 0, total_runners: 1, host_cpu: 98, host_mem_used: 18 * 1024 * 1024 * 1024, host_mem_total: 24 * 1024 * 1024 * 1024, uptime_seconds: 120 });
     }
