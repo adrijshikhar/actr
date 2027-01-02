@@ -103,6 +103,7 @@ Examples:
   actr web --demo
   actr web --no-open --port 18500
   actr web --host 0.0.0.0`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.cfgDir = resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
 			cfg, err := config.LoadWebYAMLConfig(o.cfgDir)
@@ -288,7 +289,7 @@ func runWebForeground(cmd *cobra.Command, opts webOptions) (retErr error) {
 	lockPath := filepath.Join(cfgDir, "web.lock")
 	wLock, err := acquireFileLock(lockPath)
 	if errors.Is(err, ErrAlreadyLocked) {
-		return fmt.Errorf("cannot listen on port %d: a dashboard already runs for %s (see \"actr web status\"); stop it, or use another --config-dir and --port", port, cfgDir)
+		return fmt.Errorf("a dashboard already runs for %s. Stop it with Ctrl+C in its terminal, or with \"actr web stop\". For a second one use another --config-dir and --port", cfgDir)
 	}
 	if err != nil {
 		return fmt.Errorf("acquire web lock (%s): %w", lockPath, err)

@@ -41,10 +41,12 @@ See [three ways to reach the server](#three-ways-to-reach-the-server).
 The command saves the settings in `web.yaml` and installs the dashboard as a service. It does not start it: `actr web start` does. `actr web start`, `stop`, `status` and `uninstall` have no options and act only on this service. To run the dashboard in your terminal, use `actr web`. It never touches the runner or its jobs.
 
 ```sh
-actr web install                                        # only for this computer
+actr web install --host 127.0.0.1                       # only for this computer
 actr web install --host 0.0.0.0                         # for your home network
 actr web install --public-url https://actr.example.com  # with an HTTPS address
 ```
+
+Without `--host` and `--public-url`, the saved address stays. The first time, that is only this computer.
 
 If others can reach the dashboard (the last two), you log in with an access key. The first time, the command makes the key `main`, with the role `admin`, and prints it. It makes no key if there is a key that still works.
 
@@ -72,7 +74,7 @@ The dashboard works without a running runner, but then shows that the daemon is 
 | `--port <number>` | The port. Default `18490`. |
 | `--name <name>` | A name for this server: 1 to 40 characters from `a-z`, `0-9` and `-`. No `-` first or last. Default: taken from the computer's name. |
 | `--bin <path>` | The actr program that the service runs. Default: the one you run now. |
-| `--config-dir <folder>` | The config folder. Default `~/.actr`. |
+| `--config-dir <folder>` | The config folder. Default: `ACTR_CONFIG_DIR`, or `~/.actr` without it. |
 
 `--host` and `--public-url` say how the dashboard is reached. If you give only one, the other goes back to its default: `--public-url` alone listens only on the computer itself, and `--host` alone removes a saved `public_url`. If you give neither, both stay.
 
@@ -211,7 +213,7 @@ The same commands work. Register before `actr runner install`. A start after a r
 
 | You see | What to do |
 |---|---|
-| The address does not open | Run `actr web status`. Then read `~/.actr/web.log`, or on Termux the log in `$PREFIX/var/log/sv/actr-web/`. |
+| The address does not open | Run `actr web status`. It shows the address from the default config folder. Then read `web.log` in your config folder, or on Termux the log in `$PREFIX/var/log/sv/actr-web/`. |
 | `This key does not work here.` | The key was rotated, revoked or has expired, or belongs to another server. See [a lost key](#a-lost-key). |
 | An error that names `auth.json` | Read the error first. Check the file permissions and the free disk space. If the file is damaged, no key in it works: make a copy of it, then restore it, or delete it and run `actr keys create main --role admin`. |
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -112,8 +113,7 @@ func TestWebRunsInTheTerminal(t *testing.T) {
 	second.SetErr(io.Discard)
 	second.SetArgs([]string{"--port", "19321", "--no-open", "--config-dir", dir})
 	err = second.Execute()
-	require.ErrorContains(t, err, "port 19321")
-	require.ErrorContains(t, err, "--port")
+	require.ErrorContains(t, err, "a dashboard already runs for "+dir+`. Stop it with Ctrl+C in its terminal, or with "actr web stop". For a second one use another --config-dir and --port`)
 	stop()
 }
 
@@ -683,6 +683,24 @@ func TestWebCmd_SettingsAskTheDaemonOfTheConfigFolder(t *testing.T) {
 	assert.True(t, told.Load())
 }
 
+func freePort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+}
+
+func TestWebRefusesExtraWords(t *testing.T) {
+	var out, errOut bytes.Buffer
+	root := newRootCmd(&out, &errOut)
+	// a folder that is a file: without the check the command fails instead of serving
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	root.SetArgs([]string{"web", "stauts", "--config-dir", file})
+	require.ErrorContains(t, root.Execute(), `unknown command "stauts" for "actr web"`)
+}
+
 func TestWebBrowser(t *testing.T) {
 	origBrowser, origHeadless := openBrowserFunc, isHeadlessFunc
 	t.Cleanup(func() { openBrowserFunc, isHeadlessFunc = origBrowser, origHeadless })
@@ -708,8 +726,9 @@ func TestWebBrowser(t *testing.T) {
 		headless bool
 		args     []string
 	}{
-		"--no-open":  {args: []string{"--no-open"}},
-		"--managed":  {args: []string{"--managed"}},
+		"--no-open": {args: []string{"--no-open"}},
+		// a managed service turns port 0 into the default port, which may be taken
+		"--managed":  {args: []string{"--managed", "--port", freePort(t)}},
 		"no display": {headless: true},
 	} {
 		isHeadlessFunc = func() bool { return tc.headless }

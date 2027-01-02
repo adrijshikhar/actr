@@ -203,7 +203,7 @@ func TestCompletion_RunAndRegisterFlags(t *testing.T) {
 		}
 	})
 
-	t.Run("name completion discovers config from current working directory", func(t *testing.T) {
+	t.Run("name completion ignores a config in the current folder", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		supCfg := &config.SupervisorConfig{
 			Version: "1",
@@ -235,8 +235,8 @@ func TestCompletion_RunAndRegisterFlags(t *testing.T) {
 		}
 
 		output := out.String()
-		if !strings.Contains(output, "local-repo-worker") {
-			t.Errorf("expected 'local-repo-worker' discovered from cwd config.yaml, got:\n%s", output)
+		if strings.Contains(output, "local-repo-worker") {
+			t.Errorf("the config.yaml of the current folder must not be read, got:\n%s", output)
 		}
 	})
 

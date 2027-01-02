@@ -74,7 +74,7 @@ actr runner status
 
 - Service output goes through `svlogd -tt` into `$PREFIX/var/log/sv/<service>/` (`resolveTermuxLogDir`, `GenerateTermuxLogRunScript`). The log service exists only when `PREFIX` was set at install time.
 - actr's own logs go to stderr (`logger/logger.go`). The run script sends stderr to `svlogd`.
-- The job history database is `history.db` in the config directory (`cmd/actr/monitor.go`). The config directory is `ACTR_CONFIG_DIR`, then `ACT_RUNNER_CONFIG_DIR`, then `~/.actr` (`config/config.go`). Whether every run writes to it was not checked.
+- The job history database is `history.db` in the config directory (`cmd/actr/monitor.go`). The config directory is `ACTR_CONFIG_DIR`, then `~/.actr` (`config/config.go`). Whether every run writes to it was not checked.
 
 ## Docker
 

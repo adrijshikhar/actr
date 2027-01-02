@@ -454,9 +454,7 @@ Banner texts (Note, first line weight 500):
 
 Commands and addresses are mono, `gray-1000`, and the text wraps. Take the address from the browser location, never a fixed 127.0.0.1.
 
-**Login** (only when others can reach the dashboard): page `background-200`, everything centred, gap 24. Logo tile 32 and `actr` in `heading-16`. Card 360 wide, padding 16, groups 16 apart: `Log in to actr` (`heading-16`) with the address of the browser under it (`label-13-mono`, `gray-900`); field `Access key` with an eye toggle; help `Lost it? Run actr keys list, then actr keys rotate <name> on that computer.`; Primary `Log in`, full width, `Logging in…` while it waits. Errors under the field, in red: `This key does not work here.`, `No answer. Is the server switched on?` Without HTTPS, an amber note above the field: `This connection is not encrypted` / `Others in this network can read your access key. Use an HTTPS address, or set allow_http in web.yaml if you trust the network.`
-
-**Roles:** a key with the role `observer` may only look. Controls that it may not use stay visible and are disabled, with the tooltip `Needs an admin key`.
+**Login** (only when others can reach the dashboard): page `background-200`, everything centred, gap 24. Logo tile 32 and `actr` in `heading-16`. Card 360 wide, padding 16, groups 16 apart: `Log in to actr` (`heading-16`) with the address of the browser under it (`label-13-mono`, `gray-900`); field `Access key` with an eye toggle; help `Lost it? Run actr keys list, then actr keys rotate <name> on that computer.`; Primary `Log in`, full width, `Logging in…` while it waits. Errors under the field, in red: `This key does not work here.`, `No answer. Is the server switched on?` Without HTTPS, and while `allow_http` is off, an amber note above the field: `This connection is not encrypted` / `Others in this network can read your access key. Use an HTTPS address, or set allow_http in web.yaml if you trust the network.`
 
 ### 7  Settings: Settings dialog
 

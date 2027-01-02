@@ -60,7 +60,7 @@ Folders are under the repository root.
 
 ## The folder `~/.actr`
 
-The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, `ACTR_CONFIG_DIR`, `ACT_RUNNER_CONFIG_DIR`, the current folder if it holds `.runner`, `config.yaml` or `config.yml`, and then `~/.actr` (`resolveConfigDir` in `cmd/actr/run.go`). So inside a project that has its own `config.yaml`, pass `--config-dir ~/.actr`. Otherwise `actr monitor` shows OFFLINE, and on Linux and Termux `actr secrets set` writes its vault files into that project. In multi-repo mode each repository has its own folder, `repos/<alias>/`, with the same runner files.
+The default folder is `~/.actr`. `--config-dir` or `ACTR_CONFIG_DIR` changes it; the option wins (`resolveConfigDir` in `cmd/actr/run.go`). The current folder does not matter. In multi-repo mode each repository has its own folder, `repos/<alias>/`, with the same runner files.
 
 | File or folder | Written by | What it is for |
 |---|---|---|
@@ -82,7 +82,7 @@ The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, 
 | `vault.migrate.lock` | vault factory | Short lock held while the vault key is migrated. |
 | `_work/` | daemon | Job work folder. Holds `_temp/<job>`, `_tool` (tool cache), `_actions/<owner>/<repo>/<version>` (downloaded actions), and one folder per job. |
 | `_cache/` | daemon | Own Go, npm and pnpm caches of the jobs, when switched on ([build caches](build-caches.md)). |
-| `web.lock`, `web.log` | `actr web`, OS service definition | Lock: one dashboard for each config folder. Output of the dashboard service. |
+| `web.lock`, `web.log` | `actr web`, OS service definition | Lock: one dashboard for each config folder. Output of the dashboard service; on Termux it is in `$PREFIX/var/log/sv/actr-web/`. |
 | `runs/` | old versions | JSON run files from older versions. `actr run` deletes them when it finds them. |
 
 `_work` is the default work folder. A single runner resolves a relative value against the folder the process starts in. The OS service sets that folder to the config folder. A manual `actr run` from elsewhere puts `_work` in the current folder. In multi-repo mode, a relative value resolves against `repos/<alias>/`, and an absolute path is used as is.

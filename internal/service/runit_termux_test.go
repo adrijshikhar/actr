@@ -186,6 +186,21 @@ func TestTermuxServiceLifecycle(t *testing.T) {
 					t.Fatalf("expected mode 0700 on %s, got %o", p, info.Mode().Perm())
 				}
 			}
+			// runit starts a new service folder within seconds, unless it holds "down"
+			downPath := filepath.Join(svBase, tc.svcName, "down")
+			if _, err := os.Stat(downPath); err != nil {
+				t.Fatalf("install must not start the service: %v", err)
+			}
+			if err := termuxStartService(svBase, fakeExec, tc.svcName); err != nil {
+				t.Fatalf("start failed: %v", err)
+			}
+			_ = os.Remove(recordFile) // the calls are checked from here on
+			if err := termuxInstallService(svBase, prefix, tc.svcName, tc.script); err != nil {
+				t.Fatalf("reinstall failed: %v", err)
+			}
+			if _, err := os.Stat(downPath); !os.IsNotExist(err) {
+				t.Fatalf("no down file after start and reinstall, got: %v", err)
+			}
 			logRunBytes, err := os.ReadFile(logRunPath)
 			if err != nil {
 				t.Fatalf("read log/run failed: %v", err)
@@ -525,6 +540,23 @@ func TestTermuxStop_GracefulWaitAndPolling(t *testing.T) {
 	}
 	if statusCalls < 3 {
 		t.Fatalf("expected at least 3 status polls, got %d", statusCalls)
+	}
+}
+
+func TestTermuxInstallWritesRunLast(t *testing.T) {
+	root := t.TempDir()
+	prefix := filepath.Join(root, "file")
+	if err := os.WriteFile(prefix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := termuxInstallService(root, prefix, TermuxWebServiceName, "#!/bin/sh\n"); err == nil {
+		t.Fatal("expected the log folder to fail")
+	}
+	if _, err := os.Stat(filepath.Join(root, TermuxWebServiceName, "down")); err != nil {
+		t.Errorf("down must be written first: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, TermuxWebServiceName, "run")); !os.IsNotExist(err) {
+		t.Errorf("run must be written last, got: %v", err)
 	}
 }
 

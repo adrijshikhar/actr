@@ -98,8 +98,17 @@ func writeExecutableScript(path, content string) error {
 
 func termuxInstallService(svBase, prefix, svcName, runScript string) error {
 	svcDir := filepath.Join(svBase, svcName)
-	if err := writeExecutableScript(filepath.Join(svcDir, "run"), runScript); err != nil {
-		return err
+	runPath := filepath.Join(svcDir, "run")
+	// runsvdir starts a new service folder within seconds; "down" holds it until the first start.
+	if _, err := os.Stat(runPath); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(svcDir, 0o700); err != nil {
+			return fmt.Errorf("create service directory %s: %w", svcDir, err)
+		}
+		if err := os.WriteFile(filepath.Join(svcDir, "down"), nil, 0o600); err != nil {
+			return fmt.Errorf("write down file of %s: %w", svcName, err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("stat service script %s: %w", runPath, err)
 	}
 	if logDir := resolveTermuxLogDir(prefix, svcName); logDir != "" {
 		if err := os.MkdirAll(logDir, 0o700); err != nil {
@@ -109,7 +118,7 @@ func termuxInstallService(svBase, prefix, svcName, runScript string) error {
 			return err
 		}
 	}
-	return nil
+	return writeExecutableScript(runPath, runScript)
 }
 
 func termuxSVCommand(ctx context.Context, svBase string, execFn termuxExecFunc, args ...string) (string, error) {
@@ -182,6 +191,10 @@ func termuxStatusServiceContext(ctx context.Context, svBase string, execFn termu
 }
 
 func termuxStartService(svBase string, execFn termuxExecFunc, svcName string) error {
+	// Without "down" the service also comes back after a reboot.
+	if err := os.Remove(filepath.Join(svBase, svcName, "down")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove down file of %s: %w", svcName, err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
 	defer cancel()
 	out, err := termuxSVCommand(ctx, svBase, execFn, "up", svcName)

@@ -57,24 +57,6 @@ func resolveConfigDir(dir string, explicitlySet bool) string {
 	if explicitlySet && dir != "" {
 		return dir
 	}
-	if env := os.Getenv("ACTR_CONFIG_DIR"); env != "" {
-		return env
-	}
-	if env := os.Getenv("ACT_RUNNER_CONFIG_DIR"); env != "" {
-		return env
-	}
-	if _, err := os.Stat(".runner"); err == nil {
-		return "."
-	}
-	if _, err := os.Stat("config.yaml"); err == nil {
-		return "."
-	}
-	if _, err := os.Stat("config.yml"); err == nil {
-		return "."
-	}
-	if dir != "" {
-		return dir
-	}
 	return config.DefaultConfigDir()
 }
 

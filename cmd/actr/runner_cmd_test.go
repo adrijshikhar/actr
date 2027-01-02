@@ -60,7 +60,7 @@ func TestServiceStart_UnregisteredNonInteractive(t *testing.T) {
 	}
 
 	tempDir := t.TempDir()
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", tempDir)
+	t.Setenv("ACTR_CONFIG_DIR", tempDir)
 
 	var stdout, stderr bytes.Buffer
 	ctx := context.Background()
@@ -97,7 +97,7 @@ func TestServiceStart_UnregisteredInteractivePromptDecline(t *testing.T) {
 	}
 
 	tempDir := t.TempDir()
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", tempDir)
+	t.Setenv("ACTR_CONFIG_DIR", tempDir)
 
 	var stdout, stderr bytes.Buffer
 	ctx := context.Background()
@@ -155,7 +155,7 @@ func TestServiceStart_UnregisteredInteractivePromptAccept(t *testing.T) {
 	}
 
 	tempDir := t.TempDir()
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", tempDir)
+	t.Setenv("ACTR_CONFIG_DIR", tempDir)
 
 	registerCalled := false
 	runRegisterCmdFunc = func(cmd *cobra.Command, cfgDir ...string) error {
@@ -207,7 +207,7 @@ func TestServiceStart_RegisteredProceeds(t *testing.T) {
 	}
 
 	tempDir := t.TempDir()
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", tempDir)
+	t.Setenv("ACTR_CONFIG_DIR", tempDir)
 	if err := os.WriteFile(filepath.Join(tempDir, ".runner"), []byte("{}"), 0600); err != nil {
 		t.Fatalf("write .runner: %v", err)
 	}

@@ -210,10 +210,10 @@ If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in
 
 ### Web Dashboard & `web.yaml`
 
-The dashboard is separate from the runner. `actr web` runs it in this terminal and opens the browser. To run it as a background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux), install it first:
+The dashboard is separate from the runner. `actr web` runs it in this terminal and opens the browser, if the computer has a screen. To run it as a background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux), install it first:
 
 ```bash
-actr web install                                        # only for this computer
+actr web install --host 127.0.0.1                       # only for this computer
 actr web install --host 0.0.0.0                         # for your home network
 actr web install --public-url https://actr.example.com  # with an HTTPS address
 actr web start                                          # start it
