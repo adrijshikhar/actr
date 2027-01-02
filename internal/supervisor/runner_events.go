@@ -25,10 +25,10 @@ func (w *RepoWorker) runnerName() string {
 	return name
 }
 
-func (w *RepoWorker) connectBroker(ctx context.Context, broker BrokerClientInterface, recreating bool) {
+func (w *RepoWorker) connectBroker(ctx context.Context, broker BrokerClientInterface, recreating bool) bool {
 	_, _, name, agentID, poolID := w.getConnectionInfo()
 	if broker == nil || name == "" {
-		return
+		return false
 	}
 	if err := broker.CreateSession(ctx, name, agentID, poolID); err != nil {
 		if recreating {
@@ -39,7 +39,8 @@ func (w *RepoWorker) connectBroker(ctx context.Context, broker BrokerClientInter
 		if ctx.Err() == nil {
 			w.runnerEvents.ConnectionError(name, err)
 		}
-		return
+		return false
 	}
 	w.runnerEvents.Connected(name)
+	return true
 }

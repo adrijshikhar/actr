@@ -75,3 +75,18 @@ func TestRecorderSuppressesConnectedAfterRepeatedSessionProblem(t *testing.T) {
 	assert.Equal(t, "Connected to GitHub", page.Events[2].Message)
 	assert.Equal(t, "independent", page.Events[3].Runner)
 }
+
+func TestRecorderRecordsInterruptedJobFromDaemonShutdown(t *testing.T) {
+	store, err := history.NewSQLiteStore(filepath.Join(t.TempDir(), "history.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	recorder := New(store)
+	finish := recorder.Job("repo", &protocol.JobSpecification{JobID: "job-1", JobName: "CI"}, "")
+	finish(&protocol.CompleteJobRequest{Conclusion: "cancelled", Interrupted: true})
+	recorder.Close()
+
+	page, err := store.ListRunnerEvents(context.Background(), history.RunnerEventQuery{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Events, 2)
+	assert.Contains(t, page.Events[1].Message, "Job finished: CI, interrupted after")
+}

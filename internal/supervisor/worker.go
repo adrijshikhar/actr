@@ -358,7 +358,7 @@ func (w *RepoWorker) Stop(ctx context.Context) error {
 	}
 
 	if broker != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if err := broker.DeleteSession(cleanupCtx); err != nil {
 			logger.Warn("failed to delete broker session", "repo", w.repoAlias, "error", err)
@@ -371,6 +371,19 @@ func (w *RepoWorker) Stop(ctx context.Context) error {
 	w.mu.Unlock()
 
 	return nil
+}
+
+func (w *RepoWorker) waitForShutdown(ctx context.Context) {
+	w.mu.Lock()
+	done := w.doneCh
+	w.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // executeWithGuards acquires a global execution permit from ResourceManager and releases it
@@ -403,7 +416,7 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 	osName := platform.RunnerOS()
 	archName := platform.RunnerArch()
 
-	w.connectBroker(pollingCtx, w.getBrokerClient(), false)
+	sessionActive := w.connectBroker(pollingCtx, w.getBrokerClient(), false)
 
 	const (
 		minBackoff = 500 * time.Millisecond
@@ -455,9 +468,11 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 			}
 			name := w.runnerName()
 			if protocol.IsSessionInvalidError(err) {
-				logger.Warn("broker session invalid; recreating broker session", "repo", w.repoAlias)
-				w.runnerEvents.SessionClosed(name)
-				w.connectBroker(pollingCtx, broker, true)
+				if sessionActive {
+					logger.Warn("broker session invalid; recreating broker session", "repo", w.repoAlias)
+					w.runnerEvents.SessionClosed(name)
+				}
+				sessionActive = w.connectBroker(pollingCtx, broker, true)
 			} else {
 				w.runnerEvents.ConnectionError(name, err)
 			}
@@ -583,7 +598,7 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 				Conclusion: "failure",
 			}
 		}
-		completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		completeCtx, cancel := engine.JobCompletionContext(ctx)
 		defer cancel()
 		_ = runClient.CompleteJob(completeCtx, runServiceURL, jobToken, completeReq)
 	}()

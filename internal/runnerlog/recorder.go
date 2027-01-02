@@ -225,12 +225,14 @@ func (r *Recorder) Job(runner string, job *protocol.JobSpecification, token stri
 	return func(completion *protocol.CompleteJobRequest) {
 		conclusion := "failed"
 		if completion != nil {
-			switch completion.Conclusion {
-			case "success", "succeeded":
+			switch {
+			case completion.Interrupted:
+				conclusion = "interrupted"
+			case completion.Conclusion == "success", completion.Conclusion == "succeeded":
 				conclusion = "succeeded"
-			case "cancelled", "canceled":
+			case completion.Conclusion == "cancelled", completion.Conclusion == "canceled":
 				conclusion = "cancelled"
-			case "interrupted":
+			case completion.Conclusion == "interrupted":
 				conclusion = "interrupted"
 			}
 		}

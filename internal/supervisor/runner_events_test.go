@@ -3,8 +3,11 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/history"
@@ -30,6 +33,58 @@ func (s *blockedRunnerEventWriter) RecordRunnerEvent(ctx context.Context, _ hist
 }
 
 func (*blockedRunnerEventWriter) PruneRunnerEvents(context.Context, time.Time) error { return nil }
+
+type offlineBroker struct {
+	mockBrokerClient
+}
+
+func (*offlineBroker) GetMessage(context.Context, string, string, string) (*protocol.BrokerMessage, error) {
+	return nil, errors.New("no active session")
+}
+
+func TestRepoWorkerOfflineRetriesCollapseIntoOneRunnerEvent(t *testing.T) {
+	store, err := history.NewSQLiteStore(filepath.Join(t.TempDir(), "history.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+	recorder := runnerlog.New(store)
+	defer recorder.Close()
+
+	const attempts = 20
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+		defer cancel()
+		calls := 0
+		broker := &offlineBroker{mockBrokerClient: mockBrokerClient{
+			createFn: func(context.Context, string, int64, int64) error {
+				calls++
+				if calls > attempts {
+					cancel()
+				}
+				return syscall.ECONNREFUSED
+			},
+		}}
+		resMgr, err := NewResourceManager(1)
+		require.NoError(t, err)
+		worker := &RepoWorker{
+			repoAlias:    "demo",
+			agentName:    "demo",
+			brokerClient: broker,
+			resMgr:       resMgr,
+			repoSem:      make(chan struct{}, 1),
+			runnerEvents: recorder,
+		}
+		worker.runLoop(ctx, ctx)
+		require.Equal(t, attempts+1, calls)
+	})
+	recorder.Close()
+
+	page, err := store.ListRunnerEvents(t.Context(), history.RunnerEventQuery{Limit: 150})
+	require.NoError(t, err)
+	require.Len(t, page.Events, 1)
+	require.Equal(t, "Cannot reach GitHub: connection refused", page.Events[0].Message)
+	require.Equal(t, attempts, page.Events[0].Count)
+	require.True(t, page.Events[0].LastAt.After(page.Events[0].At))
+}
 
 func TestRepoWorkerJobCompletesWhileRunnerEventWriteIsBlocked(t *testing.T) {
 	writer := &blockedRunnerEventWriter{entered: make(chan struct{}), release: make(chan struct{})}

@@ -587,6 +587,8 @@ func (c *Coordinator) finishJobMonitoring(
 	switch strings.ToLower(strings.TrimSpace(conclusion)) {
 	case "success":
 		finalStatus = monitor.StatusSuccess
+	case "interrupted":
+		finalStatus = monitor.StatusInterrupted
 	case "cancelled", "canceled":
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			finalStatus = monitor.StatusFailed
@@ -771,6 +773,10 @@ func prepareCheckoutScript(step protocol.JobStep, evaluatedInputs, stepEnv map[s
 
 func (c *Coordinator) runJobSteps(ctx context.Context, state *jobRunState) error {
 	for i, step := range state.job.Steps {
+		if IsDaemonShutdown(ctx) {
+			state.conclusion = "cancelled"
+			break
+		}
 		if err := c.executeJobStep(ctx, state, i, step); err != nil {
 			return err
 		}
@@ -816,7 +822,7 @@ func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, st
 	stepCtx := ctx
 	var stepCancel context.CancelFunc
 	if state.jobCancelled || ctx.Err() != nil {
-		stepCtx, stepCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		stepCtx, stepCancel = detachedStepContext(ctx, 5*time.Minute)
 	}
 	defer func() {
 		cmdFiles.cleanup()
@@ -1075,11 +1081,16 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	conclusion := "success"
 	defer func() {
-		c.finishJobMonitoring(ctx, cfg.tracer, jobSpan, meta, cfg.repoAlias, cfg.repoURL, conclusion, jobStartTime)
+		localConclusion := conclusion
+		if conclusion == "cancelled" && IsDaemonShutdown(ctx) {
+			localConclusion = "interrupted"
+			resp.Interrupted = true
+		}
+		c.finishJobMonitoring(ctx, cfg.tracer, jobSpan, meta, cfg.repoAlias, cfg.repoURL, localConclusion, jobStartTime)
 	}()
 
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupCtx, cancel := jobCleanupContext(ctx)
 		defer cancel()
 		_ = d.CleanupJob(cleanupCtx)
 	}()
@@ -1148,11 +1159,12 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	// Defer post-hooks teardown (LIFO) so that action cleanups run even on step setup failure or cancel
 	defer func() {
-		if len(state.postHooks) > 0 {
+		if len(state.postHooks) > 0 && !IsDaemonShutdown(ctx) {
 			jobFailed := conclusion != "success"
-			if postErr := c.executePostHooks(ctx, meta.jobID, state.postHooks, stepLogger, jobMasker, jobFailed); postErr != nil {
-				if conclusion == "success" {
-					conclusion = "failure"
+			if postErr := c.executePostHooks(ctx, meta.jobID, state.postHooks, stepLogger, jobMasker, jobFailed); postErr != nil && conclusion == "success" {
+				conclusion = "failure"
+				if IsDaemonShutdown(ctx) {
+					conclusion = "cancelled"
 				}
 			}
 		}
@@ -1455,7 +1467,11 @@ func (c *Coordinator) executeWithStreams(ctx context.Context, jobID, stepID, ste
 	} else {
 		stepStatus := monitor.StatusFailed
 		stepOutcome := "failed"
-		if errors.Is(ctx.Err(), context.Canceled) {
+		switch {
+		case IsDaemonShutdown(ctx):
+			stepStatus = monitor.StatusInterrupted
+			stepOutcome = "interrupted"
+		case errors.Is(ctx.Err(), context.Canceled):
 			stepStatus = monitor.StatusCancelled
 			stepOutcome = "cancelled"
 		}
@@ -2065,9 +2081,9 @@ func (c *Coordinator) ExecutePostHooks(ctx context.Context, jobID string, postHo
 }
 
 // executePostHooks executes all queued post-step hooks in reverse order (LIFO).
-// It decouples from the job context using context.WithoutCancel with a 5-minute timeout.
+// The hooks can run after GitHub cancels a job, up to their own timeout.
 func (c *Coordinator) executePostHooks(ctx context.Context, jobID string, postHooks []PostStepHook, stepLogger *StepLogger, jobMasker *SecretMasker, jobFailed bool) error {
-	postCtx, postCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	postCtx, postCancel := detachedStepContext(ctx, 5*time.Minute)
 	defer postCancel()
 
 	detector := c.getNodeDetector()
@@ -2083,6 +2099,9 @@ func (c *Coordinator) executePostHooks(ctx context.Context, jobID string, postHo
 
 	var firstErr error
 	for i := len(postHooks) - 1; i >= 0; i-- {
+		if IsDaemonShutdown(postCtx) {
+			return ErrDaemonShutdown
+		}
 		hook := postHooks[i]
 		hookCtx := make(map[string]any, len(hook.Context)+4)
 		for k, v := range hook.Context {

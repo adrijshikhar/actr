@@ -195,6 +195,11 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
 		argXML.WriteString("</string>\n")
 	}
 
+	exitTimeoutXML := ""
+	if label == "com.github.actr" {
+		exitTimeoutXML = "    <key>ExitTimeOut</key>\n    <integer>35</integer>\n"
+	}
+
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -221,12 +226,12 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
     <string>Standard</string>
     <key>Nice</key>
     <integer>0</integer>
-    <key>RunAtLoad</key>
+%s    <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
     <true/>
 </dict>
-</plist>`, xmlEscape(label), argXML.String(), workEsc, pathEsc, homeEsc, logEsc, logEsc)
+</plist>`, xmlEscape(label), argXML.String(), workEsc, pathEsc, homeEsc, logEsc, logEsc, exitTimeoutXML)
 }
 
 // GenerateDarwinPlist generates a launchd property list XML string for the macOS runner service.

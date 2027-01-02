@@ -939,6 +939,7 @@ type CompleteJobRequest struct {
 	Conclusion  string            `json:"conclusion"` // "succeeded", "failed", "canceled"
 	Outputs     map[string]string `json:"outputs,omitempty"`
 	StepResults []StepResult      `json:"stepResults,omitempty"`
+	Interrupted bool              `json:"-"` // Local daemon shutdown status
 }
 
 func (r *CompleteJobRequest) MarshalJSON() ([]byte, error) {
@@ -1004,6 +1005,7 @@ func (r *CompleteJobRequest) UnmarshalJSON(data []byte) error {
 	r.PlanID = raw.PlanID
 	r.JobID = raw.JobID
 	r.Conclusion = raw.Conclusion
+	r.Interrupted = false
 	r.StepResults = raw.StepResults
 	if len(raw.Outputs) > 0 {
 		r.Outputs = make(map[string]string, len(raw.Outputs))

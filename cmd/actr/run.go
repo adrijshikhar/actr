@@ -483,13 +483,19 @@ func newRunCmd() *cobra.Command {
 				return fmt.Errorf("create broker session: %w", err)
 			}
 			runnerEvents.Connected(cfg.AgentName)
+			sessionActive := true
 			defer func() {
-				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 				defer cancel()
 				if err := brokerClient.DeleteSession(cleanupCtx); err != nil {
 					logger.Error("failed to delete broker session", "error", err)
 				}
 			}()
+
+			jobCtx, interruptJob := engine.WithDaemonJobContext(ctx)
+			stopInterrupt := context.AfterFunc(ctx, func() { interruptJob(engine.ErrDaemonShutdown) })
+			defer stopInterrupt()
+			defer interruptJob(nil)
 
 			fmt.Fprintln(cmd.OutOrStdout(), "Listening for Jobs")
 			logger.Info("Listening for Jobs")
@@ -522,8 +528,11 @@ func newRunCmd() *cobra.Command {
 						return nil
 					}
 					if protocol.IsSessionInvalidError(err) {
-						logger.Warn("broker session invalidated; recreating broker session", "agentName", cfg.AgentName)
-						runnerEvents.SessionClosed(cfg.AgentName)
+						if sessionActive {
+							logger.Warn("broker session invalidated; recreating broker session", "agentName", cfg.AgentName)
+							runnerEvents.SessionClosed(cfg.AgentName)
+							sessionActive = false
+						}
 						if sessErr := brokerClient.CreateSession(ctx, cfg.AgentName, cfg.AgentID, cfg.PoolID); sessErr != nil {
 							logger.Error("failed to recreate broker session", "error", sessErr)
 							runnerEvents.ConnectionError(cfg.AgentName, sessErr)
@@ -534,6 +543,7 @@ func newRunCmd() *cobra.Command {
 							}
 						} else {
 							runnerEvents.Connected(cfg.AgentName)
+							sessionActive = true
 							if bt, ok := brokerClient.(interface{ Token() string }); ok {
 								if t := bt.Token(); t != "" {
 									token = t
@@ -589,8 +599,11 @@ func newRunCmd() *cobra.Command {
 					}
 				}
 
+				if ctx.Err() != nil {
+					return nil
+				}
 				executed, jobErr := executeSingleTenantJob(
-					ctx,
+					jobCtx,
 					powerMgr,
 					runServiceClient,
 					coord,
@@ -601,6 +614,9 @@ func newRunCmd() *cobra.Command {
 					runnerEvents,
 					cfg.AgentName,
 				)
+				if ctx.Err() != nil {
+					return nil
+				}
 				if jobErr != nil {
 					return jobErr
 				}
@@ -694,7 +710,7 @@ func executeSingleTenantJob(
 	}
 
 	if completeReq != nil {
-		completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		completeCtx, cancel := engine.JobCompletionContext(ctx)
 		if completeErr := runServiceClient.CompleteJob(completeCtx, runServiceURL, controlToken, completeReq); completeErr != nil {
 			logger.Error("failed to report job completion", "error", completeErr)
 			if execErr == nil {
