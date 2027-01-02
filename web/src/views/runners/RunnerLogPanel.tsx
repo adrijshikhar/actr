@@ -38,7 +38,7 @@ export function RunnerLogPanel(props: RunnerLogProps & { daemonRunning: boolean 
   const body = (
     <>
       <RunnerLogToolbar titleId={titleId} runners={runners} filters={panel.filters} setFilters={panel.changeFilters}
-        live={daemonRunning && state.connected} loading={state.loading} reload={log.reload}
+        live={daemonRunning && state.connected} timeMode={timeMode} loading={state.loading} reload={log.reload}
         fullScreen={fullScreen} toggleFullScreen={() => setFullScreen(!fullScreen)}
         screenButton={fullScreen ? null : embeddedButton} copied={clipboard.copied}
         copy={() => void clipboard.copy(runnerEventsAsText(state.entries, timeMode))} copyDisabled={!state.entries.length} />

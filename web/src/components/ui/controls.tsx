@@ -24,7 +24,7 @@ export function Toggle(props: ToggleProps) {
         // The knob is placed by layout: its motion owns the transform.
         'hit-44 inline-flex h-4 w-7 shrink-0 cursor-pointer items-center justify-start rounded-full p-0.5 transition-colors duration-150 data-[state=checked]:justify-end',
         'disabled:cursor-not-allowed disabled:opacity-50',
-        props.checked ? 'bg-blue-700' : 'bg-gray-600'
+        props.checked ? 'bg-blue-700' : 'bg-gray-700'
       )}
       {...props}
     >

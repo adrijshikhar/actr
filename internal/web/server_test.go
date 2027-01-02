@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2549,6 +2550,33 @@ func TestServer_BlocksDNSRebindingAndCrossPortOriginCSRF(t *testing.T) {
 	srv.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden for cross-port origin, got %d", rec2.Code)
+	}
+}
+
+// Browsers open connections ahead of time and may never use them.
+func TestServer_StopWithAnUnusedConnectionIsNoError(t *testing.T) {
+	t.Parallel()
+	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0})
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	conn, err := net.Dial("tcp", srv.Addr())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	resp, err := http.Get("http://" + srv.Addr() + "/api/health") // accepted after conn
+	if err != nil {
+		t.Fatalf("health: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if err := srv.Stop(); err != nil {
+		t.Errorf("stop: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the connection is still open: %v", err)
 	}
 }
 

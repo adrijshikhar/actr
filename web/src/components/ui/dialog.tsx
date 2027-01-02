@@ -111,7 +111,7 @@ function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
     <div
       className={cn(
         // Flush with the edges of DialogContent (p-5).
-        '-mx-5 -mb-5 flex h-14 shrink-0 items-center justify-between gap-2 rounded-b-[11px] border-t bg-background-200 px-5 *:only:ml-auto',
+        '-mx-5 -mb-5 flex h-14 shrink-0 items-center justify-between gap-2 rounded-b-[11px] border-t bg-background-200 px-5 pt-px *:only:ml-auto',
         className
       )}
       {...props}

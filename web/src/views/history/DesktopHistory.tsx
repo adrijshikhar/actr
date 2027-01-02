@@ -44,7 +44,7 @@ export function DesktopHistory(props: DesktopHistoryProps) {
 
   if (buffer.error === 'unauthorized') return <AccessTokenBanner />;
   return (
-    <div className="flex flex-1 flex-col gap-6">
+    <div className="flex flex-1 flex-col gap-3">
       <HistoryFiltersBar
         searchQuery={props.search}
         onSearchChange={props.setSearch}

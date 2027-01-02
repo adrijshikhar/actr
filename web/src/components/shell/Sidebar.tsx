@@ -103,8 +103,8 @@ function SidebarFoot() {
 export function Sidebar() {
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r bg-background-200 select-none">
-      <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b px-6">
-        <ActrLogo kind="lockup" size={24} />
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-6 pt-px">
+        <ActrLogo kind="lockup" size={15} />
         <SidebarVersion />
       </div>
       <SidebarNav />

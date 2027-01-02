@@ -1,13 +1,14 @@
 import * as React from 'react';
-import { Card, RunnerCard, type RunnerCardProps } from '@/components/ui/card';
-import { EmptyState, SkeletonCard } from '@/components/ui/empty-state';
-import { ListRow } from '@/components/ui/phone';
+import { ActionLink, Card, CardHead, RunnerCard, type RunnerCardProps } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/controls';
+import { EmptyState } from '@/components/ui/empty-state';
 import { RollingCount } from '@/components/ui/rolling-count';
-import { List } from 'lucide-react';
 import type { RunnerInfo } from '@/lib/api';
-import { formatClockTime, type LogTimeMode } from '@/lib/format';
+import type { LogTimeMode } from '@/lib/format';
 import { calculateSlotSummary } from '@/lib/slots';
-import { EMPTY_RUNNER_FILTERS, fetchRunnerEvents } from './runnerEventsApi';
+import { needsDate } from './logFormat';
+import { EMPTY_RUNNER_FILTERS, fetchRunnerEvents, type RunnerEvent } from './runnerEventsApi';
+import { phoneRunnerRow } from './runnerRows';
 import { useOptionalAppContext } from './useOptionalAppContext';
 
 function cardProps(runner: RunnerInfo, stopped: boolean): RunnerCardProps {
@@ -34,11 +35,27 @@ interface RunnerCardsProps {
   phone: boolean;
 }
 
+/** The size of a runner card. */
+function LoadingCard() {
+  return (
+    <Card className="flex h-[66px] flex-col justify-center gap-2 py-3 md:h-[102px] md:py-4" aria-busy="true">
+      <Skeleton className="hidden h-5 w-24 md:block" />
+      <div className="flex items-center gap-4">
+        <Skeleton className="size-10 rounded-full" />
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-3 w-20" />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export function RunnerCards({ runners, loading, stopped, phone }: RunnerCardsProps) {
   const context = useOptionalAppContext();
   const grid = 'grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-4';
   if (loading && runners.length === 0) {
-    return <div className={grid}>{Array.from({ length: 4 }, (_, index) => <SkeletonCard key={index} className="min-h-[168px]" />)}</div>;
+    return <div className={grid}>{Array.from({ length: 4 }, (_, index) => <LoadingCard key={index} />)}</div>;
   }
   if (runners.length === 0) {
     // Only an answer of the server can say that there are none.
@@ -61,32 +78,33 @@ export function RunnerCards({ runners, loading, stopped, phone }: RunnerCardsPro
   );
 }
 
-/** Newest entry for the sub line; read again whenever the runners are polled. */
-function useNewestEntry(runners: RunnerInfo[], timeMode: LogTimeMode) {
-  const [text, setText] = React.useState('');
+/** The newest entries, oldest first; read again whenever the runners are polled. null until there is an answer. */
+function useNewestEntries(runners: RunnerInfo[]) {
+  const [events, setEvents] = React.useState<RunnerEvent[] | null>(null);
   React.useEffect(() => {
     const controller = new AbortController();
-    fetchRunnerEvents(EMPTY_RUNNER_FILTERS, { limit: 1 }, controller.signal)
-      .then((page) => {
-        const event = page.events.at(-1);
-        if (!controller.signal.aborted) setText(event ? `${formatClockTime(event.at, timeMode)} · ${event.message}` : 'No entries yet');
-      })
+    fetchRunnerEvents(EMPTY_RUNNER_FILTERS, { limit: 4 }, controller.signal)
+      .then((page) => { if (!controller.signal.aborted) setEvents(page.events); })
       // The log page says why and offers to try again.
-      .catch(() => { if (!controller.signal.aborted) setText(''); });
+      .catch(() => { if (!controller.signal.aborted) setEvents(null); });
     return () => controller.abort();
-  }, [runners, timeMode]);
-  return text;
+  }, [runners]);
+  return events;
 }
 
-export function RunnerLogLink({ runners, timeMode, onOpen }: {
+export function RunnerLogCard({ runners, timeMode, onOpen }: {
   runners: RunnerInfo[];
   timeMode: LogTimeMode;
   onOpen: () => void;
 }) {
-  const newest = useNewestEntry(runners, timeMode);
+  const events = useNewestEntries(runners);
+  const dated = needsDate(events?.[0]?.at, timeMode);
   return (
     <Card className="shrink-0 overflow-hidden p-0 md:p-0">
-      <ListRow icon={<List className="size-4" aria-hidden="true" />} name="Runner log" sub={newest || '--'} chevron onClick={onOpen} />
+      <CardHead title="Runner log" right={<ActionLink label="View all" onClick={onOpen} />} />
+      {events?.length
+        ? events.map((event) => phoneRunnerRow(event, timeMode, dated, true))
+        : <p className="label-13 p-4 text-gray-900">{events ? 'No entries yet' : '--'}</p>}
     </Card>
   );
 }

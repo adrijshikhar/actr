@@ -1,6 +1,7 @@
-import type * as React from 'react';
+import * as React from 'react';
 import { AnimateIcon } from '@animate-ui/react/icons';
 import { X } from '@/components/animate-ui/icons/x';
+import { useOptionalAppContext } from '@/components/settings/useOptionalAppContext';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './dialog';
 
@@ -13,8 +14,15 @@ export interface DrawerProps {
   className?: string;
 }
 
-/** Phone sheet from the bottom. Focus trap, Escape and focus return come from the dialog. */
+/** Phone sheet from the bottom. Focus trap, Escape and focus return come from the dialog. Toasts wait until it is closed. */
 export function Drawer({ open, onOpenChange, title, footer, children, className }: DrawerProps) {
+  const holdToasts = useOptionalAppContext()?.setExternalDialogOpen;
+  React.useEffect(() => {
+    if (!open) return;
+    holdToasts?.(true);
+    return () => holdToasts?.(false);
+  }, [open, holdToasts]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -26,8 +34,8 @@ export function Drawer({ open, onOpenChange, title, footer, children, className 
           className
         )}
       >
-        <div className="flex h-[60px] shrink-0 items-center justify-between gap-2 pl-4 pr-1">
-          <DialogTitle className="truncate">{title}</DialogTitle>
+        <div className="flex h-13 shrink-0 items-center justify-between gap-2 pl-4 pr-1">
+          <DialogTitle className="heading-16 truncate">{title}</DialogTitle>
           <AnimateIcon animateOnHover asChild>
           <DialogClose
             aria-label="Close"

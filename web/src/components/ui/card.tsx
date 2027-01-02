@@ -11,7 +11,7 @@ export { CountTile, RunnerCard, type CountTileProps, type RunnerCardProps } from
 
 export const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn('rounded-md border bg-background-100 p-4 md:p-6', className)} {...props} />
+    <div ref={ref} className={cn('rounded-md border bg-background-100 p-4', className)} {...props} />
   )
 );
 Card.displayName = 'Card';
@@ -25,9 +25,9 @@ export interface CardHeadProps {
 /** Head of a Card that has `p-0`. */
 export function CardHead({ title, right, className }: CardHeadProps) {
   return (
-    <div className={cn('flex h-12 items-center justify-between gap-4 border-b px-4 md:h-14 md:px-6', className)}>
-      <h3 className="heading-16 truncate text-gray-1000">{title}</h3>
-      {right && <div className="flex shrink-0 items-center gap-4">{right}</div>}
+    <div className={cn('flex h-11 shrink-0 items-center justify-between gap-4 border-b px-4 pt-px md:h-12', className)}>
+      <h3 className="heading-14 truncate text-gray-1000">{title}</h3>
+      {right && <div className="flex shrink-0 items-center gap-3">{right}</div>}
     </div>
   );
 }
@@ -45,7 +45,7 @@ export function ActionLink({ label, onClick, className }: ActionLinkProps) {
       type="button"
       onClick={onClick}
       className={cn(
-        'label-14 hit-44 inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-blue-900 hover:underline',
+        'link-label hit-44 inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-blue-900 hover:underline',
         className
       )}
     >
@@ -81,17 +81,17 @@ export interface MetricCardProps {
 }
 
 const METRIC_CARD_CLASS = {
-  default: 'min-h-[204px]',
-  compact: 'min-h-[176px]',
-  small: 'min-h-[152px]',
-  phone: 'p-4 md:p-4',
+  default: 'min-h-[150px]',
+  compact: 'min-h-[128px]',
+  small: 'min-h-[112px]',
+  phone: 'px-4 py-3',
 } as const;
 
-function MetricCardHeader({ title, infoTooltip, link, icon }: Pick<MetricCardProps, 'title' | 'infoTooltip' | 'link' | 'icon'>) {
+function MetricCardHeader({ title, infoTooltip, link, icon, phone }: Pick<MetricCardProps, 'title' | 'infoTooltip' | 'link' | 'icon'> & { phone: boolean }) {
   return (
-    <div className="flex h-5 items-center justify-between gap-2">
+    <div className={cn('flex items-center justify-between gap-2', phone ? 'h-4' : 'h-5')}>
       <div className="flex min-w-0 items-center gap-1.5">
-        <span className="label-14 truncate text-gray-900">{title}</span>
+        <span className={cn('truncate text-gray-900', phone ? 'label-13' : 'label-14')}>{title}</span>
         {infoTooltip && (
           <Tooltip content={infoTooltip} mode="explanation">
             <button
@@ -131,16 +131,16 @@ function MetricCardBody({ phone, figure, unit, caption, progress, footLeft, foot
   return (
     <div className="flex flex-1 flex-col">
       {figure !== undefined && (
-        <div className={cn('flex items-baseline gap-1.5 tabular-nums', phone ? 'mt-1' : 'mt-4')}>
-          <span className={cn('text-gray-1000', phone ? 'heading-24' : 'heading-32')}>{figure}</span>
+        <div className={cn('flex items-baseline gap-1.5 tabular-nums', !phone && 'mt-2')}>
+          <span className="heading-24 text-gray-1000">{figure}</span>
           {unit && <span className="label-14 text-gray-900">{unit}</span>}
         </div>
       )}
-      {caption && <p className={cn('mt-1 truncate text-gray-900', phone ? 'label-12' : 'copy-14')}>{caption}</p>}
-      <div className="flex-1" />
+      {caption && <p className={cn('truncate text-gray-900', phone ? 'label-12' : 'label-13')}>{caption}</p>}
+      <div className={cn('flex-1', progress && 'min-h-2')} />
       {progress && <MetricCardProgress progress={progress} />}
       {(footLeft !== undefined || footLink) && (
-        <div className="label-12 mt-3 flex h-5 items-center justify-between gap-2 text-gray-900">
+        <div className="label-12 mt-2 flex h-5 items-center justify-between gap-2 text-gray-900">
           <span className="truncate tabular-nums">{footLeft}</span>
           {footLink && <ActionLink label={footLink.label} onClick={footLink.onClick} />}
         </div>
@@ -162,11 +162,11 @@ export function MetricCard({
 }: MetricCardProps) {
   return (
     <Card className={cn('flex flex-col', METRIC_CARD_CLASS[size], className)}>
-      <MetricCardHeader title={title} infoTooltip={infoTooltip} link={link} icon={icon} />
+      <MetricCardHeader title={title} infoTooltip={infoTooltip} link={link} icon={icon} phone={size === 'phone'} />
       {loading ? (
-        <div className={cn('space-y-2', size === 'phone' ? 'mt-1' : 'mt-4')} aria-busy="true">
+        <div className={cn('space-y-1', size !== 'phone' && 'mt-2')} aria-busy="true">
           <Skeleton className="h-8 w-24" />
-          <Skeleton className="h-5 w-32" />
+          <Skeleton className="h-4 w-32" />
         </div>
       ) : (
         children ?? <MetricCardBody phone={size === 'phone'} {...bodyProps} />

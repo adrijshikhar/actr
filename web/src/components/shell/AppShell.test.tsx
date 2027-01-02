@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProvider, useAppContext, type NavTab } from '@/context/AppContext';
+import { FloatingButton } from '@/components/ui/phone';
 import { AppShell } from './AppShell';
 import { TopBarActions, TopBarExtra, useTopBar } from './TopBarSlots';
 
@@ -222,6 +223,25 @@ describe('AppShell phone', () => {
     expect(screen.queryByText('desktop only')).not.toBeInTheDocument();
   });
 
+  it('shows the second line of a detail top bar', () => {
+    stubPhone();
+    vi.stubGlobal('fetch', fetchMockFor());
+    function Detail() {
+      useTopBar({ title: 'Release', sub: 'actr · host · 8m 0s', onBack: () => {} });
+      return null;
+    }
+    renderShell(<Detail />);
+    expect(within(screen.getByRole('banner')).getByText('actr · host · 8m 0s')).toBeInTheDocument();
+  });
+
+  it('marks the toast area and the floating button, so that toasts sit above it', () => {
+    stubPhone();
+    vi.stubGlobal('fetch', fetchMockFor());
+    const { container } = renderShell(<FloatingButton label="Add secret" onClick={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Add secret' })).toHaveAttribute('data-floating-button');
+    expect(container.querySelector('[data-toast-viewport]')).not.toBeNull();
+  });
+
   it('puts a large Start daemon button under the stopped note and hides the History dot', async () => {
     stubPhone();
     vi.stubGlobal('fetch', fetchMockFor({ connected: false, service: 'stopped' }));
@@ -230,4 +250,23 @@ describe('AppShell phone', () => {
     expect(screen.getByRole('button', { name: 'Start daemon' })).toHaveClass('w-full');
     expect(navButton(/History/)).toHaveTextContent(/^History$/);
   });
+});
+
+it('draws another run after the page of the run before it crashed', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal('fetch', fetchMockFor());
+  function Run() {
+    const { activeRunId } = useAppContext();
+    if (activeRunId === 'bad') throw new Error('boom');
+    return <p>run {activeRunId}</p>;
+  }
+  function Open({ id }: { id: string }) {
+    const { openRunDetail } = useAppContext();
+    return <button type="button" onClick={() => openRunDetail(id)}>open {id}</button>;
+  }
+  render(<AppProvider><Open id="bad" /><Open id="good" /><AppShell><Run /></AppShell></AppProvider>);
+  await userEvent.click(screen.getByRole('button', { name: 'open bad' }));
+  expect(screen.getByText('This page could not be shown')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'open good' }));
+  expect(screen.getByText('run good')).toBeInTheDocument();
 });

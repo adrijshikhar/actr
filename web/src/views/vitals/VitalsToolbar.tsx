@@ -16,7 +16,7 @@ export interface VitalsToolbarProps {
 export function VitalsToolbar(props: VitalsToolbarProps) {
   const { timeWindow, refreshCadence, isPaused, isPhone } = props;
   return (
-    <div className={isPhone ? 'flex items-center gap-2' : 'flex items-center gap-3'}>
+    <div className={'flex items-center gap-2'}>
       <div className={isPhone ? 'min-w-0 flex-1' : 'w-[180px]'}>
         <Select
           aria-label="Time window range"
