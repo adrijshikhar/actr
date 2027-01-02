@@ -257,6 +257,13 @@ func (r *ResourceManager) BeginMaintenance() (func(), error) {
 	}, nil
 }
 
+// busy reports whether a job or a maintenance pass is under way.
+func (r *ResourceManager) busy() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.maintaining || r.activeJobs > 0 || r.reservedJobs > 0
+}
+
 // InMaintenance reports whether the exclusive maintenance gate is currently held.
 func (r *ResourceManager) InMaintenance() bool {
 	r.mu.Lock()

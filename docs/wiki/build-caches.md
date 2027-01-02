@@ -40,7 +40,7 @@ A value from the `env:` of the workflow or the job wins, in any letter case. In 
 
 ## Above a limit
 
-actr cleans up only when no job runs. It takes a whole cache, never single files from it: it renames the cache first and deletes it afterwards. A job that starts meanwhile gets a new one and does not wait. The limits also work with `isolate: false`.
+actr cleans up only when no job runs: it looks after each job and every 5 minutes. It takes a whole cache, never single files from it: it renames the cache first and deletes it afterwards. A job that starts meanwhile gets a new one and does not wait. The limits also work with `isolate: false`.
 
 | Limit | What is deleted |
 |---|---|

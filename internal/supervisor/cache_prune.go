@@ -13,47 +13,60 @@ import (
 	"github.com/adrijshikhar/actr/internal/storage"
 )
 
-const defaultIdleMaintenanceInterval = 5 * time.Minute
+// MaintenanceInterval is how often the daemon cleans up when no job ends.
+const MaintenanceInterval = 5 * time.Minute
 
-// RunIdleMaintenance reads the cache limits and the log limit, acquires the
-// ResourceManager maintenance gate without blocking jobs, and executes maintenance
-// before releasing the gate.
-func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+type pruneFunc func(context.Context, cache.PruneOptions) (*cache.PruneReport, error)
+
+// RunMaintenance reads the settings of baseDir, deletes caches above their limits and rotates the
+// daemon log. hold keeps new jobs away while caches are renamed; nil means that no job can start.
+func RunMaintenance(ctx context.Context, baseDir string, hold cache.Hold) error {
+	return runMaintenance(ctx, baseDir, hold, cache.Prune)
+}
+
+func runMaintenance(ctx context.Context, baseDir string, hold cache.Hold, pruneFn pruneFunc) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	s.mu.RLock()
-	baseDir := supervisorConfigBaseDir(s.cfg, s.sockPath)
-	resMgr := s.resMgr
-	pruneFn := s.pruneCacheFn
-	s.mu.RUnlock()
-
 	prune, maxLogBytes, readErr := maintenanceLimits(baseDir)
-	if resMgr == nil || (!prune && maxLogBytes <= 0) {
-		return readErr
-	}
-
-	release, err := resMgr.BeginMaintenance()
-	if errors.Is(err, ErrMaintenanceBusy) || errors.Is(err, ErrMaintenanceActive) {
-		return readErr
-	}
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	var pruneErr, logErr error
 	if prune {
-		pruneErr = pruneIdleCaches(ctx, baseDir, pruneFn)
+		pruneErr = pruneCaches(ctx, baseDir, hold, pruneFn)
 	}
 	if maxLogBytes > 0 {
 		logErr = rotateDaemonLog(baseDir, maxLogBytes)
 	}
 	return errors.Join(readErr, pruneErr, logErr)
+}
+
+// RunIdleMaintenance is RunMaintenance for the supervisor: it leaves the caches alone while a job
+// runs, and holds the ResourceManager only for the renames, so that no job waits for the deletion.
+func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
+	s.mu.RLock()
+	baseDir := supervisorConfigBaseDir(s.cfg, s.sockPath)
+	resMgr := s.resMgr
+	pruneFn := s.pruneCacheFn
+	s.mu.RUnlock()
+	if pruneFn == nil {
+		pruneFn = cache.Prune
+	}
+
+	return runMaintenance(ctx, baseDir, maintenanceHold(resMgr), func(ctx context.Context, opts cache.PruneOptions) (*cache.PruneReport, error) {
+		if resMgr.busy() {
+			return &cache.PruneReport{Skipped: true}, nil
+		}
+		return pruneFn(ctx, opts)
+	})
+}
+
+func maintenanceHold(resMgr *ResourceManager) cache.Hold {
+	return func(context.Context) (func(), error) {
+		release, err := resMgr.BeginMaintenance()
+		if errors.Is(err, ErrMaintenanceBusy) || errors.Is(err, ErrMaintenanceActive) {
+			return nil, cache.ErrBusy
+		}
+		return release, err
+	}
 }
 
 // maintenanceLimits reads the settings anew, so that a change needs no restart.
@@ -74,20 +87,18 @@ func maintenanceLimits(baseDir string) (prune bool, maxLogBytes int64, err error
 	return cacheErr == nil && cacheCfg.HasLimit(), maxLogBytes, errors.Join(cacheErr, logErr)
 }
 
-func pruneIdleCaches(ctx context.Context, baseDir string, pruneFn func(context.Context, cache.PruneOptions) (*cache.PruneReport, error)) error {
-	if pruneFn == nil {
-		pruneFn = cache.Prune
-	}
-	rep, err := pruneFn(ctx, cache.PruneOptions{ConfigDir: baseDir})
-	if err != nil {
-		logger.Warn("supervisor: idle cache prune failed", "error", err)
-		return fmt.Errorf("prune idle caches: %w", err)
-	}
+func pruneCaches(ctx context.Context, baseDir string, hold cache.Hold, pruneFn pruneFunc) error {
+	rep, err := pruneFn(ctx, cache.PruneOptions{ConfigDir: baseDir, Hold: hold})
+	// A failed pass can still have freed space.
 	if rep != nil && rep.TotalFreedBytes > 0 {
-		logger.Info("supervisor: idle cache prune completed",
+		logger.Info("supervisor: cache prune freed space",
 			"freedBytes", rep.TotalFreedBytes,
 			"targets", len(rep.Targets),
 		)
+	}
+	if err != nil {
+		logger.Warn("supervisor: cache prune failed", "error", err)
+		return fmt.Errorf("prune caches: %w", err)
 	}
 	return nil
 }

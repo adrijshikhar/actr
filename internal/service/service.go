@@ -238,7 +238,7 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
 
 // GenerateDarwinPlist generates a launchd property list XML string for the macOS runner service.
 // Note: launchd holds daemon.log open and has no size limit of its own, so the daemon copies and
-// empties it between jobs when retention.max_daemon_log_mb is set (Termux uses svlogd instead).
+// empties it when retention.max_daemon_log_mb is set (Termux uses svlogd instead).
 func GenerateDarwinPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr",

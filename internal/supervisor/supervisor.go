@@ -84,7 +84,7 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 		monServer:         monServer,
 		powerMgr:          powerMgr,
 		workers:           workers,
-		idleMaintInterval: defaultIdleMaintenanceInterval,
+		idleMaintInterval: MaintenanceInterval,
 	}
 	for _, w := range workers {
 		w.SetOnJobDone(sup.triggerIdleMaintenance)
@@ -188,7 +188,7 @@ func (s *Supervisor) start(ctx context.Context, drainTimeout, windDownTimeout ti
 
 		maintInterval := s.idleMaintInterval
 		if maintInterval <= 0 {
-			maintInterval = defaultIdleMaintenanceInterval
+			maintInterval = MaintenanceInterval
 		}
 		maintTicker := time.NewTicker(maintInterval)
 		defer maintTicker.Stop()
