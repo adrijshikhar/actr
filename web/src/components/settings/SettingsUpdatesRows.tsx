@@ -5,6 +5,7 @@ import { Button, type ButtonProps } from '@/components/ui/button';
 import { CommandBox } from '@/components/ui/controls';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { Select } from '@/components/ui/select';
+import { ServerTitle, useAskedServer } from '@/components/ui/server-title';
 import type { AppContextValue } from '@/context/AppContext';
 import { formatRelativeTime } from '@/lib/format';
 import type { UpdatePolicy, UpdateStatus } from '@/lib/settings-api';
@@ -63,12 +64,13 @@ function ConfirmNow({ open, jobs, isPhone, onOpenChange, onConfirm }: {
   open: boolean; jobs: number; isPhone: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void;
 }) {
   const size = isPhone ? 'large' : 'medium';
+  const server = useAskedServer();
   return (
     <ResponsiveDialog
       isPhone={isPhone}
       open={open}
       onOpenChange={onOpenChange}
-      title="Update now?"
+      title={<ServerTitle server={server} isPhone={isPhone}>Update now</ServerTitle>}
       footer={
         <>
           <CancelButton size={size} onClick={() => onOpenChange(false)} />
@@ -131,12 +133,13 @@ function WhatsNew({ url }: { url: string }) {
 }
 
 function Available({ app, update, isPhone }: ViewProps) {
+  const server = useAskedServer();
   return (
     <div>
       <Group>
         <Status>
           <Row name={`actr v${update.latest} is available`}
-            caption={`This computer runs v${update.current}. Updating restarts the daemon.`}>
+            caption={`${server || 'This computer'} runs v${update.current}. Updating restarts the daemon.`}>
             <WhatsNew url={update.release_url} />
           </Row>
         </Status>

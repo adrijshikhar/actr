@@ -1,6 +1,7 @@
 import { Play } from '@/components/animate-ui/icons/play';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
+import { useOtherServer } from '@/components/ui/server-title';
 import { useAppContext } from '@/context/AppContext';
 import { isStoppedServiceState } from '@/lib/daemon';
 
@@ -10,6 +11,7 @@ function Command({ children }: { children: React.ReactNode }) {
 
 function StoppedNote() {
   const { isPhone, serviceActionPending, handleStartDaemon } = useAppContext();
+  const other = useOtherServer();
   const start = (
     <Button
       variant="primary"
@@ -34,7 +36,8 @@ function StoppedNote() {
   }
   return (
     <Note tone="red" filled title="Daemon is stopped" action={start}>
-      Jobs will not run. Start it here, or run <Command>actr service start</Command>
+      {other ? `Jobs will not run. Start it here. Run this on ${other}: ` : 'Jobs will not run. Start it here, or run '}
+      <Command>actr service start</Command>
     </Note>
   );
 }
