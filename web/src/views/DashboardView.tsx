@@ -176,7 +176,7 @@ export function DashboardView(props: DashboardViewProps) {
   }
 
   return (
-    <FadeIn key={fadeKey} className="flex flex-1 flex-col gap-6">
+    <FadeIn key={fadeKey} className="flex flex-1 flex-col gap-4">
       {!isUnauthorized && unencrypted && <UnencryptedNote />}
       {!isUnauthorized && <UpdateWaitingNote />}
       <DashboardMetricGrid
