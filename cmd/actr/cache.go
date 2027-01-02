@@ -9,14 +9,22 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/cache"
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/spf13/cobra"
+)
+
+var (
+	cacheCleanHoldTTL           = 60 * time.Second
+	cacheCleanHoldRenewInterval = 20 * time.Second
+	cacheCleanCallTimeout       = 2 * time.Second
 )
 
 func newCacheCmd() *cobra.Command {
@@ -159,8 +167,8 @@ func ensureDaemonSafeForCacheClean(ctx context.Context, cfgDir string, dryRun bo
 			return nil, nil
 		}
 
-		holdCtx, holdCancel := context.WithTimeout(ctx, 2*time.Second)
-		active, _, holdErr := client.SetHold(holdCtx, 60*time.Second)
+		holdCtx, holdCancel := context.WithTimeout(ctx, cacheCleanCallTimeout)
+		active, _, holdErr := client.SetHold(holdCtx, cacheCleanHoldTTL)
 		holdCancel()
 		if holdErr != nil {
 			if errors.Is(holdErr, monitor.ErrHoldUnsupported) {
@@ -169,28 +177,28 @@ func ensureDaemonSafeForCacheClean(ctx context.Context, cfgDir string, dryRun bo
 			return nil, fmt.Errorf("hold daemon before cache cleanup: %w", holdErr)
 		}
 
-		release := func() {
-			relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		releaseImmediate := func() {
+			relCtx, relCancel := context.WithTimeout(context.Background(), cacheCleanCallTimeout)
 			defer relCancel()
 			_ = client.ReleaseHold(relCtx)
 		}
 		if active > 0 {
-			release()
+			releaseImmediate()
 			return nil, fmt.Errorf("cannot clean caches while daemon has %d active job(s) running", active)
 		}
 
-		recheckCtx, recheckCancel := context.WithTimeout(ctx, 2*time.Second)
+		recheckCtx, recheckCancel := context.WithTimeout(ctx, cacheCleanCallTimeout)
 		snap2, err2 := client.GetSnapshot(recheckCtx)
 		recheckCancel()
 		if err2 != nil {
-			release()
+			releaseImmediate()
 			return nil, fmt.Errorf("re-check daemon state before cleanup: %w", err2)
 		}
 		if snap2 != nil && len(snap2.ActiveJobs) > 0 {
-			release()
+			releaseImmediate()
 			return nil, fmt.Errorf("cannot clean caches: %d active job(s) started while preparing cleanup", len(snap2.ActiveJobs))
 		}
-		return release, nil
+		return keepCacheCleanHold(ctx, client), nil
 	}
 
 	if isMonitorUnreachable(err) {
@@ -202,6 +210,46 @@ func ensureDaemonSafeForCacheClean(ctx context.Context, cfgDir string, dryRun bo
 		return nil, nil
 	}
 	return nil, fmt.Errorf("cannot verify daemon job state: %w", err)
+}
+
+func keepCacheCleanHold(ctx context.Context, client *monitor.Client) func() {
+	renewCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	ttl := cacheCleanHoldTTL
+	interval := cacheCleanHoldRenewInterval
+	if interval <= 0 {
+		interval = 20 * time.Second
+	}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-renewCtx.Done():
+				return
+			case <-ticker.C:
+				callCtx, cancel := context.WithTimeout(renewCtx, cacheCleanCallTimeout)
+				_, _, err := client.SetHold(callCtx, ttl)
+				cancel()
+				if err != nil && renewCtx.Err() == nil {
+					logger.Warn("cache clean: failed to renew daemon hold", "error", err)
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			stop()
+			<-done
+			relCtx, relCancel := context.WithTimeout(context.Background(), cacheCleanCallTimeout)
+			defer relCancel()
+			if err := client.ReleaseHold(relCtx); err != nil && !isMonitorUnreachable(err) {
+				logger.Warn("cache clean: failed to release daemon hold", "error", err)
+			}
+		})
+	}
 }
 
 func checkDaemonLockForCacheClean(cfgDir, sockPath string, dryRun bool, errOut io.Writer) (func(), error) {

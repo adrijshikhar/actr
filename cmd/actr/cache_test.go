@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,4 +130,93 @@ func TestCacheCommand_CleanRefusesLockedDaemonWithoutSocket(t *testing.T) {
 	code = dispatchWithContext(context.Background(), []string{"cache", "clean", "--config-dir", cfgDir, "--dry-run"}, &stdout, &stderr)
 	require.Equal(t, 0, code, stderr.String())
 	assert.Contains(t, stderr.String(), "Warning: daemon lock is held")
+}
+
+type recordingHolder struct {
+	mu            sync.Mutex
+	active        int
+	polling       int
+	holdDurations []time.Duration
+	releaseCalls  int
+}
+
+func (h *recordingHolder) Hold(d time.Duration) (int, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.holdDurations = append(h.holdDurations, d)
+	return h.active, h.polling
+}
+
+func (h *recordingHolder) Release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.releaseCalls++
+}
+
+func (h *recordingHolder) holdCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.holdDurations)
+}
+
+func (h *recordingHolder) releaseCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.releaseCalls
+}
+
+func (h *recordingHolder) durations() []time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cp := make([]time.Duration, len(h.holdDurations))
+	copy(cp, h.holdDurations)
+	return cp
+}
+
+func TestEnsureDaemonSafeForCacheClean_RenewsAndReleasesHold(t *testing.T) {
+	origTTL := cacheCleanHoldTTL
+	origInterval := cacheCleanHoldRenewInterval
+	origTimeout := cacheCleanCallTimeout
+	cacheCleanHoldTTL = 10 * time.Second
+	cacheCleanHoldRenewInterval = 15 * time.Millisecond
+	cacheCleanCallTimeout = time.Second
+	t.Cleanup(func() {
+		cacheCleanHoldTTL = origTTL
+		cacheCleanHoldRenewInterval = origInterval
+		cacheCleanCallTimeout = origTimeout
+	})
+
+	cfgDir, err := os.MkdirTemp("", "actr-c")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(cfgDir) })
+
+	holder := &recordingHolder{}
+	srv := monitor.NewServer(filepath.Join(cfgDir, "daemon.sock"), "test-daemon")
+	srv.SetHolder(holder)
+	require.NoError(t, srv.Start())
+	t.Cleanup(func() { _ = srv.Stop() })
+
+	var stderr bytes.Buffer
+	release, err := ensureDaemonSafeForCacheClean(context.Background(), cfgDir, false, &stderr)
+	require.NoError(t, err)
+	require.NotNil(t, release)
+
+	// Initial hold + at least two ticker renewals while held.
+	require.Eventually(t, func() bool {
+		return holder.holdCount() >= 3
+	}, 2*time.Second, 5*time.Millisecond)
+
+	for _, d := range holder.durations() {
+		assert.Equal(t, 10*time.Second, d)
+	}
+	assert.Equal(t, 0, holder.releaseCount())
+
+	// Release cancels renewal, waits for the goroutine, and releases the hold once.
+	release()
+	release()
+	assert.Equal(t, 1, holder.releaseCount())
+
+	countAtRelease := holder.holdCount()
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, countAtRelease, holder.holdCount())
 }
