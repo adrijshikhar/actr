@@ -155,3 +155,12 @@ func TestReadAPI_ResolveRun(t *testing.T) {
 		assert.Equal(t, want, id)
 	}
 }
+
+// A subscription would be a stream without an end, past a revoked key and the stop of the server.
+func TestMCP_OffersNoSubscription(t *testing.T) {
+	srv := authServer(t, ServerConfig{})
+	rec := serve(t, srv, mcpCall("/mcp", mcpInitialize, ""))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"tools":{}`)
+	assert.NotContains(t, rec.Body.String(), "listChanged")
+}

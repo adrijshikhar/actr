@@ -8,6 +8,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -150,4 +151,30 @@ func TestWatchTool_OverMCPClient(t *testing.T) {
 	require.Empty(t, callTool(t, session, "actr_watch_run", map[string]any{"run": "run-1", "timeout_seconds": 1}, &answer))
 	assert.True(t, answer.Finished)
 	assert.Equal(t, "run-1", answer.Run.ID)
+}
+
+func TestWatchTool_ClientLeavesOverHTTP(t *testing.T) {
+	srv, store := watchServer(t, monitor.StatusRunning)
+	session := mcpClient(t, srv)
+	ctx, cancel := context.WithCancel(t.Context())
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		_, _ = session.CallTool(ctx, &mcp.CallToolParams{Name: "actr_watch_run", Arguments: map[string]any{"run": "run-1", "timeout_seconds": 50}})
+	}()
+	<-store.reads
+	cancel()
+	<-left
+	// The wait looks every 5 ms, so a look within half a second means that it goes on.
+	require.Eventually(t, func() bool {
+		for len(store.reads) > 0 {
+			<-store.reads
+		}
+		select {
+		case <-store.reads:
+			return false
+		case <-time.After(500 * time.Millisecond):
+			return true
+		}
+	}, 10*time.Second, time.Millisecond, "the wait went on after the client left")
 }

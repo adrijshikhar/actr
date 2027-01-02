@@ -67,7 +67,7 @@ func runAnswer(run *history.RunRecord) runDetail {
 type statusInput struct{}
 
 type listRunsInput struct {
-	Repo   string `json:"repo,omitempty" jsonschema:"only runs of this repository"`
+	Repo   string `json:"repo,omitempty" jsonschema:"only runs of this repository: owner/name as in the repo of a run, or its alias"`
 	Status string `json:"status,omitempty" jsonschema:"one of queued, running, success, failed, cancelled, skipped, interrupted"`
 	Search string `json:"search,omitempty" jsonschema:"text to search for"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"number of runs, 20 by default, at most 100"`

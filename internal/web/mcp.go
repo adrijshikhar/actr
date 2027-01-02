@@ -19,7 +19,11 @@ const mcpPath = "/mcp"
 
 // mcpRoutes serves the tools for agents. Every request stands alone, so a revoked key stops at the next call.
 func (s *Server) mcpRoutes() {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "actr", Version: s.cfg.Version}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "actr", Version: s.cfg.Version}, &mcp.ServerOptions{
+		// The tools never change. Without this the SDK offers a subscription to changes: a stream
+		// that outlives a revoked key and holds up the stop of the server.
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
 	s.addLookTools(srv)
 	s.addLogsTool(srv)
 	s.addWatchTool(srv)

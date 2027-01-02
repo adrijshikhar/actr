@@ -93,6 +93,9 @@ func (s *Server) readLogs(ctx context.Context, in getLogsInput) (*logsAnswer, er
 		return nil, err
 	}
 
+	for i, line := range logs.Logs {
+		logs.Logs[i] = s.plainLine(line)
+	}
 	lines, dropped, later := fitLogLines(logs.Logs, in.Offset == nil)
 	later = later || logs.Truncated
 	offset += dropped
@@ -153,9 +156,17 @@ func fitLogLines(lines []string, fromEnd bool) (kept []string, dropped int, late
 	return fitted[:n], 0, n < len(fitted)
 }
 
-// cutLine makes one line plain text, without colour codes, and short enough to be given at all.
-func cutLine(line string) string {
+// plainLine gives a line without colour codes. They can split a secret, so it is masked again after that.
+func (s *Server) plainLine(line string) string {
 	line = ansi.Strip(strings.ToValidUTF8(line, "?"))
+	if s.cfg.Masker != nil {
+		line = s.cfg.Masker.Mask(line)
+	}
+	return line
+}
+
+// cutLine makes one line short enough to be given at all.
+func cutLine(line string) string {
 	if len(line) <= maxLogBytes {
 		return line
 	}

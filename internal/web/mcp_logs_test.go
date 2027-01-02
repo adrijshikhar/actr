@@ -195,5 +195,12 @@ func TestLogsTool_RealStoreWhileRunning(t *testing.T) {
 }
 
 func TestLogsTool_NoColourCodes(t *testing.T) {
-	assert.Equal(t, "12:07 FAIL: é", cutLine("\x1b[38;5;244m12:07\x1b[0m \x1b[1;31mFAIL: é\x1b[0m"))
+	srv := authServer(t, ServerConfig{Masker: maskWord("supersecret")})
+	assert.Equal(t, "12:07 FAIL: é ?", srv.plainLine("\x1b[38;5;244m12:07\x1b[0m \x1b[1;31mFAIL: é\x1b[0m \xff"))
+	assert.Equal(t, "key ***", srv.plainLine("key sup\x1b[1mersecret\x1b[0m"), "a secret split by a colour code")
 }
+
+type maskWord string
+
+func (m maskWord) Mask(line string) string { return strings.ReplaceAll(line, string(m), "***") }
+func (maskWord) AddMask(string)            {}
