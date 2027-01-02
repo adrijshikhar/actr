@@ -270,3 +270,99 @@ func TestResourceManager_ResizeUpAndDownWorks(t *testing.T) {
 	require.NoError(t, err)
 	p4.Release()
 }
+
+func TestResourceManager_MaintenanceGate_RejectsActiveAndReserved(t *testing.T) {
+	rm, err := NewResourceManager(2)
+	require.NoError(t, err)
+
+	// Active job rejects maintenance.
+	p, err := rm.Acquire(context.Background())
+	require.NoError(t, err)
+	_, err = rm.BeginMaintenance()
+	require.ErrorIs(t, err, ErrMaintenanceBusy)
+	assert.False(t, rm.InMaintenance())
+	p.Release()
+
+	// Reserved job (not yet activated) also rejects maintenance.
+	rv, err := rm.Reserve(context.Background())
+	require.NoError(t, err)
+	_, err = rm.BeginMaintenance()
+	require.ErrorIs(t, err, ErrMaintenanceBusy)
+	assert.False(t, rm.InMaintenance())
+	rv.Release()
+
+	// Idle succeeds; second maintenance call fails while held.
+	release, err := rm.BeginMaintenance()
+	require.NoError(t, err)
+	assert.True(t, rm.InMaintenance())
+	_, err = rm.BeginMaintenance()
+	require.ErrorIs(t, err, ErrMaintenanceActive)
+
+	// Release is idempotent.
+	release()
+	release()
+	assert.False(t, rm.InMaintenance())
+}
+
+func TestResourceManager_MaintenanceGate_BlocksAcquireAndReserveUntilReleased(t *testing.T) {
+	rm, err := NewResourceManager(3)
+	require.NoError(t, err)
+
+	release, err := rm.BeginMaintenance()
+	require.NoError(t, err)
+
+	acqDone := make(chan Permit, 1)
+	resDone := make(chan Reservation, 1)
+	waitDone := make(chan error, 1)
+
+	go func() {
+		p, err := rm.Acquire(context.Background())
+		if err == nil {
+			acqDone <- p
+		}
+	}()
+	go func() {
+		rv, err := rm.Reserve(context.Background())
+		if err == nil {
+			resDone <- rv
+		}
+	}()
+	go func() {
+		waitDone <- rm.WaitAvailable(context.Background())
+	}()
+
+	// All three must remain blocked while maintenance is held.
+	select {
+	case <-acqDone:
+		t.Fatal("Acquire succeeded while maintenance gate held")
+	case <-resDone:
+		t.Fatal("Reserve succeeded while maintenance gate held")
+	case err := <-waitDone:
+		t.Fatalf("WaitAvailable returned while maintenance gate held: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	release()
+
+	var p Permit
+	var rv Reservation
+	select {
+	case p = <-acqDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Acquire did not unblock after maintenance release")
+	}
+	select {
+	case rv = <-resDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Reserve did not unblock after maintenance release")
+	}
+	select {
+	case err := <-waitDone:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitAvailable did not unblock after maintenance release")
+	}
+
+	p.Release()
+	rv.Release()
+}

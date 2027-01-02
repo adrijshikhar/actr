@@ -15,6 +15,7 @@ To install and register a runner, read the [repository README](../../README.md).
 | The runner states | [runner-states.md](runner-states.md) |
 | Cancelling a job | [cancelling.md](cancelling.md) |
 | Step logs and where they are stored | [logs.md](logs.md) |
+| Own build caches for jobs | [build-caches.md](build-caches.md) |
 | Host vitals and telemetry | [vitals.md](vitals.md) |
 | Which workflow features work | [workflow-support.md](workflow-support.md) |
 | Android and Termux | [android.md](android.md) |

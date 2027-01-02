@@ -27,3 +27,17 @@ func TestFailedJobFolderCanBeTriedAgain(t *testing.T) {
 	assert.Zero(t, cleanAll(t, m, web.StorageJobFolders).Failed)
 	assert.False(t, exists(filepath.Join(e.work, done)))
 }
+
+func TestSafeRemoveAllReportsWhatItFreed(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cache/big"), string(make([]byte, 64<<10)))
+	locked := filepath.Join(dir, "cache/locked")
+	write(t, locked, "x")
+	require.NoError(t, syscall.Chflags(locked, userImmutable))
+	t.Cleanup(func() { _ = syscall.Chflags(locked, 0) })
+
+	freed, err := SafeRemoveAll(dir, "cache")
+	assert.Error(t, err)
+	assert.GreaterOrEqual(t, freed, int64(64<<10))
+	assert.FileExists(t, locked)
+}

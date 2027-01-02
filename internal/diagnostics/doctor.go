@@ -14,6 +14,7 @@ import (
 type CheckResult struct {
 	Name    string
 	Passed  bool
+	Warning bool
 	Message string
 }
 

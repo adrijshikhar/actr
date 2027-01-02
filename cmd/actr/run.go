@@ -515,12 +515,19 @@ func newRunCmd() *cobra.Command {
 				}
 			}
 
+			var maintenance maintenanceSchedule
 			for {
 				select {
 				case <-ctx.Done():
 					logger.Info("shutting down runner daemon")
 					return nil
 				default:
+				}
+
+				// No job runs and no poll waits here, so the clean-up needs no hold.
+				if maintenance.due(time.Now()) {
+					// RunMaintenance logs its errors; none of them ends the daemon.
+					_ = supervisor.RunMaintenance(ctx, cfgDir, nil)
 				}
 
 				if err := enterPoll(ctx, &gate); err != nil {
@@ -622,6 +629,7 @@ func newRunCmd() *cobra.Command {
 					cfg.AgentName,
 				)
 				gate.Finish()
+				maintenance.jobDone()
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -785,6 +793,7 @@ func configureCoordinator(
 		} else if vaultProv != nil {
 			c.WithVault(vaultProv)
 		}
+		c.WithCacheConfig(func() (config.ResolvedCacheConfig, error) { return config.LoadCacheConfig(cfgDir) })
 		return
 	}
 	type limitsSetter interface {
