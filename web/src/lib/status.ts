@@ -7,7 +7,7 @@ export type StatusIconName =
   | 'circle-x'
   | 'circle-slash'
   | 'circle-minus'
-  | 'radio'
+  | 'circle-dot'
   | 'wifi-off';
 
 export type CanonicalStatus =
@@ -94,7 +94,7 @@ const STATUS_TABLE: Record<Exclude<CanonicalStatus, 'unknown'>, StatusMeta> = {
     canonical: 'idle',
     label: 'Idle',
     tone: 'ok',
-    iconName: 'radio',
+    iconName: 'circle-dot',
     spin: false,
     accessibleLabel: 'Idle',
   },

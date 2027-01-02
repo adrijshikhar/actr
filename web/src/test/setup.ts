@@ -25,4 +25,5 @@ globalThis.IntersectionObserver ??= NoopObserver as unknown as typeof Intersecti
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, '', '/'); // the open page is in the address
 });

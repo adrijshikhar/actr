@@ -23,6 +23,7 @@ import type { ToastItem, ToastItemInput } from '@/lib/toast-queue';
 import { useDashboardData } from './useDashboardData';
 import { useIsPhone, useToastController } from './useToastController';
 import { useUpdate } from './useUpdate';
+import { usePlace } from './usePlace';
 
 export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
 export type SettingsSection = 'general' | 'daemon' | 'updates' | 'storage' | 'shortcuts' | 'help';
@@ -183,8 +184,6 @@ function useThemeState() {
 }
 
 function useNavigationState() {
-  const [activeTab, setActiveTab] = React.useState<NavTab>('dashboard');
-  const [activeRunId, setActiveRunId] = React.useState<string | null>(null);
   const [historyInitialStatus, setHistoryInitialStatus] = React.useState<string | null>(null);
   const [historyInitialEndedSince, setHistoryInitialEndedSince] = React.useState<string | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection | null>(null);
@@ -194,16 +193,18 @@ function useNavigationState() {
   const closeDaemonLog = React.useCallback(() => setDaemonLogOpen(false), []);
   const [externalDialogOpen, setExternalDialogOpen] = React.useState(false);
 
-  const openRunDetail = React.useCallback((runId: string) => {
-    setActiveRunId(runId);
-    setActiveTab('run-detail');
+  const closeOverlays = React.useCallback(() => {
+    setSettingsSection(null);
+    setDaemonLogOpen(false);
+    setStopModalOpen(false);
   }, []);
+  const { activeTab, activeRunId, setActiveTab, openRunDetail } = usePlace(closeOverlays);
 
   const openHistoryWithStatus = React.useCallback((statusFilter: string | null, endedSince?: string) => {
     setHistoryInitialStatus(statusFilter);
     setHistoryInitialEndedSince(endedSince ?? null);
     setActiveTab('history');
-  }, []);
+  }, [setActiveTab]);
 
   const openSettings = React.useCallback((section: SettingsSection = 'general') => {
     setSettingsSection(section);
