@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/shirou/gopsutil/v4/process"
 )
 
@@ -127,27 +128,9 @@ func getProcessTreeRSS(pid int) (uint64, error) {
 	}
 	totalRSS := memInfo.RSS
 
-	seen := map[int32]bool{int32(pid): true}
-	queue := []*process.Process{root}
-
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
-
-		children, err := curr.Children()
-		if err != nil {
-			continue
-		}
-		for _, ch := range children {
-			childPID := ch.Pid
-			if seen[childPID] {
-				continue
-			}
-			seen[childPID] = true
-			if cMem, err := ch.MemoryInfo(); err == nil && cMem != nil {
-				totalRSS += cMem.RSS
-			}
-			queue = append(queue, ch)
+	for _, child := range platform.Descendants(root.Pid) {
+		if mem, err := child.MemoryInfo(); err == nil && mem != nil {
+			totalRSS += mem.RSS
 		}
 	}
 

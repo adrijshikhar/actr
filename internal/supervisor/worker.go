@@ -32,7 +32,7 @@ import (
 // BrokerClientInterface defines the broker messaging contract.
 type BrokerClientInterface interface {
 	CreateSession(ctx context.Context, agentName string, agentID int64, poolID int64) error
-	GetMessage(ctx context.Context, runnerVersion, osName, archName string) (*protocol.BrokerMessage, error)
+	GetMessage(ctx context.Context, status protocol.RunnerStatus, runnerVersion, osName, archName string) (*protocol.BrokerMessage, error)
 	AcknowledgeMessage(ctx context.Context, runnerRequestID string) error
 	DeleteSession(ctx context.Context) error
 }
@@ -65,6 +65,7 @@ type RepoWorker struct {
 	onJobDone        func()
 	repoSem          chan struct{}
 	executingJobs    atomic.Int32
+	received         sync.Map // runner request IDs of jobs that have not ended
 	workFolder       string
 	serverURL        string
 	token            string
@@ -371,7 +372,6 @@ func (w *RepoWorker) Stop(ctx context.Context) error {
 		w.pollCancel()
 	}
 	done := w.doneCh
-	broker := w.brokerClient
 	w.mu.Unlock()
 
 	var drainErr error
@@ -385,13 +385,7 @@ func (w *RepoWorker) Stop(ctx context.Context) error {
 		return drainErr
 	}
 
-	if broker != nil {
-		cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		if err := broker.DeleteSession(cleanupCtx); err != nil {
-			logger.Warn("failed to delete broker session", "repo", w.repoAlias, "error", err)
-		}
-	}
+	w.deleteSession(ctx)
 
 	w.mu.Lock()
 	w.running = false
@@ -401,16 +395,31 @@ func (w *RepoWorker) Stop(ctx context.Context) error {
 	return nil
 }
 
-func (w *RepoWorker) waitForShutdown(ctx context.Context) {
+func (w *RepoWorker) deleteSession(ctx context.Context) {
+	broker := w.getBrokerClient()
+	if broker == nil {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := broker.DeleteSession(cleanupCtx); err != nil {
+		logger.Warn("failed to delete broker session", "repo", w.repoAlias, "error", err)
+	}
+}
+
+// waitForShutdown reports whether the worker ended before ctx did.
+func (w *RepoWorker) waitForShutdown(ctx context.Context) bool {
 	w.mu.Lock()
 	done := w.doneCh
 	w.mu.Unlock()
 	if done == nil {
-		return
+		return true
 	}
 	select {
 	case <-done:
+		return true
 	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -437,8 +446,7 @@ func (w *RepoWorker) executeWithPermit(permit Permit, fn func() error) (err erro
 	return fn()
 }
 
-// runLoop executes the polling loop for this worker, enforcing capacity gating, local repo concurrency,
-// and background job dispatching.
+// runLoop polls for this worker, also while its jobs run, and starts them in the background.
 func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 	runnerVersion := "3.0.0"
 	osName := platform.RunnerOS()
@@ -473,25 +481,18 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 			continue
 		}
 
-		// Acquire local repo semaphore slot
-		select {
-		case w.repoSem <- struct{}{}:
-		case <-pollingCtx.Done():
-			return
-		case <-ctx.Done():
-			return
+		// Read before the gate, so that no change is missed while it refuses.
+		changed := w.resMgr.Changed()
+		if !w.resMgr.gate.TryEnterWhile(w.hasRunningJob) {
+			if err := w.resMgr.gate.WaitOr(pollingCtx, changed); err != nil {
+				return
+			}
+			continue
 		}
 
-		// Wait until global execution capacity is available before polling
-		if err := w.enterPoll(pollingCtx); err != nil {
-			<-w.repoSem
-			return
-		}
-
-		msg, err := broker.GetMessage(pollingCtx, runnerVersion, osName, archName)
+		msg, err := protocol.PollMessage(pollingCtx, broker, w.pollStatus, runnerVersion, osName, archName)
 		if err != nil {
 			w.resMgr.gate.Leave(false)
-			<-w.repoSem
 			if pollingCtx.Err() != nil || ctx.Err() != nil {
 				return
 			}
@@ -521,9 +522,13 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 
 		backoff = minBackoff
 
-		if msg == nil || (!strings.EqualFold(msg.MessageType, "RunnerJobRequest") && !strings.EqualFold(msg.MessageType, "PipelineAgentJobRequest")) {
+		if msg == nil || !msg.IsJobRequest() {
 			w.resMgr.gate.Leave(false)
-			<-w.repoSem
+			if msg != nil {
+				if id, ok := msg.CancelledJobID(); ok && w.resMgr.cancels.Cancel(id) {
+					logger.Info("job cancelled by GitHub", "repo", w.repoAlias, "jobId", id)
+				}
+			}
 			if msg == nil {
 				select {
 				case <-pollingCtx.Done():
@@ -546,48 +551,93 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 			reqRef.RunnerRequestID = strconv.FormatInt(msg.MessageID, 10)
 		}
 
-		w.resMgr.gate.Leave(true)
-
-		// Acquire global execution permit after receiving job and before acknowledging
-		permit, err := w.resMgr.Acquire(ctx)
-		if err != nil {
-			w.resMgr.gate.Finish()
-			<-w.repoSem
-			return
+		// GitHub may repeat a message that is not acknowledged yet; it is still one job.
+		_, repeated := w.received.LoadOrStore(reqRef.RunnerRequestID, true)
+		w.resMgr.gate.Leave(!repeated)
+		if !repeated {
+			w.startJob(ctx, reqRef)
+			continue
 		}
-
-		w.executingJobs.Add(1)
-		w.jobWg.Add(1)
-		go func(ref protocol.JobRequestReference, p Permit) {
-			defer w.jobWg.Done()
-			defer func() {
-				if fn := w.getOnJobDone(); fn != nil {
-					fn()
-				}
-			}()
-			defer w.resMgr.gate.Finish()
-			defer w.executingJobs.Add(-1)
-			defer func() { <-w.repoSem }()
-			_ = w.executeWithPermit(p, func() error {
-				return w.dispatchJob(ctx, ref)
-			})
-		}(reqRef, permit)
+		select {
+		case <-pollingCtx.Done():
+			return
+		case <-time.After(protocol.RepeatedMessagePause):
+		}
 	}
 }
 
-// enterPoll waits for free capacity and an open gate, then counts the poll.
-func (w *RepoWorker) enterPoll(ctx context.Context) error {
-	gate := &w.resMgr.gate
-	for {
-		if err := gate.Wait(ctx); err != nil {
-			return err
+// startJob takes the slots at once, so that the next poll says Busy. If a slot is not free,
+// which GitHub should not cause, the job waits for it beside the poll loop.
+func (w *RepoWorker) startJob(ctx context.Context, ref protocol.JobRequestReference) {
+	var permit Permit
+	haveRepoSlot := false
+	select {
+	case w.repoSem <- struct{}{}:
+		haveRepoSlot = true
+		if p, ok := w.resMgr.TryAcquire(); ok {
+			permit = p
+			w.executingJobs.Add(1)
 		}
-		if err := w.resMgr.WaitAvailable(ctx); err != nil {
-			return err
+	default:
+	}
+
+	w.jobWg.Add(1)
+	go func(p Permit) {
+		defer w.jobWg.Done()
+		defer w.received.Delete(ref.RunnerRequestID)
+		if !haveRepoSlot {
+			select {
+			case w.repoSem <- struct{}{}:
+			case <-ctx.Done():
+				w.resMgr.gate.Finish()
+				return
+			}
 		}
-		if gate.TryEnter() {
-			return nil
+		if p == nil {
+			var err error
+			if p, err = w.resMgr.Acquire(ctx); err != nil {
+				<-w.repoSem
+				w.resMgr.gate.Finish()
+				return
+			}
+			w.executingJobs.Add(1)
+			w.resMgr.NotifyChanged()
 		}
+		defer func() {
+			if fn := w.getOnJobDone(); fn != nil {
+				fn()
+			}
+		}()
+		defer func() {
+			<-w.repoSem
+			w.executingJobs.Add(-1) // before Finish, see Gate.TryEnterWhile
+			w.resMgr.gate.Finish()
+			w.resMgr.NotifyChanged()
+		}()
+		_ = w.executeWithPermit(p, func() error {
+			return w.dispatchJob(ctx, ref)
+		})
+	}(permit)
+}
+
+func (w *RepoWorker) hasRunningJob() bool {
+	return w.executingJobs.Load() > 0
+}
+
+// pollStatus is what the next or the open poll must say. Empty means that this worker does not
+// poll: a hold is in force and no job of its own needs a cancel.
+func (w *RepoWorker) pollStatus() (protocol.RunnerStatus, <-chan struct{}) {
+	changed := w.resMgr.Changed()
+	switch {
+	case w.resMgr.gate.Held():
+		if !w.hasRunningJob() {
+			return "", changed
+		}
+		return protocol.StatusBusy, changed
+	case len(w.repoSem) == cap(w.repoSem), !w.resMgr.HasCapacity():
+		return protocol.StatusBusy, changed
+	default:
+		return protocol.StatusOnline, changed
 	}
 }
 
@@ -659,7 +709,12 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 	}()
 
 	if coord := w.getCoordinator(); coord != nil {
-		completeReq, execErr = coord.ExecuteJob(ctx, jobSpec, runServiceURL, jobToken)
+		jobCtx, done := w.resMgr.cancels.Track(ctx, jobSpec.JobID)
+		defer done()
+		completeReq, execErr = coord.ExecuteJob(jobCtx, jobSpec, runServiceURL, jobToken)
+		if completeReq == nil && jobCtx.Err() != nil && ctx.Err() == nil {
+			completeReq = &protocol.CompleteJobRequest{PlanID: jobSpec.PlanID, JobID: jobSpec.JobID, Conclusion: "cancelled"}
+		}
 	}
 	return execErr
 }

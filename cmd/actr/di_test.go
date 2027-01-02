@@ -33,7 +33,7 @@ type mockBrokerClient struct{}
 func (m *mockBrokerClient) CreateSession(ctx context.Context, agentName string, agentID int64, poolID int64) error {
 	return nil
 }
-func (m *mockBrokerClient) GetMessage(ctx context.Context, runnerVersion, os, arch string) (*protocol.BrokerMessage, error) {
+func (m *mockBrokerClient) GetMessage(ctx context.Context, _ protocol.RunnerStatus, runnerVersion, os, arch string) (*protocol.BrokerMessage, error) {
 	return nil, nil
 }
 func (m *mockBrokerClient) AcknowledgeMessage(ctx context.Context, runnerRequestID string) error {

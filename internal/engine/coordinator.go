@@ -1171,6 +1171,10 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 				}
 			}
 		}
+		// A cancel during the hooks, or a shutdown that skipped them, must not leave the job green.
+		if len(state.postHooks) > 0 && conclusion == "success" && errors.Is(ctx.Err(), context.Canceled) {
+			conclusion = "cancelled"
+		}
 		if resp != nil {
 			resp.Conclusion = conclusion
 		}
@@ -2825,7 +2829,8 @@ func (c *Coordinator) startLeaseRenewal(
 	if c.runClient == nil || strings.TrimSpace(runServiceURL) == "" || strings.TrimSpace(job.PlanID) == "" || strings.TrimSpace(job.JobID) == "" {
 		return func() {}
 	}
-	renewCtx, cancelRenew := context.WithCancel(ctx)
+	// Cleanup steps and post hooks run after a cancel, and GitHub must keep the job open for them.
+	renewCtx, cancelRenew := context.WithCancel(context.WithoutCancel(ctx))
 	var renewWg sync.WaitGroup
 	renewWg.Add(1)
 	go func() {

@@ -1,4 +1,4 @@
-Checked against v0.5.0.
+Checked against v0.5.0. Polling and cancel were checked against the code after it.
 
 # Life of a job
 
@@ -10,13 +10,14 @@ Each step gives what happens, why, the function that does it, what you can see f
 
 There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 
-- **Single runner** (`actr run` with no multi-repo `config.yaml` or `config.yml`): one job at a time. The loop in `newRunCmd` (`cmd/actr/run.go`) runs the job inside the loop, so it does not poll until the job ends.
+- **Single runner** (`actr run` with no multi-repo `config.yaml` or `config.yml`): one job at a time. The loop (`runJobLoop`, `cmd/actr/run_loop.go`) runs the job beside the polls.
 - **Multi-repo** (`config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map): jobs run in parallel up to two limits.
   - `global.max_concurrent_jobs` caps all repositories together. Missing or `0` means 2 (`LoadSupervisorConfig`, `internal/config/multirepo.go`). Enforced by `ResourceManager` (`internal/supervisor/resource.go`).
   - `repos.<alias>.max_concurrent_jobs` caps one repository. Missing or `0` means 1. Enforced by `repoSem` in `RepoWorker` (`internal/supervisor/worker.go`).
   - A new job starts only when both limits have room. Lowering a limit does not stop running jobs.
 - `actr register` in multi-repo mode writes global 2 when it creates the file, and repository 1 (`cmd/actr/register.go`).
 - The global value can be changed without a restart: SIGHUP or `POST /reload` calls `Supervisor.Reload`, which resizes the limit.
+- A reload also replaces the worker of a repository whose settings changed, and waits up to 30 s for its running jobs. A job that takes longer goes on. A cancel from GitHub still reaches it through the new worker, and a daemon shutdown still waits for it like for any other job.
 
 ## 1. Register
 
@@ -42,17 +43,17 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 
 ## 4. Polling
 
-- **What:** `GET <broker>/message?sessionId=…&status=Online&runnerVersion=3.0.0&os=…&architecture=…&disableUpdate=false`. HTTP 200 carries a message. HTTP 202 or 204 means none.
+- **What:** `GET <broker>/message?sessionId=…&status=<Online or Busy>&runnerVersion=3.0.0&os=…&architecture=…&disableUpdate=false`. HTTP 200 carries a message. HTTP 202 or 204 means none.
 - **Why:** GitHub holds a job until a runner asks for it.
-- **Code:** `BrokerClient.GetMessage` and `fetchMessage`. The status is always `Online`. Supervisor: `RepoWorker.runLoop` takes the repository's slot first, then waits for global capacity (`ResourceManager.WaitAvailable`), then polls. The slot stays taken until the job ends. So with one slot, nothing polls during a job.
-- **Non-job messages** (not `RunnerJobRequest` or `PipelineAgentJobRequest`) are dropped. The worker does not acknowledge them.
+- **Code:** `BrokerClient.GetMessage`, `fetchMessage` and `PollMessage` (`internal/protocol/poll.go`). The loops poll also while a job runs: `Busy` with no free slot, `Online` otherwise ([runner-states.md](runner-states.md)).
+- **Other messages:** `JobCancellation` stops the named job ([cancelling.md](cancelling.md)). Anything else that is not `RunnerJobRequest` or `PipelineAgentJobRequest` is dropped. actr does not acknowledge them.
 - **Outside:** supervisor mode logs only errors and warnings. Single runner logs "failed to get message" and "received job request message".
 - **On failure:** worker: a poll error waits 0.5 s, then doubles up to 10 s. A successful poll resets the wait. Single runner: a fixed 1-second wait. A session-invalid error (HTTP 404 or 410, or text `RunnerSessionInvalid`) creates a new session.
 
 ## 5. Take the job
 
 - **What:** the message body is JSON with `runner_request_id`, `run_service_url` and `billing_owner_id` (`JobRequestReference`). If the message has an IV, `fetchMessage` decrypts the body with the session key first.
-- **Supervisor order:** the worker acquires a global permit (`resMgr.Acquire`), then acknowledges. If the global limit is full, the message waits unacknowledged until a permit is free.
+- **Supervisor order:** the worker takes the repository's slot and a global permit at once, then acknowledges. The next poll says `Busy` if that was the last free slot. If a slot is not free, the job waits beside the poll loop, unacknowledged. A repeated message for it is ignored.
 - **Ack:** `POST <broker>/acknowledge?sessionId=…&status=Online` with `runnerRequestId`.
 - **Outside:** log "failed to ack message" (supervisor) or "failed to acknowledge message" (single runner).
 - **On failure:** supervisor: an ack error ends the dispatch; the job is not run; no completion is sent. Single runner: an ack error is logged and the job runs anyway. The only retry: on HTTP 401, `AcknowledgeMessage` refreshes the token and tries once more.
@@ -71,7 +72,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - **Code:** `ExecuteJob` → `prepareJobWorkspace` (`internal/engine/coordinator.go`). It creates `<work>/_temp/<job id>` (mode `0700`), `<work>/_tool` (or `RUNNER_TOOL_CACHE`), and `<work>/<job name>[-suffix]`. The job folder is deleted and recreated first. Then `hydrateJobEnvironment` sets the `RUNNER_*` and `GITHUB_*` values. Then the driver's `PrepareJob` runs.
 - **Where `<work>` is:** the stored `WorkFolder`, `_work` by default. In multi-repo mode, a relative value resolves against the repository's config folder (normally `repos/<alias>`), and an absolute path is used as is. In single-runner mode, a relative value resolves against the process's current folder.
 - **Outside:** the folder under `<work>/`.
-- **On failure:** `ExecuteJob` returns a failure completion and an error. No step runs. A single runner then exits ([step 13](#13-report-the-result)).
+- **On failure:** `ExecuteJob` returns a failure completion and an error. No step runs. `actr run --once` then ends with that error.
 
 ## 8. Lease renewal
 
@@ -80,7 +81,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - **If the server says the job is gone or cancelled** (HTTP 404, 409 or 410, or text "cancelled", "canceled" or "expired"), the job context is cancelled. Running step processes get SIGKILL. Three HTTP 401 answers in a row also cancel the job.
 - **Other renewal errors** are dropped silently.
 - **Outside:** the running step is killed. The lease warning has no step id, so the monitor drops it (`applyStepLogLocked`).
-- **Cancel at GitHub:** actr does not handle GitHub's cancel message, so this renewal is the only way it can notice a cancel. See [cancelling.md](cancelling.md).
+- **Cancel at GitHub:** GitHub's cancel message stops the job. This renewal is the second way actr notices a cancel. See [cancelling.md](cancelling.md).
 
 ## 9. Resolve actions
 
@@ -125,7 +126,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - **Code:** `dispatchJob` (`internal/supervisor/worker.go`) and `executeSingleTenantJob` (`cmd/actr/run.go`), after `ExecuteJob` returns. The call uses the job token, or the broker token when the job has none (`ResolveControlToken`). It has a 15-second timeout and uses `context.WithoutCancel`. The response cap is 1 MB.
 - **Outside:** single runner logs "failed to report job completion" on error.
 - **On failure:** nothing retries. The supervisor discards the error (`_ = runClient.CompleteJob`) and goes on.
-- **A single runner exits after such an error** (`jobErr` in `cmd/actr/run.go`). This happens when the result cannot be sent, when the workspace cannot be prepared (for example a `container:` job without Docker), or when a step's `working-directory` lies outside the job folder. The OS service starts the daemon again; a foreground `actr run` stays stopped. A step that only fails does not end the daemon.
+- **A single runner goes on after such an error** and takes the next job. Only `--once` ends with the error.
 
 ## 14. History
 
@@ -136,8 +137,8 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 
 ## Shutdown
 
-- **Single runner:** SIGINT or SIGTERM cancels the command context. The running job's steps are killed. The job's result is still sent to GitHub, with its own context. The session is deleted.
-- **Multi-repo:** the signal stops polling. Workers get 30 seconds to finish running jobs. After that the job context is cancelled. The session is deleted only if the workers finished inside the 30 seconds.
+- **Single runner:** SIGINT or SIGTERM cancels the command context. The running job's steps are killed. The job's result is still sent to GitHub, with its own context. The session is deleted. Post hooks are skipped, and the job does not report success then.
+- **Multi-repo:** the signal stops polling. Workers get 10 seconds to finish running jobs. After that the job context is cancelled, and they get 11 seconds more. The session is deleted when a worker ends within that time.
 
 ## Known limits
 
@@ -148,7 +149,8 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - Step output is never sent to GitHub.
 - The supervisor drops completion errors. Nothing retries a failed completion.
 - The supervisor does not log at info level when a job starts.
-- A single runner exits after a job that could not be prepared or reported ([step 13](#13-report-the-result)), and after a panic in a job. The OS service restarts it. Supervisor workers go on in both cases.
+- A single runner exits after a panic in a job. The OS service restarts it. Supervisor workers go on.
+- On the host, a step that leaves a background program running with its output still open fails 5 s after the script ends, also when the script succeeded. Send the program's output to a file: `server > server.log 2>&1 &`.
 - Only `node*` actions run. Container jobs cannot run actions, except the built-in `actions/checkout`.
 - Lease renewal runs every 50 seconds. No config key changes that.
 - What GitHub does with an unacknowledged message, or with a job whose runner died, is not in this repository.

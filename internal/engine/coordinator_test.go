@@ -4206,3 +4206,54 @@ func TestCoordinator_CancelDuringWorkspacePreparation(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Equal(t, "cancelled", result.Conclusion)
 }
+
+func TestExecuteJob_RenewsLeaseDuringCleanupSteps(t *testing.T) {
+	var renews atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renews.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"lockedUntil": time.Now().Add(time.Minute).Format(time.RFC3339)})
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	renewedInCleanup := false
+	mock := &mockDriver{executeFunc: func(stepCtx context.Context, step *driver.StepSpec, _, _ io.Writer) (*driver.StepResult, error) {
+		if step.ID == "work" {
+			cancel()
+			return &driver.StepResult{ExitCode: 1}, context.Canceled
+		}
+		before := renews.Load()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if renewedInCleanup = renews.Load() >= before+2; renewedInCleanup {
+				break
+			}
+		}
+		return &driver.StepResult{}, nil
+	}}
+	coord := NewCoordinator(mock, protocol.NewRunServiceClient(server.Client()), t.TempDir()).WithRenewInterval(10 * time.Millisecond)
+
+	_, err := coord.ExecuteJob(ctx, &protocol.JobSpecification{JobID: "j", PlanID: "p", Steps: []protocol.JobStep{
+		{ID: "work"}, {ID: "cleanup", Condition: "always()"},
+	}}, server.URL, "token")
+	require.NoError(t, err)
+	assert.True(t, renewedInCleanup, "the lease is renewed while a cleanup step runs")
+
+	after := renews.Load()
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, after, renews.Load(), "no renewal after the job")
+}
+
+func TestExecuteJob_CancelDuringPrepareIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mock := &mockDriver{prepareFunc: func(prepareCtx context.Context, _ *driver.JobContext) error {
+		cancel()
+		<-prepareCtx.Done()
+		return prepareCtx.Err()
+	}}
+	resp, _ := NewCoordinator(mock, nil, t.TempDir()).ExecuteJob(ctx, &protocol.JobSpecification{JobID: "j", PlanID: "p"}, "", "")
+	require.NotNil(t, resp)
+	assert.Equal(t, "cancelled", resp.Conclusion)
+}

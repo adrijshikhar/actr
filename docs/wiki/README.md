@@ -30,8 +30,8 @@ To install and register a runner, read the [repository README](../../README.md).
 These are gaps in v0.5.0. They are easy to mistake for a crash or for a passing job.
 
 1. **A failing line does not stop a multi-line `run:` script on the host.** The step takes the exit code of its last line, so it can pass although an earlier command failed. Start such a script with `set -e`. See [life-of-a-job.md](life-of-a-job.md#known-limits).
-2. **The runner can look offline at GitHub while a job runs.** With all slots in use, the runner does not poll GitHub. See [runner-states.md](runner-states.md).
-3. **Cancel at GitHub stops the running step only after about five to six minutes.** actr does not handle GitHub's cancel message, and notices the cancel when GitHub has ended the job. See [cancelling.md](cancelling.md).
+2. **The runner can look offline at GitHub while it stops.** It does not poll while it waits for running jobs to finish, and a cancel in that time is late. See [runner-states.md](runner-states.md).
+3. **A cancel right at the start of a job can take over five minutes.** GitHub's cancel message stops a running job. One that arrives while actr still fetches the job is missed, and actr notices it only at a lease renewal. See [cancelling.md](cancelling.md#known-limits).
 4. **Step logs are on this machine, not at GitHub.** No code path uploads step output to GitHub. See [life-of-a-job.md](life-of-a-job.md#10-run-the-steps).
 5. **`defaults.run.working-directory` is ignored.** The job parser never reads the `defaults` block. Set `working-directory` on each step instead. See [life-of-a-job.md](life-of-a-job.md#known-limits).
 6. **A step with both a `name:` and an `id:` loses its id.** `steps.<id>.outputs.*` is then empty. Remove the `name:` from that step, or pass the value through `$GITHUB_ENV`. See [workflow-support.md](workflow-support.md#steps).

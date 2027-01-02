@@ -21,7 +21,6 @@ import (
 	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
-	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
 	"github.com/adrijshikhar/actr/internal/registration"
@@ -468,7 +467,6 @@ func newRunCmd() *cobra.Command {
 				return fmt.Errorf("create broker session: %w", err)
 			}
 			runnerEvents.Connected(cfg.AgentName)
-			sessionActive := true
 			defer func() {
 				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 				defer cancel()
@@ -477,156 +475,21 @@ func newRunCmd() *cobra.Command {
 				}
 			}()
 
-			jobCtx, interruptJob := engine.WithDaemonJobContext(ctx)
-			stopInterrupt := context.AfterFunc(ctx, func() { interruptJob(engine.ErrDaemonShutdown) })
-			defer stopInterrupt()
-			defer interruptJob(nil)
-
 			fmt.Fprintln(cmd.OutOrStdout(), "Listening for Jobs")
 			logger.Info("Listening for Jobs")
 
-			// GitHub Actions broker requires runner protocol compatibility version (3.0.0),
-			// not the internal application semver.
-			runnerVersion := "3.0.0"
-			osName := platform.RunnerOS()
-			archName := platform.RunnerArch()
-
-			token := creds.IDToken
-			if bt, ok := brokerClient.(interface{ Token() string }); ok {
-				if t := bt.Token(); t != "" {
-					token = t
-				}
-			}
-
-			var maintenance maintenanceSchedule
-			for {
-				select {
-				case <-ctx.Done():
-					logger.Info("shutting down runner daemon")
-					return nil
-				default:
-				}
-
-				// No job runs and no poll waits here, so the clean-up needs no hold.
-				if maintenance.due(time.Now()) {
-					// RunMaintenance logs its errors; none of them ends the daemon.
-					_ = supervisor.RunMaintenance(ctx, cfgDir, nil)
-				}
-
-				if err := enterPoll(ctx, &gate); err != nil {
-					logger.Info("shutting down runner daemon")
-					return nil
-				}
-				msg, err := brokerClient.GetMessage(ctx, runnerVersion, osName, archName)
-				gate.Leave(err == nil && isJobMessage(msg))
-				if err != nil {
-					if ctx.Err() != nil {
-						logger.Info("shutting down runner daemon")
-						return nil
-					}
-					if protocol.IsSessionInvalidError(err) {
-						if sessionActive {
-							logger.Warn("broker session invalidated; recreating broker session", "agentName", cfg.AgentName)
-							runnerEvents.SessionClosed(cfg.AgentName)
-							sessionActive = false
-						}
-						if sessErr := brokerClient.CreateSession(ctx, cfg.AgentName, cfg.AgentID, cfg.PoolID); sessErr != nil {
-							logger.Error("failed to recreate broker session", "error", sessErr)
-							runnerEvents.ConnectionError(cfg.AgentName, sessErr)
-							select {
-							case <-ctx.Done():
-								return nil
-							case <-time.After(2 * time.Second):
-							}
-						} else {
-							runnerEvents.Connected(cfg.AgentName)
-							sessionActive = true
-							if bt, ok := brokerClient.(interface{ Token() string }); ok {
-								if t := bt.Token(); t != "" {
-									token = t
-								}
-							}
-						}
-						continue
-					}
-					logger.Error("failed to get message", "error", err)
-					runnerEvents.ConnectionError(cfg.AgentName, err)
-					select {
-					case <-ctx.Done():
-						return nil
-					case <-time.After(1 * time.Second):
-					}
-					continue
-				}
-
-				if msg == nil {
-					continue
-				}
-
-				if !isJobMessage(msg) {
-					logger.Debug("ignoring non-job message", "type", msg.MessageType, "id", msg.MessageID)
-					continue
-				}
-
-				logger.Info("received job request message", "type", msg.MessageType, "id", msg.MessageID)
-
-				var reqRef protocol.JobRequestReference
-				if msg.Body != "" {
-					if err := json.Unmarshal([]byte(msg.Body), &reqRef); err != nil {
-						logger.Warn("failed to parse job request reference from body", "error", err)
-					}
-				}
-				if reqRef.RunnerRequestID == "" {
-					reqRef.RunnerRequestID = strconv.FormatInt(msg.MessageID, 10)
-				}
-
-				if err := brokerClient.AcknowledgeMessage(ctx, reqRef.RunnerRequestID); err != nil {
-					logger.Error("failed to acknowledge message", "error", err)
-					runnerEvents.JobError(cfg.AgentName, err)
-				}
-
-				runServiceURL := reqRef.RunServiceURL
-				if runServiceURL == "" {
-					runServiceURL = cfg.ServerURL
-				}
-
-				if bt, ok := brokerClient.(interface{ Token() string }); ok {
-					if t := bt.Token(); t != "" {
-						token = t
-					}
-				}
-
-				if ctx.Err() != nil {
-					return nil
-				}
-				executed, jobErr := executeSingleTenantJob(
-					jobCtx,
-					powerMgr,
-					runServiceClient,
-					coord,
-					runServiceURL,
-					reqRef,
-					token,
-					onceFlag,
-					runnerEvents,
-					cfg.AgentName,
-				)
-				gate.Finish()
-				maintenance.jobDone()
-				if ctx.Err() != nil {
-					return nil
-				}
-				if jobErr != nil {
-					return jobErr
-				}
-				if !executed {
-					continue
-				}
-				if onceFlag {
-					logger.Info("once flag set; exiting after single job execution")
-					return nil
-				}
-			}
+			return runJobLoop(ctx, runLoopDeps{
+				cfg:        cfg,
+				cfgDir:     cfgDir,
+				token:      creds.IDToken,
+				once:       onceFlag,
+				broker:     brokerClient,
+				runService: runServiceClient,
+				coord:      coord,
+				powerMgr:   powerMgr,
+				events:     runnerEvents,
+				gate:       &gate,
+			})
 		},
 	}
 
@@ -650,26 +513,12 @@ func newRunCmd() *cobra.Command {
 	return cmd
 }
 
-func isJobMessage(msg *protocol.BrokerMessage) bool {
-	return msg != nil && (strings.EqualFold(msg.MessageType, "RunnerJobRequest") ||
-		strings.EqualFold(msg.MessageType, "PipelineAgentJobRequest"))
-}
-
-// enterPoll waits until no hold is in force, then counts the poll.
-func enterPoll(ctx context.Context, gate *supervisor.Gate) error {
-	for !gate.TryEnter() {
-		if err := gate.Wait(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func executeSingleTenantJob(
 	ctx context.Context,
 	powerMgr *power.Manager,
 	runServiceClient RunServiceClient,
 	coord JobCoordinator,
+	cancels *engine.JobCancels,
 	runServiceURL string,
 	reqRef protocol.JobRequestReference,
 	token string,
@@ -707,7 +556,12 @@ func executeSingleTenantJob(
 	controlToken := engine.ResolveControlToken(jobSpec, token)
 
 	finishEvent := events.Job(runnerName, jobSpec, token)
-	completeReq, execErr := coord.ExecuteJob(ctx, jobSpec, runServiceURL, controlToken)
+	jobCtx, done := cancels.Track(ctx, jobSpec.JobID)
+	defer done()
+	completeReq, execErr := coord.ExecuteJob(jobCtx, jobSpec, runServiceURL, controlToken)
+	if completeReq == nil && jobCtx.Err() != nil && ctx.Err() == nil {
+		completeReq = &protocol.CompleteJobRequest{PlanID: jobSpec.PlanID, JobID: jobSpec.JobID, Conclusion: "cancelled"}
+	}
 	finishEvent(completeReq)
 	if execErr != nil {
 		logger.Error("job execution encountered error", "error", execErr)
