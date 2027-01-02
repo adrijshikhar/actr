@@ -45,7 +45,7 @@ beforeEach(() => {
   openStream.mockReturnValue(vi.fn());
   vi.stubGlobal('IntersectionObserver', Visible);
   app.value = {
-    closeDaemonLog: vi.fn(), closeSettings: vi.fn(), isPhone: false, logTimes: 'utc',
+    daemonLogOpen: true, closeDaemonLog: vi.fn(), closeSettings: vi.fn(), isPhone: false, logTimes: 'utc',
     status: { daemon_connected: true }, serviceStatus: { status: 'running' },
   };
 });
@@ -151,8 +151,8 @@ describe('DaemonLogView', () => {
     const user = userEvent.setup();
     function Harness() {
       const [open, setOpen] = React.useState(false);
-      app.value = { ...app.value, closeDaemonLog: () => setOpen(false) };
-      return <><button type="button" onClick={() => setOpen(true)}>View log</button>{open && <DaemonLogView />}</>;
+      app.value = { ...app.value, daemonLogOpen: open, closeDaemonLog: () => setOpen(false) };
+      return <><button type="button" onClick={() => setOpen(true)}>View log</button><DaemonLogView /></>;
     }
     render(<Harness />);
     const opener = screen.getByRole('button', { name: 'View log' });

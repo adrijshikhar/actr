@@ -68,7 +68,7 @@ func (d *demoUpdates) Status(context.Context) (web.UpdateStatus, error) {
 		Latest:      demoLatest,
 		Available:   d.current != demoLatest,
 		CheckedAt:   &checked,
-		ReleaseURL:  "https://github.com/adrijshikhar/actr/releases/tag/v" + demoLatest,
+		ReleaseURL:  "https://github.com/adrijshikhar/actr/releases", // demoLatest has no page of its own
 		State:       state,
 		JobsRunning: jobs,
 		Command:     "brew upgrade --cask actr",
