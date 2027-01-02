@@ -109,3 +109,15 @@ func TestDemoLimits(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, limits, now)
 }
+
+func TestLimitsManagerSaveReportsFailedPrune(t *testing.T) {
+	_, manager, store := newTestLimits(t)
+	require.NoError(t, store.Close())
+	want := web.RetentionLimits{MaxRuns: 1, MaxLogMB: 10, MaxMetricDays: 5}
+	saved, err := manager.Save(t.Context(), want)
+	require.NoError(t, err)
+	assert.True(t, saved.PruneFailed)
+	limits, err := manager.Limits(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, want, limits)
+}

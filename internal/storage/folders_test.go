@@ -3,11 +3,13 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/web"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,4 +86,42 @@ func TestBrokenConfigFailsTheCleanUp(t *testing.T) {
 	result := cleanAll(t, e.manager(), web.StorageJobFolders)
 	assert.Equal(t, "failed", result.State)
 	assert.FileExists(t, filepath.Join(e.work, done, "f"))
+}
+
+func TestUnreadableRunnerConfigIsNotCleaned(t *testing.T) {
+	e := newEnv(t)
+	write(t, filepath.Join(e.config, ".runner"), "{")
+	write(t, filepath.Join(e.work, done, "f"), "x")
+	m := e.manager()
+	folders, err := m.workFolders()
+	require.NoError(t, err)
+	assert.Empty(t, folders)
+	cleanAll(t, m, web.StorageJobFolders)
+	assert.FileExists(t, filepath.Join(e.work, done, "f"))
+}
+
+func TestJobStartingBetweenSharedRenamesKeepsTheRest(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(e *env)
+	}{
+		{"job starts", func(e *env) { e.jobs = []*monitor.JobInfo{{ID: longID}} }},
+		{"daemon stops answering", func(e *env) { e.snapshotErr = errors.New("timeout") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			write(t, filepath.Join(e.work, "_actions/a"), "x")
+			write(t, filepath.Join(e.work, "_tool/t"), "x")
+			// The first rename is done when _actions is gone.
+			e.onSnapshot = func() {
+				if !exists(filepath.Join(e.work, "_actions")) {
+					tc.start(e)
+				}
+			}
+			m := e.manager()
+			result := m.runCleanUp(t.Context(), []web.StorageItemID{web.StorageActions, web.StorageTools})
+			assert.Equal(t, "failed", result.State)
+			assert.FileExists(t, filepath.Join(e.work, "_tool/t"))
+		})
+	}
 }

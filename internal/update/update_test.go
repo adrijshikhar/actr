@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -182,6 +183,14 @@ func TestHomebrew(t *testing.T) {
 		assert.Equal(t, "Homebrew does not have v0.6.0 yet. Try again later.", st.Error)
 		assert.NotContains(t, w.events(), "stop")
 	})
+	t.Run("the service starts the old version", func(t *testing.T) {
+		w, m := setup(t, "0.6.0")
+		w.version = "0.5.0"
+		st := install(t, m, false)
+		assert.Equal(t, "failed", st.State)
+		assert.Equal(t, "v0.6.0 is installed, but the daemon service starts another actr program (v0.5.0). "+
+			"Run actr service install to use v0.6.0.", st.Error)
+	})
 	t.Run("cannot go back", func(t *testing.T) {
 		w, m := setup(t, "0.6.0")
 		w.startWorks = func(string) bool { return false }
@@ -285,4 +294,115 @@ func TestRealClientSeesAStoppedDaemon(t *testing.T) {
 	_, err = monitor.NewClient(filepath.Join(dir, "gone.sock")).GetSnapshot(context.Background())
 	require.Error(t, err)
 	assert.True(t, unreachable(err), err.Error())
+}
+
+func TestDaemonWithoutUptimeKeepsTheByHandNote(t *testing.T) {
+	w := newWorld(t)
+	w.noUptime = true
+	m := w.manager()
+	since := time.Now().Add(-time.Minute)
+	m.set.ByHandSince = &since
+	assert.True(t, status(t, m).RestartByHand)
+}
+
+func TestDaemonDoesNotStopSoOldProgramReturns(t *testing.T) {
+	w := newWorld(t)
+	w.stopErr = errors.New("busy")
+	m := w.manager()
+	st := install(t, m, false)
+	assert.Equal(t, "failed", st.State)
+	assert.Equal(t, "The daemon did not stop. v0.5.0 is installed again.", st.Error)
+	assert.Equal(t, "0.5.0", content(t, w.exe))
+	left, err := os.ReadDir(filepath.Dir(w.exe))
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
+}
+
+func TestNewDaemonDoesNotStopSoOldProgramIsKept(t *testing.T) {
+	w := newWorld(t)
+	stuck := true
+	m := w.manager(func(c *Config) {
+		start, stop := c.Service.Start, c.Service.Stop
+		// The new daemon runs but never answers.
+		c.Service.Start = func() error {
+			err := start()
+			if content(t, w.exe) == "0.6.0" {
+				w.mu.Lock()
+				w.running, w.socket = true, false
+				w.mu.Unlock()
+			}
+			return err
+		}
+		c.Service.Stop = func() error {
+			w.mu.Lock()
+			running, answers := w.running, w.socket
+			w.mu.Unlock()
+			if stuck && running && !answers {
+				return errors.New("busy")
+			}
+			return stop()
+		}
+	})
+	st := install(t, m, false)
+	assert.Equal(t, "The new version did not start, and its daemon did not stop. "+
+		"v0.6.0 is still installed. v0.5.0 is kept as .actr.old beside it.", st.Error)
+	assert.Equal(t, "0.6.0", content(t, w.exe))
+	backup := filepath.Join(filepath.Dir(w.exe), backupName)
+	assert.Equal(t, "0.5.0", content(t, backup))
+
+	// "Try again" must not copy the new program over the kept one.
+	stuck = false
+	st = install(t, m, false)
+	assert.Equal(t, "The new version did not start. v0.5.0 is running again.", st.Error)
+	assert.Equal(t, "0.5.0", content(t, w.exe))
+}
+
+func TestUnknownServiceStatusIsNotIdle(t *testing.T) {
+	w := newWorld(t)
+	w.socket = false
+	m := w.manager(func(c *Config) {
+		c.Service.Status = func() (string, error) { return "", errors.New("no answer") }
+	})
+	idle, _ := m.askIdle(context.Background())
+	assert.False(t, idle)
+}
+
+func TestCancelSkipsTheVersionThatWaited(t *testing.T) {
+	w := newWorld(t)
+	w.active = []int{3}
+	m := w.manager()
+	ctx := context.Background()
+	_, err := m.Check(ctx)
+	require.NoError(t, err)
+	require.NoError(t, m.Install(ctx, true))
+	w.mu.Lock()
+	w.tag = "v0.7.0"
+	w.mu.Unlock()
+	_, err = m.Check(ctx)
+	require.NoError(t, err)
+	require.NoError(t, m.Cancel(ctx))
+	assert.Equal(t, "0.6.0", m.skipped)
+}
+
+func TestRestartedDaemonReportsTheNewVersion(t *testing.T) {
+	w := newWorld(t)
+	w.version = "v0.6.0"
+	st := install(t, w.manager(), false)
+	assert.Equal(t, "restarting", st.State, st.Error)
+}
+
+// A service installed with another program file can never report the new version.
+func TestServiceStartsAnotherProgramSoOldOneReturns(t *testing.T) {
+	w := newWorld(t)
+	w.version = "v0.4.0"
+	m := w.manager()
+	st := install(t, m, false)
+	assert.Equal(t, "failed", st.State)
+	assert.Equal(t, "The daemon service starts another actr program (v0.4.0), not the one that was updated. "+
+		"v0.5.0 is installed again and the daemon is running. Run actr service install, then update again.", st.Error)
+	assert.Equal(t, "0.5.0", content(t, w.exe))
+	assert.Equal(t, "lock stop start:0.6.0 unlock", w.events(), "the running daemon is not interrupted again")
+	left, err := os.ReadDir(filepath.Dir(w.exe))
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
 }

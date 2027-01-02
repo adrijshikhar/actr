@@ -41,6 +41,9 @@ type world struct {
 	active     []int // answers of Hold, the last one repeats
 	jobs       int
 	brewGives  string
+	noUptime   bool   // an old daemon
+	version    string // what the daemon reports
+	stopErr    error  // the daemon stays as it is
 
 	exe string
 }
@@ -122,7 +125,11 @@ func (w *world) GetSnapshot(context.Context) (*monitor.Snapshot, error) {
 	if !w.socket {
 		return nil, fs.ErrNotExist
 	}
-	return &monitor.Snapshot{ActiveJobs: make([]*monitor.JobInfo, w.jobs), UptimeSeconds: 3600}, nil
+	snap := &monitor.Snapshot{ActiveJobs: make([]*monitor.JobInfo, w.jobs), UptimeSeconds: 3600, Version: w.version}
+	if w.noUptime {
+		snap.UptimeSeconds = 0
+	}
+	return snap, nil
 }
 
 func (w *world) SetHold(context.Context, time.Duration) (int, int, error) {
@@ -158,6 +165,9 @@ func (w *world) service() Service {
 			w.note("stop")
 			w.mu.Lock()
 			defer w.mu.Unlock()
+			if w.stopErr != nil {
+				return w.stopErr
+			}
 			w.running, w.socket = false, false
 			return nil
 		},

@@ -38,6 +38,20 @@ func (s *Server) handleRetention(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// retentionLimits is read when a queued clean-up runs, not when it is queued.
+func (s *Server) retentionLimits() (maxRuns int, maxDiskBytes int64, maxRows int, maxAge time.Duration) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	maxRuns, maxDiskBytes = s.maxRuns, s.maxDiskBytes
+	if maxRuns <= 0 {
+		maxRuns = 50
+	}
+	if maxDiskBytes <= 0 {
+		maxDiskBytes = 200 * 1024 * 1024
+	}
+	return maxRuns, maxDiskBytes, s.maxTelemetryRows, s.maxTelemetryAge
+}
+
 // SetRetention gives a running daemon new history limits.
 func (c *Client) SetRetention(ctx context.Context, limits RetentionLimits) error {
 	body, err := json.Marshal(limits)

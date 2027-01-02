@@ -163,16 +163,22 @@ func (m *Manager) versionOf(ctx context.Context, program string) (string, error)
 }
 
 // replace keeps the old program beside the new one and then renames the new one over it.
-func replace(program, target string) (backup string, err error) {
+// keep leaves a backup of a failed update in place: target is then not the program that worked.
+func replace(program, target string, keep bool) (backup string, err error) {
 	backup = filepath.Join(filepath.Dir(target), backupName)
-	removeQuiet(backup)
-	if err := os.Link(target, backup); err != nil {
-		if err := copyProgram(target, backup); err != nil {
-			return "", err
+	if _, statErr := os.Stat(backup); !keep || statErr != nil {
+		keep = false
+		removeQuiet(backup)
+		if err := os.Link(target, backup); err != nil {
+			if err := copyProgram(target, backup); err != nil {
+				return "", err
+			}
 		}
 	}
 	if err := os.Rename(program, target); err != nil {
-		removeQuiet(backup)
+		if !keep {
+			removeQuiet(backup)
+		}
 		return "", fmt.Errorf("replace program: %w", err)
 	}
 	return backup, nil

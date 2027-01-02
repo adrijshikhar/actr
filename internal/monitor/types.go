@@ -142,6 +142,7 @@ type SupervisorStatus struct {
 type Snapshot struct {
 	RunnerName       string              `json:"runner_name"`
 	UptimeSeconds    int64               `json:"uptime_seconds,omitempty"`
+	Version          string              `json:"version,omitempty"` // of the daemon's program; old daemons send none
 	SupervisorStatus *SupervisorStatus   `json:"supervisor_status,omitempty"`
 	ActiveJobs       []*JobInfo          `json:"active_jobs"`
 	RecentJobs       []*JobInfo          `json:"recent_jobs"`

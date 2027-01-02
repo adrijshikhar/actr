@@ -804,15 +804,18 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 			serverCfg.UptimeProvider = mAdapter
 		}
 
+		// The settings work on this config folder's own files, whatever daemon --sock names.
+		ownDaemon := monitor.NewClient(filepath.Join(cfgDir, "daemon.sock"))
+
 		// 2. History RunStore
 		dbPath := filepath.Join(cfgDir, "history.db")
 		if store, err := history.NewSQLiteStore(dbPath); err == nil && store != nil {
 			defer func() { _ = store.Close() }()
 			serverCfg.RunStore = newHistoryRunStoreAdapter(store)
-			serverCfg.Limits = newLimitsManager(cfgDir, store, mClient)
+			serverCfg.Limits = newLimitsManager(cfgDir, store, ownDaemon)
 		}
-		serverCfg.Storage = newStorageManager(cfgDir, mClient)
-		serverCfg.Updates, runNewProgram = newUpdateManager(ctx, cfgDir, mClient, stop)
+		serverCfg.Storage = newStorageManager(cfgDir, ownDaemon)
+		serverCfg.Updates, runNewProgram = newUpdateManager(ctx, cfgDir, ownDaemon, stop)
 
 		// 3. SecretManager & Masker
 		if vProvider, err := resolveVaultForDir(cfgDir); err == nil && vProvider != nil {

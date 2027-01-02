@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1530,4 +1533,58 @@ func TestWebCmd_ResolveMaxConcurrentJobsAndMonitorUptime(t *testing.T) {
 	up, err := upProv.GetUptime(context.Background())
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, up, int64(1))
+}
+
+func TestWebCmd_SettingsAskTheDaemonOfTheConfigFolder(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sock") // short: a unix socket path has a length limit
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("HOME", t.TempDir())
+	var told atomic.Bool
+	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
+	require.NoError(t, err)
+	daemon := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/retention" {
+			told.Store(true)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(monitor.Snapshot{ActiveJobs: []*monitor.JobInfo{{ID: "j"}}})
+	})}
+	go func() { _ = daemon.Serve(listener) }()
+	t.Cleanup(func() { _ = daemon.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := newWebCmd()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetArgs([]string{"--foreground", "--port", "0", "--no-open", "--config-dir", dir, "--sock", filepath.Join(dir, "other.sock")})
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	defer func() {
+		cancel()
+		assert.NoError(t, <-done)
+	}()
+	var info *webPIDInfo
+	require.Eventually(t, func() bool {
+		got, err := readWebPID(dir)
+		if err != nil || got.Port <= 0 || !checkServerHealth(got.Port) {
+			return false
+		}
+		info = got
+		return true
+	}, 5*time.Second, 20*time.Millisecond)
+	base := fmt.Sprintf("http://127.0.0.1:%d", info.Port)
+
+	resp, err := http.Get(base + "/api/storage")
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	var status web.StorageStatus
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&status))
+	assert.Equal(t, 1, status.JobsRunning)
+
+	req, err := http.NewRequest(http.MethodPut, base+"/api/storage/limits", strings.NewReader(`{"max_runs":5,"max_log_mb":10,"max_metric_days":1}`))
+	require.NoError(t, err)
+	saved, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = saved.Body.Close()
+	assert.True(t, told.Load())
 }

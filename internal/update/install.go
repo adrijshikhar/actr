@@ -41,6 +41,7 @@ func (m *Manager) startLocked(whenIdle bool) error {
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.cancel, m.done = cancel, make(chan struct{})
 	m.message, m.jobs = "", 0
+	m.version = m.set.Latest
 	m.state = stateInstalling
 	if whenIdle {
 		m.state = stateWaiting
@@ -57,7 +58,7 @@ func (m *Manager) Cancel(context.Context) error {
 		return web.ErrUpdateNoCancel
 	}
 	m.cancel()
-	m.skipped = m.set.Latest
+	m.skipped = m.version
 	done := m.done
 	m.mu.Unlock()
 	<-done
@@ -144,7 +145,7 @@ func (m *Manager) replaceFile(ctx context.Context, version string) (string, erro
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	backup, err := replace(program, m.cfg.Executable)
+	backup, err := replace(program, m.cfg.Executable, m.kept)
 	if err != nil {
 		return "", failure{"The new program could not be put in place. Nothing was changed.", err}
 	}

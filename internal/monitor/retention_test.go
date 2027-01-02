@@ -42,3 +42,36 @@ func TestSetRetentionNoDaemon(t *testing.T) {
 	err := NewClient(shortSocket(t)).SetRetention(t.Context(), RetentionLimits{MaxRuns: 1, MaxDiskBytes: 1, MaxTelemetryDays: 1})
 	require.ErrorIs(t, err, ErrNoDaemon)
 }
+
+type pruneRecorder struct {
+	HistoryStore
+	TelemetryStore
+	runs int
+	age  time.Duration
+}
+
+func (*pruneRecorder) FinishRun(string, StepStatus, *RunMetricsSummary) error { return nil }
+
+func (p *pruneRecorder) Prune(maxRuns int, _ ...int64) (int, error) {
+	p.runs = maxRuns
+	return 0, nil
+}
+
+func (p *pruneRecorder) PruneTelemetry(_ int, maxAge time.Duration) (int, error) {
+	p.age = maxAge
+	return 0, nil
+}
+
+func TestQueuedPruneUsesLimitsOfWhenItRuns(t *testing.T) {
+	server := NewServer(shortSocket(t), "test").WithRetention(2, 1024).WithTelemetryRetention(10, time.Hour)
+	store := &pruneRecorder{}
+	server.mu.Lock()
+	tasks := server.applyJobFinishLocked(Event{Type: EventJobFinish, JobID: "j"}, store)
+	server.mu.Unlock()
+	require.Len(t, tasks, 2)
+
+	server.WithRetention(9, 2048).WithTelemetryRetention(10, 5*time.Hour)
+	tasks[1].fn()
+	assert.Equal(t, 9, store.runs)
+	assert.Equal(t, 5*time.Hour, store.age)
+}

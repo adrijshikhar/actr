@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestTreeWidget_NavigationAndExpansion(t *testing.T) {
@@ -834,4 +835,15 @@ func TestTreeWidget_ScrollingAndWindowing(t *testing.T) {
 	if strings.Contains(vWithHeight, "│") || strings.Contains(vWithHeight, "█") {
 		t.Fatalf("expected no scrollbar characters when Height > 0, got:\n%s", vWithHeight)
 	}
+}
+
+func TestCancelSearchAndEmptyState(t *testing.T) {
+	cancelled := &TreeNode{Label: "build", Status: monitor.StatusCancelled}
+	interrupted := &TreeNode{Label: "build", Status: monitor.StatusInterrupted}
+	for _, q := range []string{"cancel", "cancelled"} {
+		assert.True(t, cancelled.Matches(q), q)
+		assert.False(t, interrupted.Matches(q), q)
+	}
+	assert.Contains(t, renderStepEmptyState(cancelled), "cancelled")
+	assert.NotContains(t, renderStepEmptyState(cancelled), "queued")
 }

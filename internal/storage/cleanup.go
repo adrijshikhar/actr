@@ -68,7 +68,13 @@ func (m *Manager) cleanFolder(ctx context.Context, folder string, items []web.St
 		if t.item == web.StorageJobFolders || !slices.Contains(items, t.item) {
 			continue
 		}
-		if len(jobs) > 0 {
+		// Asked again before each rename: a job may have started since.
+		now, err := m.runningJobs(ctx)
+		if err != nil {
+			result.State, result.Error = "failed", "Cannot tell which jobs are running."
+			break
+		}
+		if len(now) > 0 {
 			result.State, result.Error = "failed", "A job started, so shared downloads were kept."
 			break
 		}

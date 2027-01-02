@@ -61,7 +61,7 @@ func (m *Manager) askIdle(ctx context.Context) (idle, holding bool) {
 	case unreachable(err):
 		// A daemon that the service calls running may have no socket; then its jobs are unknown.
 		status, err := m.cfg.Service.Status()
-		return err != nil || !serviceRuns(status), false
+		return err == nil && !serviceRuns(status), false
 	default:
 		logger.Warn("update: daemon did not answer", "error", err)
 		return false, false

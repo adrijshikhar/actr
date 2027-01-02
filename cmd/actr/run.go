@@ -449,7 +449,7 @@ func newRunCmd() *cobra.Command {
 			}
 			configureCoordinator(coord, dockerDrv, limitsConfig, otelMgr, powerMgr, yamlCfg, cfgDir)
 
-			monServer := monitor.NewServer(filepath.Join(cfgDir, "daemon.sock"), cfg.AgentName)
+			monServer := monitor.NewServer(filepath.Join(cfgDir, "daemon.sock"), cfg.AgentName).WithVersion(GetVersion())
 			var retentionCfg config.RetentionYAMLConfig
 			if yamlCfg != nil {
 				retentionCfg = yamlCfg.Retention

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/logger"
+	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/service"
 )
 
@@ -40,15 +41,51 @@ func (m *Manager) restart(version, backup string) error {
 	m.setState(stateRestarting)
 
 	if err := m.stopDaemon(); err != nil {
-		removeBackup(backup)
-		return failure{"The daemon did not stop. Restart it by hand to use v" + version + ".", err}
+		if backup == "" {
+			return failure{"The daemon did not stop. Restart it by hand to use v" + version + ".", err}
+		}
+		old := "v" + trimV(m.cfg.Version)
+		if putErr := os.Rename(backup, m.cfg.Executable); putErr != nil {
+			m.kept = true
+			return failure{"The daemon did not stop, and " + old + " could not be put back. v" + version +
+				" is installed. " + old + " is kept as " + backupName + " beside it.", errors.Join(err, putErr)}
+		}
+		m.kept = false
+		return failure{"The daemon did not stop. " + old + " is installed again.", err}
 	}
-	err := m.startDaemon()
+	err := m.startDaemon(version)
 	if err == nil {
+		m.kept = false
 		removeBackup(backup)
 		return nil
 	}
+	var other otherProgram
+	if errors.As(err, &other) {
+		return m.keepService(version, backup, other)
+	}
 	return m.goBack(version, backup, err)
+}
+
+// otherProgram is the version of a daemon that answers but does not run the updated program.
+type otherProgram string
+
+func (v otherProgram) Error() string { return "the daemon reports version " + string(v) }
+
+// keepService puts the old program back but leaves the daemon alone: it runs another file.
+func (m *Manager) keepService(version, backup string, other otherProgram) error {
+	starts := "the daemon service starts another actr program (v" + string(other) + ")"
+	if backup == "" {
+		return failure{"v" + version + " is installed, but " + starts + ". Run actr service install to use v" + version + ".", other}
+	}
+	old := "v" + trimV(m.cfg.Version)
+	if err := os.Rename(backup, m.cfg.Executable); err != nil {
+		m.kept = true
+		return failure{"The daemon service starts another actr program, and " + old + " could not be put back. v" + version +
+			" is installed. " + old + " is kept as " + backupName + " beside it.", errors.Join(other, err)}
+	}
+	m.kept = false
+	return failure{"The daemon service starts another actr program (v" + string(other) + "), not the one that was updated. " +
+		old + " is installed again and the daemon is running. Run actr service install, then update again.", other}
 }
 
 func (m *Manager) goBack(version, backup string, cause error) error {
@@ -58,41 +95,66 @@ func (m *Manager) goBack(version, backup string, cause error) error {
 	}
 	old := "v" + trimV(m.cfg.Version)
 	if err := m.stopDaemon(); err != nil {
-		logger.Warn("update: failed to stop the new daemon", "error", err)
+		m.kept = true
+		return failure{"The new version did not start, and its daemon did not stop. v" + version +
+			" is still installed. " + old + " is kept as " + backupName + " beside it.", errors.Join(cause, err)}
 	}
 	if err := os.Rename(backup, m.cfg.Executable); err != nil {
-		return failure{"The new version did not start, and " + old + " could not be put back.", errors.Join(cause, err)}
+		m.kept = true
+		return failure{"The new version did not start, and " + old + " could not be put back. v" + version +
+			" is installed. " + old + " is kept as " + backupName + " beside it.", errors.Join(cause, err)}
 	}
-	if err := m.startDaemon(); err != nil {
+	m.kept = false
+	if err := m.startDaemon(""); err != nil {
 		return failure{"The new version did not start. " + old + " is back, but the daemon did not start.", errors.Join(cause, err)}
 	}
 	return failure{"The new version did not start. " + old + " is running again.", cause}
 }
 
 func (m *Manager) stopDaemon() error {
-	if err := m.cfg.Service.Stop(); err != nil && !errors.Is(err, service.ErrStopPending) {
+	// Stopping a daemon that never started can fail although nothing runs.
+	if err := m.cfg.Service.Stop(); err != nil && !errors.Is(err, service.ErrStopPending) && !m.daemonDown() {
 		return fmt.Errorf("stop service: %w", err)
 	}
-	return m.waitService(m.stopTimeout, func(status string, answers bool) bool {
-		return !serviceBusy(status) && !answers
+	return m.waitService(m.stopTimeout, func(status string, snap *monitor.Snapshot) bool {
+		return !serviceBusy(status) && snap == nil
 	})
 }
 
-func (m *Manager) startDaemon() error {
+func (m *Manager) daemonDown() bool {
+	status, err := m.cfg.Service.Status()
+	_, snapErr := m.snapshot(context.Background())
+	return err == nil && !serviceBusy(status) && snapErr != nil
+}
+
+// startDaemon wants the daemon to run version or newer; "" accepts any. Old daemons report none.
+func (m *Manager) startDaemon(version string) error {
 	if err := m.cfg.Service.Start(); err != nil {
 		return fmt.Errorf("start service: %w", err)
 	}
-	return m.waitService(m.startTimeout, func(status string, answers bool) bool {
-		return serviceRuns(status) && answers
+	var got string
+	err := m.waitService(m.startTimeout, func(status string, snap *monitor.Snapshot) bool {
+		if !serviceRuns(status) || snap == nil {
+			return false
+		}
+		got = trimV(snap.Version)
+		return true
 	})
+	if err == nil && version != "" && got != "" && got != version && !newer(got, version) {
+		return otherProgram(got)
+	}
+	return err
 }
 
-func (m *Manager) waitService(limit time.Duration, done func(status string, answers bool) bool) error {
+func (m *Manager) waitService(limit time.Duration, done func(status string, snap *monitor.Snapshot) bool) error {
 	deadline := time.Now().Add(limit)
 	for {
 		status, err := m.cfg.Service.Status()
-		_, snapErr := m.snapshot(context.Background())
-		if err == nil && done(status, snapErr == nil) {
+		snap, snapErr := m.snapshot(context.Background())
+		if snapErr != nil {
+			snap = nil
+		}
+		if err == nil && done(status, snap) {
 			return nil
 		}
 		if time.Now().After(deadline) {

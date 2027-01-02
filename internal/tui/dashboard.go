@@ -3550,6 +3550,8 @@ func renderStepEmptyState(sel *TreeNode) string {
 		return "\n  " + redStyle.Render("✖ Step failed.") + "\n  " + dimStyle.Render("(No logs captured)")
 	case monitor.StatusSkipped:
 		return "\n  " + yellowStyle.Render("⊘ Step was skipped during workflow execution.")
+	case monitor.StatusCancelled:
+		return "\n  " + yellowStyle.Render("⊘ Step was cancelled.")
 	default:
 		return "\n  " + dimStyle.Render("○ Step is queued or waiting to execute.") + "\n  " + dimStyle.Render("Logs will stream here automatically when execution starts.")
 	}

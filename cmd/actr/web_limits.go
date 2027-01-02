@@ -65,24 +65,33 @@ func (m *limitsManager) Save(ctx context.Context, limits web.RetentionLimits) (w
 	}
 	saved := web.SavedLimits{RetentionLimits: limits, RestartNeeded: m.tellDaemon(ctx, limits)}
 
+	// The limits apply from here on, so a failure below is not a failed save.
+	deleted, err := m.prune(limits)
+	saved.DeletedRuns = deleted
+	if err != nil {
+		logger.Error("history limits are saved, old history was not deleted", "error", err)
+		saved.PruneFailed = true
+	}
+	return saved, nil
+}
+
+func (m *limitsManager) prune(limits web.RetentionLimits) (int, error) {
 	deleted, err := m.store.Prune(limits.MaxRuns, limits.MaxLogMB*1024*1024)
 	if err != nil {
-		return web.SavedLimits{}, fmt.Errorf("delete old runs after %d: %w", deleted, err)
+		return deleted, fmt.Errorf("delete old runs: %w", err)
 	}
-	saved.DeletedRuns = deleted
-
 	retention, _, err := config.LoadRetention(m.cfgDir)
 	if err != nil {
-		return web.SavedLimits{}, fmt.Errorf("load saved history limits: %w", err)
+		return deleted, fmt.Errorf("load saved history limits: %w", err)
 	}
 	rows := defaultMaxTelemetryRows
 	if retention.MaxTelemetryRows > 0 {
 		rows = retention.MaxTelemetryRows
 	}
 	if _, err := m.store.PruneTelemetry(rows, time.Duration(limits.MaxMetricDays)*24*time.Hour); err != nil {
-		return web.SavedLimits{}, fmt.Errorf("delete old metrics: %w", err)
+		return deleted, fmt.Errorf("delete old metrics: %w", err)
 	}
-	return saved, nil
+	return deleted, nil
 }
 
 // tellDaemon reports whether a daemon runs that did not take the new limits.

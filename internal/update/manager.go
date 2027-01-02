@@ -76,6 +76,8 @@ type Manager struct {
 	state   string
 	message string
 	jobs    int
+	version string // of the install that runs
+	kept    bool   // the backup holds the program that worked; only the install goroutine uses it
 	program string // what to start after a successful update
 	cancel  context.CancelFunc
 	done    chan struct{} // closed when the current install ends; nil before the first
@@ -161,7 +163,7 @@ func (m *Manager) clearByHandLocked(snap *monitor.Snapshot, reachErr error) {
 	if since == nil {
 		return
 	}
-	restarted := snap != nil && time.Now().Add(-time.Duration(snap.UptimeSeconds)*time.Second).After(since.Add(time.Second))
+	restarted := snap != nil && snap.UptimeSeconds > 0 && time.Now().Add(-time.Duration(snap.UptimeSeconds)*time.Second).After(since.Add(time.Second))
 	if !restarted && !unreachable(reachErr) {
 		return
 	}

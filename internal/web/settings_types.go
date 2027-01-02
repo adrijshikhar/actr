@@ -77,6 +77,8 @@ type SavedLimits struct {
 	DeletedRuns int `json:"deleted_runs"`
 	// RestartNeeded is true when a running daemon did not take the new limits.
 	RestartNeeded bool `json:"restart_needed"`
+	// PruneFailed is true when the limits are saved but old runs or metrics could not be deleted.
+	PruneFailed bool `json:"prune_failed,omitempty"`
 }
 
 // UpdateManager looks for a new version and installs it.

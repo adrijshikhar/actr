@@ -34,19 +34,20 @@ func repoFolders(configDir string) ([]string, error) {
 }
 
 // workFolder resolves the work folder of one repository as the daemon does.
-func workFolder(repoDir string) string {
+func workFolder(repoDir string) (string, error) {
 	folder := "_work"
 	runner, err := config.LoadRunnerConfig(repoDir)
 	switch {
 	case err == nil && runner.WorkFolder != "":
 		folder = runner.WorkFolder
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		logger.Warn("storage: cannot read runner config", "error", err)
+		// The configured folder is unknown, and _work may be someone else's.
+		return "", fmt.Errorf("work folder: %w", err)
 	}
 	if !filepath.IsAbs(folder) {
 		folder = filepath.Join(repoDir, folder)
 	}
-	return folder
+	return folder, nil
 }
 
 // workFolders returns the work folders that are safe to look into, links resolved, each once.
@@ -59,7 +60,12 @@ func (m *Manager) workFolders() ([]string, error) {
 	var folders []string
 	var seen []fs.FileInfo
 	for _, repo := range repos {
-		path, info, err := checkWorkFolder(workFolder(repo), keep)
+		folder, err := workFolder(repo)
+		if err != nil {
+			logger.Warn("storage: work folder left alone", "error", err)
+			continue
+		}
+		path, info, err := checkWorkFolder(folder, keep)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
