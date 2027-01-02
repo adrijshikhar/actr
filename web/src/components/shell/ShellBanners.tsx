@@ -1,4 +1,5 @@
 import { Play } from '@/components/animate-ui/icons/play';
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
 import { useOtherServer } from '@/components/ui/server-title';
@@ -10,10 +11,11 @@ function Command({ children }: { children: React.ReactNode }) {
 }
 
 function StoppedNote() {
+  const admin = useRole() === 'admin';
   const { isPhone, serviceActionPending, handleStartDaemon } = useAppContext();
   const other = useOtherServer();
   const start = (
-    <Button
+    <AdminOnly allowed={admin}><Button
       variant="primary"
       size={isPhone ? 'large' : 'small'}
       className={isPhone ? 'w-full' : undefined}
@@ -23,7 +25,7 @@ function StoppedNote() {
     >
       {isPhone && <Play size={16} strokeWidth={2.25} aria-hidden="true" />}
       Start daemon
-    </Button>
+    </Button></AdminOnly>
   );
 
   if (isPhone) {

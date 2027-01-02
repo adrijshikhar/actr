@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ChevronDown } from '@/components/animate-ui/icons/chevron-down';
 import { Settings } from '@/components/animate-ui/icons/settings';
+import { AdminOnly, useLocalRole } from '@/components/ui/admin-only';
 import { Drawer } from '@/components/ui/drawer';
 import { useAppContext } from '@/context/AppContext';
 import { formatAppVersion } from '@/lib/format';
@@ -14,6 +15,7 @@ const BUTTON = 'w-full cursor-pointer text-left focus-visible:-outline-offset-2'
 function ServerList({ close }: { close: () => void }) {
   const { servers, openSettings } = useAppContext();
   const { chosen, saved, local } = servers;
+  const admin = useLocalRole() === 'admin';
   const names = ['', ...saved.map((s) => s.name)];
   const versions = useVersions(names);
   return (
@@ -33,10 +35,12 @@ function ServerList({ close }: { close: () => void }) {
           </li>
         ))}
       </ul>
-      <button type="button" onClick={() => { close(); openSettings('servers'); }} className={cn(ROW, BUTTON, 'h-13')}>
-        <Settings size={20} strokeWidth={1.8} className="shrink-0 text-gray-900" aria-hidden="true" />
-        <span className="label-14 text-gray-1000">Manage servers</span>
-      </button>
+      <AdminOnly allowed={admin}>
+        <button type="button" onClick={() => { close(); openSettings('servers'); }} className={cn(ROW, BUTTON, 'h-13')}>
+          <Settings size={20} strokeWidth={1.8} className="shrink-0 text-gray-900" aria-hidden="true" />
+          <span className="label-14 text-gray-1000">Manage servers</span>
+        </button>
+      </AdminOnly>
       <div className={cn(ROW, 'h-13')}>
         <span className="label-13 min-w-0 flex-1 truncate text-gray-900">This dashboard</span>
         <ServerRowEnd version={local ? formatAppVersion(local.web_version).display : '--'} size={20} />
