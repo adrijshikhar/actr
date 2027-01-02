@@ -36,7 +36,7 @@ A change counts from the next job on. You do not have to restart the daemon.
 | `npm` | `npm_config_cache` |
 | `pnpm` | `npm_config_store_dir` (pnpm 9 and 10), `pnpm_config_store_dir` (pnpm 11) |
 
-A value from the workflow wins. Only jobs that run on this computer get these variables, not jobs with `container:` or on the Docker driver.
+A value from the `env:` of the workflow or the job wins, in any letter case. In the `env:` of one step, or in `GITHUB_ENV`, use exactly these names, for pnpm both. Only jobs that run on this computer get these variables, not jobs with `container:` or on the Docker driver.
 
 ## Above a limit
 

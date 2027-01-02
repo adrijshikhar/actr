@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -693,9 +694,7 @@ func (c *Coordinator) prepareJobWorkspace(
 		meta.workflowName,
 	)
 
-	if err := c.applyIsolatedCaches(d, job, cumulativeEnv); err != nil {
-		return nil, fmt.Errorf("configure isolated caches: %w", err)
-	}
+	c.applyIsolatedCaches(d, job, cumulativeEnv)
 
 	jobCtx := &driver.JobContext{
 		JobID:          meta.jobID,
@@ -2759,49 +2758,61 @@ func hydrateJobEnvironment(
 	return cumulativeEnv, parsedContext, workflowName
 }
 
-func (c *Coordinator) applyIsolatedCaches(d driver.Driver, job *protocol.JobSpecification, env map[string]string) error {
+// isolatedCacheVars names the variables that point a tool at the folder of one cache kind.
+var isolatedCacheVars = []struct {
+	kind  string
+	names []string
+}{
+	{config.CacheKindGoBuild, []string{"GOCACHE"}},
+	{config.CacheKindGoMod, []string{"GOMODCACHE"}},
+	{config.CacheKindNPM, []string{"npm_config_cache"}},
+	// shortcut: npm 11 and 12 print one warning about npm_config_store_dir; drop that name when pnpm 10 is no longer used
+	{config.CacheKindPNPM, []string{"npm_config_store_dir", "pnpm_config_store_dir"}},
+}
+
+func (c *Coordinator) applyIsolatedCaches(d driver.Driver, job *protocol.JobSpecification, env map[string]string) {
 	c.mu.RLock()
 	load := c.cacheCfg
 	c.mu.RUnlock()
 
 	if load == nil || d == nil || !strings.EqualFold(d.Name(), "host") {
-		return nil
+		return
 	}
 	if job != nil && job.Container != nil {
-		return nil
+		return
 	}
 	cacheCfg, err := load()
 	if err != nil {
 		logger.Warn("cache settings not readable, job runs without own caches", "error", err)
-		return nil
+		return
 	}
 	if !cacheCfg.Isolate {
-		return nil
+		return
 	}
 
-	entries := []struct {
-		kind   string
-		envVar string
-	}{
-		{config.CacheKindGoBuild, "GOCACHE"},
-		{config.CacheKindGoMod, "GOMODCACHE"},
-		{config.CacheKindNPM, "npm_config_cache"},
-		{config.CacheKindPNPM, "PNPM_STORE_DIR"},
-	}
-	for _, entry := range entries {
-		if !cacheCfg.HasKind(entry.kind) {
-			continue
-		}
-		if _, exists := env[entry.envVar]; exists {
+	for _, entry := range isolatedCacheVars {
+		if !cacheCfg.HasKind(entry.kind) || setsAnyVar(env, entry.names) {
 			continue
 		}
 		dir := cacheCfg.KindDir(entry.kind)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("create %s cache dir %q: %w", entry.kind, dir, err)
+			logger.Warn("cache folder not created, job runs without it", "kind", entry.kind, "error", err)
+			continue
 		}
-		env[entry.envVar] = dir
+		for _, name := range entry.names {
+			env[name] = dir
+		}
 	}
-	return nil
+}
+
+// setsAnyVar ignores case: npm and pnpm also read the upper case names.
+func setsAnyVar(env map[string]string, names []string) bool {
+	for key := range env {
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, key) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Coordinator) startLeaseRenewal(
