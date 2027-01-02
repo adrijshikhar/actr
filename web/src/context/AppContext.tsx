@@ -251,6 +251,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const prefs = useThemeState();
   const servers = useServers();
 
+  // Adding a server loads the page again; this says afterwards that it worked.
+  React.useEffect(() => {
+    let added: string | null = null;
+    try {
+      added = sessionStorage.getItem('actr.added');
+      sessionStorage.removeItem('actr.added');
+    } catch {
+      // A browser without storage only misses the toast.
+    }
+    if (!added) return;
+    pushToast({ id: `server-added-${added}`, kind: 'success', title: `${added} was added` });
+  }, [pushToast]);
+
   const { refreshRunners, refreshRuns, refreshSecrets, pollGlobal } = data;
   React.useEffect(() => {
     if (data.isUnauthorized) return;

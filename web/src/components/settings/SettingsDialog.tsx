@@ -1,4 +1,5 @@
-import { CircleHelp, Download, HardDrive, Keyboard, Server, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
+import * as React from 'react';
+import { CircleHelp, Download, HardDrive, Keyboard, KeyRound, Network, Server, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { IconButton } from '@/components/ui/button';
 import { Dot } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -13,6 +14,8 @@ import { cn } from '@/lib/utils';
 import { SettingsDaemonSection } from './SettingsDaemonSection';
 import { SettingsGeneralSection } from './SettingsGeneralSection';
 import { SettingsHelpSection } from './SettingsHelpSection';
+import { SettingsKeysSection } from './SettingsKeysSection';
+import { SettingsServersSection } from './SettingsServersSection';
 import { SettingsShortcutsSection } from './SettingsShortcutsSection';
 import { SettingsStorageSection } from './SettingsStorageSection';
 import { SettingsUpdatesSection } from './SettingsUpdatesSection';
@@ -50,12 +53,17 @@ interface SectionDef {
 
 const DESKTOP_SECTIONS: SectionDef[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal },
+  { id: 'servers', label: 'Servers', icon: Network },
   { id: 'daemon', label: 'Daemon', icon: Server },
   { id: 'updates', label: 'Updates', icon: Download },
   { id: 'storage', label: 'Storage', icon: HardDrive },
+  { id: 'keys', label: 'Access keys', icon: KeyRound },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
   { id: 'help', label: 'Help', icon: CircleHelp },
 ];
+
+// With several servers these say whose settings they are.
+const PER_SERVER: SettingsSection[] = ['daemon', 'updates', 'storage', 'keys'];
 
 const PHONE_SECTIONS: SectionDef[] = DESKTOP_SECTIONS.filter((s) => s.id !== 'shortcuts');
 
@@ -77,6 +85,7 @@ function resolveDialogBindings(props: SettingsDialogProps) {
   const isPhone = props.isPhone ?? ctx?.isPhone ?? false;
   return {
     isPhone,
+    serverName: ctx?.servers?.others ? ctx.servers.label : '',
     activeSection: normalizeSection(
       props.settingsSection !== undefined ? props.settingsSection : ctx?.settingsSection,
       isPhone
@@ -111,6 +120,8 @@ function SettingsPane({ b, section }: { b: Bindings; section: SettingsSection })
   if (section === 'general') {
     return <SettingsGeneralSection theme={b.theme} setTheme={b.setTheme} logTimes={b.logTimes} setLogTimes={b.setLogTimes} isPhone={b.isPhone} />;
   }
+  if (section === 'servers') return <SettingsServersSection isPhone={b.isPhone} />;
+  if (section === 'keys') return <SettingsKeysSection isPhone={b.isPhone} />;
   if (section === 'daemon') return <SettingsDaemonSection {...b} onOpenRunners={openRunners} />;
   if (section === 'updates') return <SettingsUpdatesSection isPhone={b.isPhone} />;
   if (section === 'storage') return <SettingsStorageSection isPhone={b.isPhone} />;
@@ -129,6 +140,29 @@ function CloseButton({ b }: { b: Bindings }) {
 
 const PANE = 'flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto';
 
+// A fade at the right edge says that more tabs follow.
+function PhoneTabs({ b }: { b: Bindings }) {
+  const list = React.useRef<HTMLDivElement>(null);
+  const [more, setMore] = React.useState(false);
+  const measure = React.useCallback(() => {
+    const el = list.current;
+    if (el) setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+  }, []);
+  React.useEffect(() => {
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  });
+  return (
+    <div className="relative shrink-0">
+      <TabsList ref={list} onScroll={measure} aria-label="Settings sections" className="gap-4 overflow-x-auto [scrollbar-width:none]">
+        {PHONE_SECTIONS.map(({ id, label }) => <TabsTrigger key={id} value={id}>{label}<UpdateMark b={b} section={id} /></TabsTrigger>)}
+      </TabsList>
+      {more && <div aria-hidden="true" data-testid="tabs-fade" className="pointer-events-none absolute bottom-px right-0 top-0 w-6 bg-linear-to-r from-transparent to-background-100" />}
+    </div>
+  );
+}
+
 function PhoneLayout({ b }: { b: Bindings }) {
   return (
     <>
@@ -136,11 +170,10 @@ function PhoneLayout({ b }: { b: Bindings }) {
         <DialogTitle className="heading-16">Settings</DialogTitle>
         <CloseButton b={b} />
       </div>
-      <TabsList aria-label="Settings sections" className="shrink-0 overflow-x-auto [scrollbar-width:none]">
-        {PHONE_SECTIONS.map(({ id, label }) => <TabsTrigger key={id} value={id}>{label}<UpdateMark b={b} section={id} /></TabsTrigger>)}
-      </TabsList>
+      <PhoneTabs b={b} />
       {PHONE_SECTIONS.map(({ id }) => (
         <TabsContent key={id} value={id} className={cn(PANE, 'px-4 pt-2 pb-[calc(24px+env(safe-area-inset-bottom))]')}>
+          {b.serverName && PER_SERVER.includes(id) && <p className="label-14 -mt-2 py-3 text-gray-900">{b.serverName}</p>}
           <SettingsPane b={b} section={id} />
         </TabsContent>
       ))}
@@ -170,7 +203,10 @@ function DesktopLayout({ b }: { b: Bindings }) {
       {DESKTOP_SECTIONS.map(({ id, label }) => (
         <TabsContent key={id} value={id} className="flex min-w-0 flex-1 flex-col">
           <div className="flex h-16 shrink-0 items-center justify-between gap-4 pl-6 pr-4">
-            <h3 className="heading-16">{label}</h3>
+            <div className="flex min-w-0 items-baseline gap-2">
+              <h3 className="heading-16 whitespace-nowrap">{label}</h3>
+              {b.serverName && PER_SERVER.includes(id) && <span className="label-14 truncate text-gray-900">{b.serverName}</span>}
+            </div>
             <CloseButton b={b} />
           </div>
           <div className={cn(PANE, 'px-6 pb-6 pt-2')}>
@@ -205,7 +241,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             : 'h-[640px] w-[840px] max-w-[calc(100vw-32px)] flex-row'
         )}
       >
-        <DialogDescription className="sr-only">Configure theme, log times, notifications, daemon service, updates, storage, shortcuts, and help.</DialogDescription>
+        <DialogDescription className="sr-only">Configure theme, log times, notifications, servers, daemon service, updates, storage, access keys, shortcuts, and help.</DialogDescription>
         <Tabs
           value={b.activeSection ?? ''}
           onValueChange={(next) => b.openSettings(next as SettingsSection)}

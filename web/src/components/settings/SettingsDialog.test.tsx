@@ -80,7 +80,7 @@ describe('SettingsDialog navigation and Rule 4 exclusions', () => {
   it('switches sections on desktop', async () => {
     const user = userEvent.setup();
     render(<StatefulSettings />);
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['General', 'Daemon', 'Updates', 'Storage', 'Shortcuts', 'Help']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['General', 'Servers', 'Daemon', 'Updates', 'Storage', 'Access keys', 'Shortcuts', 'Help']);
     await user.click(screen.getByRole('tab', { name: 'Daemon' }));
     expect(screen.getByText('Connected to')).toBeInTheDocument();
     expect(screen.getByText('GitHub')).toBeInTheDocument();
@@ -97,8 +97,10 @@ describe('SettingsDialog navigation and Rule 4 exclusions', () => {
     const user = userEvent.setup();
     render(<StatefulSettings isPhone />);
     expect(screen.getByRole('tablist', { name: 'Settings sections' })).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['General', 'Daemon', 'Updates', 'Storage', 'Help']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['General', 'Servers', 'Daemon', 'Updates', 'Storage', 'Access keys', 'Help']);
     screen.getByRole('tab', { name: 'General' }).focus();
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Servers' })).toHaveFocus());
     await user.keyboard('{ArrowRight}');
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Daemon' })).toHaveFocus());
     expect(screen.getByText('This dashboard')).toBeInTheDocument();
