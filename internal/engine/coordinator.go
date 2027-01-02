@@ -915,7 +915,7 @@ func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, st
 	}
 
 	// Step succeeded: parse environment, output, and path files
-	if err := c.ingestStepCommandFiles(cmdFiles, state.jobID, stepID, step.Name, state.ws.cumulativeEnv, state.outputs, state.ws.parsedContext, state.jobMasker); err != nil {
+	if err := c.ingestStepCommandFiles(cmdFiles, state.jobID, stepID, step.ContextName, state.ws.cumulativeEnv, state.outputs, state.ws.parsedContext, state.jobMasker); err != nil {
 		state.stepResults = append(state.stepResults, protocol.StepResult{
 			ID:         stepID,
 			Conclusion: "failure",
@@ -2801,7 +2801,7 @@ func (c *Coordinator) startLeaseRenewal(
 
 func (c *Coordinator) ingestStepCommandFiles(
 	files stepCommandFiles,
-	jobID, stepID, stepName string,
+	jobID, stepID, contextName string,
 	cumulativeEnv, outputs map[string]string,
 	parsedContext map[string]any,
 	jobMasker *SecretMasker,
@@ -2830,8 +2830,8 @@ func (c *Coordinator) ingestStepCommandFiles(
 		parsedContext["steps"] = stepsMap
 	}
 	stepsMap[stepID] = map[string]any{"outputs": stepOutputsMap}
-	if stepName != "" {
-		stepsMap[stepName] = map[string]any{"outputs": stepOutputsMap}
+	if contextName != "" {
+		stepsMap[contextName] = map[string]any{"outputs": stepOutputsMap}
 	}
 
 	pathKey := "PATH"

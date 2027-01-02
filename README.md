@@ -40,10 +40,10 @@ actr doctor                # check prerequisites, git, node, and toolchain depen
 - **Interactive TUI dashboard** — unified explorer tree (`Workflow` → `Job` → `Steps` + `Historical Runs`), live CPU/RAM/Net/Disk telemetry with expandable 4-graph Braille wave profiles (`e`), streaming ANSI logs, and single-key zoom (`z`).
 - **Real-time host vitals HUD** — persistent status bar monitoring host CPU, RAM, disk headroom, and dynamic I/O rates (`net rx/tx`, `disk write`).
 - **OpenTelemetry & metrics export** — stream live runner and host metrics directly to any OTLP collector (InfluxDB v3, Prometheus, Datadog, Grafana) via `--otel-endpoint`.
-- **Local run & log persistence** — automatically preserves past job metadata, duration, peak vitals (CPU/RSS), and full ANSI-colored step logs under `~/.actr/runs/`.
+- **Local run & log persistence** — automatically preserves past job metadata, duration, peak vitals (CPU/RSS), and full ANSI-colored step logs in `~/.actr/history.db`.
 - **Offline history browsing** — inspect historical runs anytime with `actr monitor` even when the daemon is stopped, with seamless background auto-reconnect when the runner starts.
 - **Pluggable Runner Secret Vault** — zero-SDK credential management with native macOS Keychain out-of-the-box, authenticated Argon2id + AES-256-GCM file vaults, HashiCorp Vault KV v2, and AWS Secrets Manager.
-- **Fork Guard & Automatic Masking** — default-deny security policy preventing secret resolution on untrusted fork PRs, with guaranteed `***` redaction across step logs and stdout.
+- **Fork Guard & Automatic Masking** — default-deny security policy that keeps vault secrets out of untrusted fork PRs, with `***` redaction of known secrets in step logs and stdout.
 - **Decoupled daemon architecture** — background daemon runs headlessly; terminal monitor attaches/detaches over a Unix socket (`~/.actr/daemon.sock`) without interrupting jobs.
 - **Strict workspace hygiene** — credentials, runner state, and IPC socket live exclusively in `~/.actr/` (`0600` permissions), never polluting your repository.
 - **Self-healing & unattended** — automated token refresh, session recovery, and process-group isolation (`-pgid`) on cancellation.
@@ -141,19 +141,18 @@ actr monitor --demo           # launch simulation showcasing live and historical
 
 ## 🗄️ Local Run & Log Persistence
 
-Every workflow execution processed by `actr` is automatically persisted on disk under `~/.actr/runs/` without requiring any external databases or background infrastructure.
+`actr` records each job it starts in a local SQLite file, `~/.actr/history.db`. A job rejected before it starts (a `container:` job without Docker) is not recorded, and nothing is recorded if the file cannot be opened. No external database or background infrastructure is needed.
 
 ### Storage Layout
 
-```
-~/.actr/runs/
-├── index.json                  # Catalog index of all runs (ID, status, duration, step counts)
-└── <job-id>/
-    ├── meta.json               # Full execution record (peak CPU, peak RSS, duration, driver, limits)
-    └── steps/
-        ├── <step-1>.log        # Raw step stdout/stderr preserving ANSI colors and escapes
-        └── <step-2>.log
-```
+| Table in `history.db` | Holds |
+|---|---|
+| `runs` | One row per run: status, duration, peak CPU and RSS, driver, limits |
+| `steps` | One row per step |
+| `step_logs` | Step output, line by line, with ANSI colors |
+| `telemetry_samples` | The samples behind the CPU, memory, network and disk graphs |
+
+Older versions kept JSON files under `~/.actr/runs/`. The daemon removes them when it starts.
 
 ### Offline History Browsing
 
@@ -165,7 +164,7 @@ When `daemon.sock` is unreachable, `actr monitor` automatically launches in **Of
 - Displays completed runs grouped by repository under `HISTORICAL RUNS` in the unified Explorer Tree.
 - Inspect peak vitals (peak CPU %, peak RSS RAM, total network I/O, disk writes) and duration in the HUD.
 - Press `e` to expand multi-phase historical Braille execution profiles (CPU, Memory, Network, Disk).
-- Step logs are retrieved directly from disk, preserving ANSI styling.
+- Step logs are read from `history.db`, preserving ANSI styling.
 - Seamless auto-reconnect: if the daemon starts in the background, the monitor connects automatically and transitions to live streaming.
 
 <p align="center">
@@ -187,11 +186,20 @@ retention:
   max_disk_mb: 200     # Prune oldest runs when total logs exceed 200 MB (default: 200 MB)
 ```
 
-When either limit is exceeded after a job finishes, `actr` safely deletes the oldest run directories and updates `index.json`.
+In multi-repo mode (`version: "1"` with `repos:`, even with one repository), put the block under `global:`. The disk default there is 500 MB.
+
+```yaml
+global:
+  retention:
+    max_runs: 50
+    max_disk_mb: 500
+```
+
+When either limit is exceeded after a job finishes, `actr` deletes the oldest finished runs from `history.db`.
 
 ### Crash Recovery
 
-If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in `running` status is automatically recovered and marked as `interrupted` upon the next daemon start or monitor boot.
+If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in `running` status is automatically recovered and marked as `interrupted` upon the next daemon start.
 
 ### Web Dashboard & `global.web` Config
 
@@ -316,9 +324,9 @@ When multiple providers are defined, `actr` cascades through them in priority or
 ### Security Guarantees
 
 1. **Fork Guard Execution Policy**:
-   Untrusted pull requests (originating from forks where `GITHUB_HEAD_REF_REPO != GITHUB_REPOSITORY`) are strictly blocked from resolving secrets. An audit warning is logged and environment variables remain empty, preventing secret exfiltration through malicious PR workflows. Trusted `push`, `workflow_dispatch`, same-repo PRs, and local executions resolve secrets normally.
+   Untrusted pull requests (originating from forks where `GITHUB_HEAD_REF_REPO != GITHUB_REPOSITORY`) never receive vault secrets. `actr` still looks the key up, then logs a notice and leaves the variable empty. Trusted `push`, `workflow_dispatch`, same-repo PRs, and local executions resolve secrets normally.
 2. **Automatic Output Redaction**:
-   All secrets resolved from the vault are registered with `SecretMasker` and dynamically sanitized to `***` across stdout, stderr, and step logs.
+   Secrets resolved from the vault are registered with `SecretMasker` and replaced with `***` in stdout, stderr, and step logs. A secret shorter than 3 characters is not masked. In a secret with several lines, each line counts separately. One job holds at most 10,000 masks.
 3. **Zero CGO & Zero Cloud SDKs**:
    Built with pure Go standard library primitives, maintaining instant startup, cross-compilation portability, and a lean ~24MB static binary.
 
@@ -400,6 +408,8 @@ actr completion powershell | Out-String | Invoke-Expression
 ---
 
 ## 📖 Architecture & Principles
+
+How actr works, and its known limits, in short pages for people and agents: [**docs/wiki**](docs/wiki/README.md).
 
 `actr` follows strict design axioms documented in [**PRINCIPLES.md**](PRINCIPLES.md):
 - Single static binary, zero bloat (sub-25 MB idle RAM vs. 350 MB for .NET CoreCLR).
