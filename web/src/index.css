@@ -309,6 +309,12 @@
     cursor: not-allowed;
   }
 
+  /* A rolling count draws 0 to 9 for each digit: a copy must take only the hidden real number. */
+  [data-slot='sliding-number-roller'],
+  [data-slot='sliding-number-display'] {
+    user-select: none;
+  }
+
   /* Phone: 44 px hit area for a control that is drawn smaller */
   @media (max-width: 767px) {
     .hit-44 {
@@ -338,9 +344,15 @@
     }
   }
 
-  /* The tint of a new row fades out (RowFade). Animate UI has no colour effect for this. */
+  /* A new row (RowFade): CSS, so that a long live log has no animated component per row.
+     Opacity and colour only, so it stays with reduced motion, as the other fades do. */
   .row-new {
-    animation: actr-row-tint 1.2s ease-out;
+    animation: actr-row-fade 0.2s ease-out, actr-row-tint 1.2s ease-out;
+  }
+  @keyframes actr-row-fade {
+    from {
+      opacity: 0;
+    }
   }
   @keyframes actr-row-tint {
     from {
