@@ -555,12 +555,12 @@ No toast for runs that succeed, start or get queued.
 | Action | Toast |
 | --- | --- |
 | Daemon started, stopped, restarted | Success |
-| Clean-up done | Success: `2.2 GB freed` / `Job folders of finished jobs` |
+| Clean-up done | Success: `2.2 GB freed` |
 | Limits saved; secret saved or deleted | Success |
 | Updated | Success: `actr was updated to v0.4.2`, action `Reload` |
 | Started and then stopped | Error: `It started and then stopped` / `The daemon log shows the cause.`, buttons `View log`, `Try again` |
 | Other failed action | Error with `Try again`, for example `The start command failed` / `The cause is in ~/.actr/web.log` |
-| Long work (for example `Updating to v0.4.2` / `This page reconnects by itself.`) | Progress, then Success or Error in the same place |
+| Long work (for example `Updating to v0.4.2` / `The dashboard comes back by itself.`) | Progress, then Success or Error in the same place |
 
 Copy buttons use no toast: the icon turns into `check` for 2 seconds.
 
