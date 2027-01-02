@@ -16,9 +16,9 @@ func TestServiceCommandHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	ctx := context.Background()
 
-	code := dispatchWithContext(ctx, []string{"service", "--help"}, &stdout, &stderr)
+	code := dispatchWithContext(ctx, []string{"runner", "--help"}, &stdout, &stderr)
 	if code != 0 {
-		t.Fatalf("expected exit code 0 from service --help, got %d. stderr: %s", code, stderr.String())
+		t.Fatalf("expected exit code 0 from runner --help, got %d. stderr: %s", code, stderr.String())
 	}
 
 	out := stdout.String()
@@ -33,9 +33,9 @@ func TestServiceStatusCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	ctx := context.Background()
 
-	code := dispatchWithContext(ctx, []string{"service", "status"}, &stdout, &stderr)
+	code := dispatchWithContext(ctx, []string{"runner", "status"}, &stdout, &stderr)
 	if code != 0 {
-		t.Fatalf("expected exit code 0 from service status, got %d. stderr: %s", code, stderr.String())
+		t.Fatalf("expected exit code 0 from runner status, got %d. stderr: %s", code, stderr.String())
 	}
 
 	out := stdout.String()
@@ -65,7 +65,7 @@ func TestServiceStart_UnregisteredNonInteractive(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	ctx := context.Background()
 
-	code := dispatchWithContext(ctx, []string{"service", "start"}, &stdout, &stderr)
+	code := dispatchWithContext(ctx, []string{"runner", "start"}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("expected non-zero exit code when runner is not registered in non-interactive mode")
 	}
@@ -103,7 +103,7 @@ func TestServiceStart_UnregisteredInteractivePromptDecline(t *testing.T) {
 	ctx := context.Background()
 	stdin := strings.NewReader("n\n")
 
-	code := dispatchWithContextAndIn(ctx, stdin, []string{"service", "start"}, &stdout, &stderr)
+	code := dispatchWithContextAndIn(ctx, stdin, []string{"runner", "start"}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("expected non-zero exit code when registration is declined")
 	}
@@ -167,7 +167,7 @@ func TestServiceStart_UnregisteredInteractivePromptAccept(t *testing.T) {
 	ctx := context.Background()
 	stdin := strings.NewReader("y\n")
 
-	code := dispatchWithContextAndIn(ctx, stdin, []string{"service", "start"}, &stdout, &stderr)
+	code := dispatchWithContextAndIn(ctx, stdin, []string{"runner", "start"}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("expected exit code 0 when registration accepted, got %d. stderr: %s", code, stderr.String())
 	}
@@ -215,7 +215,7 @@ func TestServiceStart_RegisteredProceeds(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	ctx := context.Background()
 
-	code := dispatchWithContext(ctx, []string{"service", "start"}, &stdout, &stderr)
+	code := dispatchWithContext(ctx, []string{"runner", "start"}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("expected exit code 0 when already registered, got %d. stderr: %s", code, stderr.String())
 	}
@@ -241,7 +241,7 @@ func TestServiceStatusCommand_ReturnsError(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := dispatchWithContext(context.Background(), []string{"service", "status"}, &stdout, &stderr)
+	code := dispatchWithContext(context.Background(), []string{"runner", "status"}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("expected non-zero exit code when service status fails")
 	}
@@ -282,7 +282,7 @@ func TestServiceStart_WithConfigDirInstallsWithoutStatusCall(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := dispatchWithContext(context.Background(), []string{"service", "start", "--config-dir", tempDir}, &stdout, &stderr)
+	code := dispatchWithContext(context.Background(), []string{"runner", "start", "--config-dir", tempDir}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("expected exit code 0, got %d. stderr: %s", code, stderr.String())
 	}
@@ -319,5 +319,18 @@ func TestRunnerCommandHelpAndStatus(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "Service status: running") {
 		t.Errorf("expected 'Service status: running' in output, got: %s", stdout.String())
+	}
+}
+
+func TestRemovedServiceCommandSuggestsRunner(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	code := dispatchWithContext(context.Background(), []string{"service", "status"}, &stdout, &stderr)
+
+	if code == 0 {
+		t.Fatal("expected a failure for the removed command")
+	}
+	if out := stdout.String() + stderr.String(); !strings.Contains(out, "Did you mean this?\n\trunner") {
+		t.Errorf("expected a suggestion of runner, got: %s", out)
 	}
 }

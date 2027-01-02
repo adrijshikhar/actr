@@ -30,7 +30,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 
 - **What:** the OS service runs `actr run --config-dir <folder>`. Or you run it yourself.
 - **Code:** `newRunCmd` (`cmd/actr/run.go`). Main steps: take `daemon.lock` (refuses a second daemon); load `config.yaml`; if it is multi-repo, build the supervisor (`NewSupervisor`) and start it; otherwise read `.runner`, `.credentials` and `.credentials_rsaparams`. `wireHistoryStore` opens `history.db` and marks leftover `running` and `queued` runs `interrupted`. `monitor.NewServer(...).Start()` opens `daemon.sock` with mode `0600`. Then `CreateSession`.
-- **Outside:** `actr service status`. The line "Listening for Jobs" (single runner). `daemon.log`.
+- **Outside:** `actr runner status`. The line "Listening for Jobs" (single runner). `daemon.log`.
 - **On failure:** a held lock stops startup with "daemon is already running". A monitor socket that fails to start is a warning; the daemon runs without it. A failed session in single-runner mode exits with an error. The OS service restarts the process (launchd `KeepAlive`, systemd `Restart=always`).
 
 ## 3. Broker session

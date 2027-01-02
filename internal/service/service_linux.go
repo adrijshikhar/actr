@@ -283,12 +283,6 @@ func Status() (string, error) {
 	return statusLinux(ServiceUnitName, unitPathFunc)
 }
 
-// RunnerConfigDir is the config folder of the installed runner service, "" when unknown.
-func RunnerConfigDir() string {
-	path, err := unitPathFunc()
-	return configDirFromFile(path, err, linuxUnitConfigDir)
-}
-
 // Start starts the runner systemd service.
 func Start() error {
 	return startLinux(ServiceUnitName)

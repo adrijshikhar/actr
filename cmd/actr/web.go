@@ -372,60 +372,6 @@ Examples:
 	return cmd
 }
 
-func newWebInstallCmd() *cobra.Command {
-	var (
-		binPath       string
-		configDirFlag string
-		host          string
-		port          int
-		secureCookie  bool
-		noOpen        bool
-	)
-
-	cmd := &cobra.Command{
-		Use:   "install [flags]",
-		Short: "Install the actr web dashboard as a native OS service",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
-			cfg, err := config.LoadWebYAMLConfig(cfgDir)
-			if err != nil {
-				return err
-			}
-			if err := applyWebYAMLDefaults(cmd, cfgDir, &port, &host, nil, &secureCookie, &noOpen); err != nil {
-				return err
-			}
-			p := port
-			sc := secureCookie
-			cfg.Host = host
-			cfg.Port = &p
-			cfg.SecureCookie = &sc
-			restore, err := keepWebConfig(cfgDir)
-			if err != nil {
-				return fmt.Errorf("read web config: %w", err)
-			}
-			if err := config.SaveWebConfig(cfgDir, cfg); err != nil {
-				return fmt.Errorf("save web config: %w", err)
-			}
-			if err := webInstallFunc(binPath, cfgDir, noOpen); err != nil {
-				return errors.Join(fmt.Errorf("install web service: %w", err), restore())
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "Web service installed successfully")
-			return nil
-		},
-	}
-
-	cmd.Flags().StringVar(&binPath, "bin", "", "Path to actr binary (defaults to current executable)")
-	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
-	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), fmt.Sprintf("host/interface to bind on (default %s or ACTR_WEB_HOST)", service.DefaultWebHost))
-	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), fmt.Sprintf("port to listen on (default %d or ACTR_WEB_PORT)", service.DefaultWebPort))
-	cmd.Flags().BoolVar(&secureCookie, "secure-cookie", resolveDefaultSecureCookie(), "set Secure flag on auth cookie (env ACTR_WEB_SECURE_COOKIE)")
-	cmd.Flags().BoolVar(&noOpen, "no-open", resolveDefaultNoOpen(), "do not open browser automatically (env ACTR_WEB_NO_OPEN)")
-	_ = cmd.MarkFlagFilename("bin")
-	_ = cmd.MarkFlagDirname("config-dir")
-	return cmd
-}
-
 func newWebUninstallCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "uninstall",
@@ -514,7 +460,7 @@ func newWebStopCmd() *cobra.Command {
 
 func maybePrintHeadlessWebTip(cmd *cobra.Command, host string) {
 	if isHeadlessFunc() && isTerminalFunc(os.Stdout.Fd()) && isLoopbackHost(host) {
-		fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr service install --headless --public-url https://<your-domain>".`)
+		fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr web install --host 0.0.0.0", or with --public-url for an HTTPS address.`)
 	}
 }
 

@@ -227,7 +227,7 @@ func TestKeysRevokeAsksAgainWhenItBecameTheLast(t *testing.T) {
 }
 
 func TestKeysShellTokenAndTheManagedDashboard(t *testing.T) {
-	newHeadlessFake(t)
+	newWebInstallFake(t)
 	dir := t.TempDir()
 	t.Setenv("ACTR_WEB_TOKEN", "envtoken")
 	mustRunKeys(t, dir, "", "create", "one")

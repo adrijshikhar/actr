@@ -889,12 +889,7 @@ global:
 }
 
 func TestWebCmd_InstallAndUninstallSubcommands(t *testing.T) {
-	origInstall := webInstallFunc
-	origUninstall := webUninstallFunc
-	t.Cleanup(func() {
-		webInstallFunc = origInstall
-		webUninstallFunc = origUninstall
-	})
+	newWebInstallFake(t)
 
 	tmpDir := t.TempDir()
 	cfgContent := `
@@ -1698,8 +1693,7 @@ func TestWebBrowserOpensPublicURL(t *testing.T) {
 }
 
 func TestWebInstallPutsConfigBackWhenInstallFails(t *testing.T) {
-	origInstall := webInstallFunc
-	defer func() { webInstallFunc = origInstall }()
+	newWebInstallFake(t)
 	webInstallFunc = func(string, string, bool) error { return errors.New("boom") }
 
 	dir := t.TempDir()

@@ -75,7 +75,7 @@ func (v otherProgram) Error() string { return "the daemon reports version " + st
 func (m *Manager) keepService(version, backup string, other otherProgram) error {
 	starts := "the daemon service starts another actr program (v" + string(other) + ")"
 	if backup == "" {
-		return failure{"v" + version + " is installed, but " + starts + ". Run actr service install to use v" + version + ".", other}
+		return failure{"v" + version + " is installed, but " + starts + ". Run actr runner install to use v" + version + ".", other}
 	}
 	old := "v" + trimV(m.cfg.Version)
 	if err := os.Rename(backup, m.cfg.Executable); err != nil {
@@ -85,7 +85,7 @@ func (m *Manager) keepService(version, backup string, other otherProgram) error 
 	}
 	m.kept = false
 	return failure{"The daemon service starts another actr program (v" + string(other) + "), not the one that was updated. " +
-		old + " is installed again and the daemon is running. Run actr service install, then update again.", other}
+		old + " is installed again and the daemon is running. Run actr runner install, then update again.", other}
 }
 
 func (m *Manager) goBack(version, backup string, cause error) error {

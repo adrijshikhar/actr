@@ -68,7 +68,7 @@ jobs:
           ./bin/actr --help
           ./bin/actr run --help
           ./bin/actr register --help
-          ./bin/actr service --help
+          ./bin/actr runner --help
 
       - name: Execute isolated step test
         run: |

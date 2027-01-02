@@ -66,7 +66,7 @@ kill -KILL -- -<PGID>
 actr runner stop
 ```
 
-`actr service stop` does the same. Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 30 s first. Do not count on these 30 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
+`actr runner stop` does the same. Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 30 s first. Do not count on these 30 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
 
 ```
 ps -axo pid,command | grep "[a]ctr run "

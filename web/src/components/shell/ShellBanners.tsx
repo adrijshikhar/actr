@@ -34,7 +34,7 @@ function StoppedNote() {
   }
   return (
     <Note tone="red" filled title="Daemon is stopped" action={start}>
-      Jobs will not run. Start it here, or run <Command>actr service start</Command>
+      Jobs will not run. Start it here, or run <Command>actr runner start</Command>
     </Note>
   );
 }

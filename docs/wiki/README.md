@@ -18,7 +18,7 @@ To install and register a runner, read the [repository README](../../README.md).
 | Host vitals and telemetry | [vitals.md](vitals.md) |
 | Which workflow features work | [workflow-support.md](workflow-support.md) |
 | Android and Termux | [android.md](android.md) |
-| Using actr on a computer you do not sit at; access keys | [headless.md](headless.md) |
+| Using actr from another computer; access keys | [remote.md](remote.md) |
 | Which folder holds which file | [what-and-why.md](what-and-why.md#the-folder-actr) |
 | Why the design rules exist | [PRINCIPLES.md](../../PRINCIPLES.md) |
 | How to install and register | [repository README](../../README.md) |

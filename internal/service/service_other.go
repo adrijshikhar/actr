@@ -12,11 +12,6 @@ func Status() (string, error) {
 	return "", ErrUnsupportedOS
 }
 
-// RunnerConfigDir is the config folder of the installed runner service, "" when unknown.
-func RunnerConfigDir() string {
-	return ""
-}
-
 // Start returns an error on unsupported platforms.
 func Start() error {
 	return ErrUnsupportedOS

@@ -59,7 +59,7 @@ func TestDoctorCommand_HeadlessTip(t *testing.T) {
 	if strings.Contains(stdout.String(), "Headless host detected") {
 		t.Errorf("did not expect headless tip on stdout, got: %s", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), `"actr service install --headless --public-url https://<your-domain>"`) {
+	if !strings.Contains(stderr.String(), `"actr web install --host 0.0.0.0", or with --public-url for an HTTPS address`) {
 		t.Errorf("expected headless web tip on interactive stderr, got: %s", stderr.String())
 	}
 

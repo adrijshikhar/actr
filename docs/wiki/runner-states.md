@@ -44,7 +44,7 @@ A running daemon with a step shell under it is busy. GitHub may show it as offli
 actr runner status
 ```
 
-`actr service status` does the same. Output `Service status: running` means the OS service manager runs the daemon. `installed/stopped` means it is not running. `not installed` means there is no service.
+`actr runner status` does the same. Output `Service status: running` means the OS service manager runs the daemon. `installed/stopped` means it is not running. `not installed` means there is no service.
 
 Native checks, if you want the raw answer:
 

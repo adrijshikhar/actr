@@ -138,7 +138,7 @@ function DaemonStatusControls({
   const size = isPhone ? 'large' : 'small';
   if (view.mode === 'terminal' || view.mode === 'unknown') return null;
   if (view.mode === 'not-installed') {
-    return <CommandBox command="actr service install" size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
+    return <CommandBox command="actr runner install" size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
   }
   if (view.mode === 'stopped') {
     return (

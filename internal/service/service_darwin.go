@@ -278,12 +278,6 @@ func Status() (string, error) {
 	return statusLaunchd(ServiceLabel, plistPathFunc)
 }
 
-// RunnerConfigDir is the config folder of the installed runner service, "" when unknown.
-func RunnerConfigDir() string {
-	path, err := plistPathFunc()
-	return configDirFromFile(path, err, darwinPlistConfigDir)
-}
-
 // Start unloads any stale definition and loads the runner launchd agent.
 func Start() error {
 	return startLaunchd(plistPathFunc)

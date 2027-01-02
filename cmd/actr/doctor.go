@@ -26,7 +26,7 @@ func newDoctorCmd() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(), "[%s] %s: %s\n", status, res.Name, res.Message)
 			}
 			if isHeadlessFunc() && isTerminalFunc(os.Stdout.Fd()) {
-				fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr service install --headless --public-url https://<your-domain>".`)
+				fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr web install --host 0.0.0.0", or with --public-url for an HTTPS address.`)
 			}
 			return nil
 		},

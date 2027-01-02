@@ -23,8 +23,8 @@
 
 ```bash
 actr register              # zero-click registration (auto-detects repo & token via gh)
-actr service install       # install background OS service (launchd on macOS, systemd on Linux)
-actr service start         # start the runner daemon in the background
+actr runner install        # install background OS service (launchd on macOS, systemd on Linux)
+actr runner start          # start the runner daemon in the background
 actr monitor               # launch interactive TUI dashboard (tree, telemetry, live logs)
 actr secrets list          # list credentials stored in runner-local secret vault
 actr doctor                # check prerequisites, git, node, and toolchain dependencies
@@ -104,12 +104,14 @@ actr register --url https://github.com/owner/repo --token <TOKEN> --name my-runn
 ### 2. Manage Service
 
 ```bash
-actr service install    # install OS background service (launchd / systemd / runit)
-actr service start      # start runner daemon
-actr service status     # verify service is running
+actr runner install     # install OS background service (launchd / systemd / runit)
+actr runner start       # start runner daemon
+actr runner status      # verify service is running
 ```
 
-`actr runner install|start|status|stop|uninstall` is also available as a headless runner service alias alongside `actr service`. Native OS services are supported on macOS (`launchd`), Linux (`systemd`), and Android/Termux (`runit`/`sv`).
+`actr service` from older versions is now `actr runner`.
+
+`actr runner stop` stops the service, and `actr runner uninstall` removes it. Native OS services are supported on macOS (`launchd`), Linux (`systemd`), and Android/Termux (`runit`/`sv`).
 
 ### 3. Monitor
 
@@ -203,20 +205,19 @@ If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in
 
 ### Web Dashboard & `web.yaml`
 
-For a computer that you do not sit at, one command sets up the runner and the dashboard, and prints an access key:
+The dashboard is separate from the runner. To run it as a native OS background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux):
 
 ```bash
-actr service install --headless --public-url https://actr.example.com
+actr web install                                        # only for this computer
+actr web install --host 0.0.0.0                         # for your home network
+actr web install --public-url https://actr.example.com  # with an HTTPS address
+actr web start                                          # start it
+actr web uninstall                                      # remove the service
 ```
 
-Read [**headless mode**](docs/wiki/headless.md) for the other ways to reach the server, keys and roles.
+If others can reach the dashboard, you log in with an access key. `actr web install` prints it the first time.
 
-To run only the dashboard as a native OS background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux):
-
-```bash
-actr web install        # install OS background service for the web dashboard
-actr web uninstall      # remove web dashboard OS service definition
-```
+Read [**use actr from another computer**](docs/wiki/remote.md) for the other ways to reach the server, keys and roles.
 
 Web settings are in `~/.actr/web.yaml`. `actr web install` writes it.
 
@@ -227,7 +228,7 @@ secure_cookie: false
 no_open: false
 ```
 
-While `web.yaml` does not exist, `global.web` in `~/.actr/config.yaml` counts. Once it exists, only `web.yaml` counts. All fields are listed in [headless mode](docs/wiki/headless.md#webyaml).
+While `web.yaml` does not exist, `global.web` in `~/.actr/config.yaml` counts. Once it exists, only `web.yaml` counts. All fields are listed in [the web.yaml table](docs/wiki/remote.md#webyaml).
 
 Configuration precedence is: CLI flag > `web.yaml` (or `global.web`) > `ACTR_WEB_*` environment variables > built-in defaults.
 
@@ -352,14 +353,13 @@ When multiple providers are defined, `actr` cascades through them in priority or
 | `actr secrets get <KEY>` | Retrieve and print a decrypted secret from the vault |
 | `actr secrets list` | List all keys and provider names stored in the vault |
 | `actr secrets delete <KEY>` | Remove a secret key from the vault |
-| `actr service install` | Install native OS background daemon (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux) |
-| `actr service install --headless --public-url <url>` | Set up the runner and the web dashboard for use from other machines ([headless mode](docs/wiki/headless.md)) |
-| `actr service start` | Start the background daemon service |
-| `actr service status` | Check service status (`running`, `installed/stopped`, `not installed`) |
-| `actr service stop` | Stop the background daemon service |
-| `actr service uninstall` | Remove background daemon service definition |
-| `actr runner <install\|start\|status\|stop\|uninstall>` | Manage headless runner OS background service (alias alongside `actr service`) |
-| `actr web install` | Install native OS background service for the web dashboard (`launchd`, `systemd`, `runit`/`sv`) |
+| `actr runner install` | Install the runner as a native OS service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux). |
+| `actr runner start` | Start the runner service |
+| `actr runner status` | Check service status (`running`, `installed/stopped`, `not installed`) |
+| `actr runner stop` | Stop the runner service |
+| `actr runner uninstall` | Remove the runner service definition |
+| `actr web install` | Install the native OS service for the web dashboard (`launchd`, `systemd`, `runit`/`sv`) |
+| `actr web install --host 0.0.0.0` or `--public-url <url>` | Set up the dashboard for use from other machines ([guide](docs/wiki/remote.md)) |
 | `actr web uninstall` | Remove web dashboard OS background service definition |
 | `actr keys <create\|list\|rotate\|revoke>` | Manage access keys for the web dashboard |
 | `actr completion <shell>` | Generate shell completions (`zsh`, `bash`, `fish`, `powershell`) |
