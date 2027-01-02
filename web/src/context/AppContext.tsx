@@ -23,6 +23,7 @@ import type { ToastItem, ToastItemInput } from '@/lib/toast-queue';
 import { useDashboardData } from './useDashboardData';
 import { useIsPhone, useToastController } from './useToastController';
 import { useUpdate } from './useUpdate';
+import { usePlace } from './usePlace';
 
 export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
 export type SettingsSection = 'general' | 'daemon' | 'updates' | 'storage' | 'shortcuts' | 'help';
@@ -53,6 +54,7 @@ export interface AppContextValue {
   setActiveTab: (tab: NavTab) => void;
   activeRunId: string | null;
   openRunDetail: (runId: string) => void;
+  goBackTo: (tab: NavTab) => void;
   historyInitialStatus: string | null;
   historyInitialEndedSince: string | null;
   openHistoryWithStatus: (statusFilter: string | null, endedSince?: string) => void;
@@ -182,9 +184,7 @@ function useThemeState() {
   return { theme, setTheme, logTimes, setLogTimes };
 }
 
-function useNavigationState() {
-  const [activeTab, setActiveTab] = React.useState<NavTab>('dashboard');
-  const [activeRunId, setActiveRunId] = React.useState<string | null>(null);
+function useNavigationState(stopping: React.RefObject<boolean>) {
   const [historyInitialStatus, setHistoryInitialStatus] = React.useState<string | null>(null);
   const [historyInitialEndedSince, setHistoryInitialEndedSince] = React.useState<string | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection | null>(null);
@@ -194,16 +194,18 @@ function useNavigationState() {
   const closeDaemonLog = React.useCallback(() => setDaemonLogOpen(false), []);
   const [externalDialogOpen, setExternalDialogOpen] = React.useState(false);
 
-  const openRunDetail = React.useCallback((runId: string) => {
-    setActiveRunId(runId);
-    setActiveTab('run-detail');
-  }, []);
+  const closeOverlays = React.useCallback(() => {
+    setSettingsSection(null);
+    setDaemonLogOpen(false);
+    if (!stopping.current) setStopModalOpen(false);
+  }, [stopping]);
+  const { activeTab, activeRunId, setActiveTab, openRunDetail, goBackTo } = usePlace(closeOverlays);
 
   const openHistoryWithStatus = React.useCallback((statusFilter: string | null, endedSince?: string) => {
     setHistoryInitialStatus(statusFilter);
     setHistoryInitialEndedSince(endedSince ?? null);
     setActiveTab('history');
-  }, []);
+  }, [setActiveTab]);
 
   const openSettings = React.useCallback((section: SettingsSection = 'general') => {
     setSettingsSection(section);
@@ -214,7 +216,7 @@ function useNavigationState() {
   }, []);
 
   return {
-    activeTab, setActiveTab, activeRunId, openRunDetail,
+    activeTab, setActiveTab, activeRunId, openRunDetail, goBackTo,
     historyInitialStatus, historyInitialEndedSince, openHistoryWithStatus,
     settingsSection, openSettings, closeSettings,
     daemonLogOpen, openDaemonLog, closeDaemonLog,
@@ -223,7 +225,8 @@ function useNavigationState() {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const nav = useNavigationState();
+  const serviceBusy = React.useRef(false);
+  const nav = useNavigationState(serviceBusy);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const refreshHandlerRef = React.useRef<(() => void | Promise<void>) | null>(null);
   const isPhone = useIsPhone();
@@ -242,6 +245,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, [setStopModalOpen, openSettings]);
   const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast, nav.openDaemonLog, askAgain);
+  serviceBusy.current = service.serviceActionPending;
   const prefs = useThemeState();
 
   const { refreshRunners, refreshRuns, refreshSecrets, pollGlobal } = data;

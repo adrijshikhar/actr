@@ -32,15 +32,19 @@ export interface DashboardPhoneProps {
 
 const LIST_CARD = 'shrink-0 overflow-hidden p-0 md:p-0';
 
+function runnersCaption(runnerCount: number) {
+  return <>on <RollingCount value={runnerCount} /> {runnerCount === 1 ? 'runner' : 'runners'}</>;
+}
+
 function slotsText({ status, slotSummary, runnerCount, daemonRunning }: DashboardPhoneProps) {
   if (!status) return { head: '--', sub: '--' };
   if (!runnerCount) return { head: '--', sub: 'No runners' };
-  const on = `on ${runnerCount} ${runnerCount === 1 ? 'runner' : 'runners'}`;
+  const on = runnersCaption(runnerCount);
   if (!daemonRunning) return { head: 'Not running', sub: on };
   if (!slotSummary.hasRunners) return { head: '--', sub: on };
   return {
     head: <><RollingCount value={slotSummary.freeSlots} /> free</>,
-    sub: `${on} · ${slotSummary.busyRunners} busy`,
+    sub: <>{on} · <RollingCount value={slotSummary.busyRunners} /> busy</>,
   };
 }
 
@@ -72,7 +76,7 @@ function SlotsCard(props: DashboardPhoneProps) {
         <span className="heading-24 tabular-nums text-gray-1000">{text.head}</span>
         <span className="label-14 tabular-nums text-gray-900">{text.sub}</span>
       </span>
-      <ChevronRight className="-mr-[5px] h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
+      <ChevronRight className="mr-[-5px] h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
     </button>
   );
 }

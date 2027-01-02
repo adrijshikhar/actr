@@ -35,7 +35,7 @@ export function HistoryFiltersBar({
           leadingIcon={<Search className="h-4 w-4" aria-hidden="true" />}
         />
       </div>
-      <div className="w-[180px] flex-shrink-0">
+      <div className="w-[180px] shrink-0">
         <Select aria-label="Status" value={statusFilter} onChange={(e) => onStatusChange(e.target.value)} sizeVariant="small">
           <option value="all">All statuses</option>
           <option value="running">Running</option>
@@ -45,7 +45,7 @@ export function HistoryFiltersBar({
           <option value="interrupted">Interrupted</option>
         </Select>
       </div>
-      <div className="w-[220px] flex-shrink-0">
+      <div className="w-[220px] shrink-0">
         <Select aria-label="Repository" value={repoFilter} onChange={(e) => onRepoChange(e.target.value)} sizeVariant="small">
           <option value="">All repositories</option>
           {repositories.map((repo) => <option key={repo} value={repo}>{repo}</option>)}

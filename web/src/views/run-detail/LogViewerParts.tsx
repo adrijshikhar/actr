@@ -19,7 +19,7 @@ export function renderHighlightedText(text: string, query: string, style?: React
     parts.push(
       <mark
         key={`mark-${idx}`}
-        className="rounded bg-amber-300 text-gray-1000"
+        className="rounded-sm bg-amber-300 text-gray-1000"
       >
         {text.substring(idx, idx + query.length)}
       </mark>
@@ -51,9 +51,9 @@ export function LogSearchBar({
   const matchLabel = query.trim() ? (matchCount > 0 ? `${activeMatchIndex + 1} of ${matchCount}` : 'No matches') : '';
   const button = { variant: 'tertiary', size: isPhone ? 'phone' : 'default' } as const;
   return (
-    <div className="flex h-12 flex-shrink-0 items-center justify-between gap-2 border-b pl-4 pr-2 font-sans">
+    <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b pl-4 pr-2 font-sans">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Search className="h-4 w-4 flex-shrink-0 text-gray-900" aria-hidden="true" />
+        <Search className="h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
         <input
           ref={inputRef}
           type="text"
@@ -68,7 +68,7 @@ export function LogSearchBar({
           className={cn('w-full min-w-0 bg-transparent text-gray-1000 placeholder:text-gray-900', isPhone ? 'copy-16' : 'copy-14')}
         />
       </div>
-      <div className="flex flex-shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         {matchLabel && <span className="label-12 tabular-nums text-gray-900">{matchLabel}</span>}
         <IconButton {...button} label="Previous match" icon={ChevronUp} onClick={onPrev} disabled={matchCount === 0} />
         <IconButton {...button} label="Next match" icon={ChevronDown} onClick={onNext} disabled={matchCount === 0} />
@@ -123,7 +123,7 @@ function PhoneLine({ lineIdx, parsed, searchQuery, isMatch, isCurrentMatch }: Lo
   return (
     <div id={`log-line-${lineIdx}`} className={cn('label-12-mono flex items-start gap-2 px-4 py-0.5', rowTone(isError, isMatch, isCurrentMatch))}>
       {parsed.time && <span className="flex-none tabular-nums text-gray-900">{parsed.time}</span>}
-      <div className={cn('min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]', isError ? 'text-red-900' : 'text-gray-1000')}>
+      <div className={cn('min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere', isError ? 'text-red-900' : 'text-gray-1000')}>
         {parsed.mark === 'check' && <span className="text-green-900">✓ </span>}
         <LineMessage parsed={parsed} searchQuery={searchQuery} />
       </div>

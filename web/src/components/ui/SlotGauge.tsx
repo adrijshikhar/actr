@@ -33,7 +33,7 @@ export function SlotsRing({ used, max, unknown = false, className }: SlotsRingPr
   const transition = { duration: useReducedMotion() ? 0 : 0.3 };
   return (
     <div
-      className={cn('relative h-16 w-16 flex-shrink-0', className)}
+      className={cn('relative h-16 w-16 shrink-0', className)}
       role="img"
       aria-label={isUnknown ? 'Slots unknown' : `${used} of ${max} slots in use`}
     >

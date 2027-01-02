@@ -158,7 +158,7 @@ function DesktopLayout({ b }: { b: Bindings }) {
             <TabsTrigger
               key={id}
               value={id}
-              className="h-9 w-full justify-start gap-3 rounded-md border-b-0 px-3 md:h-9 data-[state=active]:bg-gray-200"
+              className="h-9 w-full justify-start gap-3 rounded-md border-b-0 px-3 hover:bg-gray-100 md:h-9 data-[state=active]:bg-gray-200"
             >
               <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
               <span className="truncate">{label}</span>
@@ -193,10 +193,9 @@ function focusChosenSection(event: Event) {
 
 export function SettingsDialog(props: SettingsDialogProps) {
   const b = resolveDialogBindings(props);
-  if (!b.activeSection) return null;
-
+  // Always here, so that it can fade out: the dialog keeps its last content until it is gone.
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) b.closeSettings(); }}>
+    <Dialog open={b.activeSection !== null} onOpenChange={(open) => { if (!open) b.closeSettings(); }}>
       <DialogContent
         onOpenAutoFocus={focusChosenSection}
         className={cn(
@@ -208,7 +207,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
       >
         <DialogDescription className="sr-only">Configure theme, log times, notifications, daemon service, updates, storage, shortcuts, and help.</DialogDescription>
         <Tabs
-          value={b.activeSection}
+          value={b.activeSection ?? ''}
           onValueChange={(next) => b.openSettings(next as SettingsSection)}
           orientation={b.isPhone ? 'horizontal' : 'vertical'}
           className={cn('flex min-h-0 min-w-0 flex-1', b.isPhone && 'flex-col')}

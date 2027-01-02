@@ -160,7 +160,7 @@ export function DashboardRecentRuns(props: DashboardRecentRunsProps) {
   const runs = props.runs.slice(0, 10);
   const showTools = !props.isUnauthorized && (props.isLoading || props.runsUnknown || runs.length > 0);
   return (
-    <Card className="flex min-h-[200px] flex-1 flex-col overflow-hidden p-0 md:p-0 [contain:size]">
+    <Card className="flex min-h-[200px] flex-1 flex-col overflow-hidden p-0 md:p-0 contain-[size]">
       <CardHead
         className="shrink-0"
         title="Recent runs"

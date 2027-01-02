@@ -27,7 +27,7 @@ export function CardHead({ title, right, className }: CardHeadProps) {
   return (
     <div className={cn('flex h-12 items-center justify-between gap-4 border-b px-4 md:h-14 md:px-6', className)}>
       <h3 className="heading-16 truncate text-gray-1000">{title}</h3>
-      {right && <div className="flex flex-shrink-0 items-center gap-4">{right}</div>}
+      {right && <div className="flex shrink-0 items-center gap-4">{right}</div>}
     </div>
   );
 }
@@ -45,7 +45,7 @@ export function ActionLink({ label, onClick, className }: ActionLinkProps) {
       type="button"
       onClick={onClick}
       className={cn(
-        'label-14 hit-44 inline-flex cursor-pointer items-center gap-1 rounded font-medium text-blue-900 hover:underline',
+        'label-14 hit-44 inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-blue-900 hover:underline',
         className
       )}
     >
@@ -104,7 +104,7 @@ function MetricCardHeader({ title, infoTooltip, link, icon }: Pick<MetricCardPro
           </Tooltip>
         )}
       </div>
-      <div className="flex flex-shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         {link && <ActionLink label={link.label} onClick={link.onClick} />}
         {!link && icon && <span className="text-gray-900">{icon}</span>}
       </div>
@@ -170,46 +170,6 @@ export function MetricCard({
         </div>
       ) : (
         children ?? <MetricCardBody phone={size === 'phone'} {...bodyProps} />
-      )}
-    </Card>
-  );
-}
-
-export interface ChartCardProps {
-  title: string;
-  icon?: React.ReactNode;
-  headerRight?: React.ReactNode;
-  subtitle?: React.ReactNode;
-  empty?: boolean;
-  emptyText?: string;
-  children?: React.ReactNode;
-  className?: string;
-}
-
-export function ChartCard({
-  title,
-  icon,
-  headerRight,
-  subtitle,
-  empty = false,
-  emptyText = 'Measured while a job runs',
-  children,
-  className,
-}: ChartCardProps) {
-  return (
-    <Card className={cn('flex flex-col gap-3', className)}>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {icon && <span className="flex-shrink-0 text-gray-900">{icon}</span>}
-          <h3 className="heading-14 truncate text-gray-1000">{title}</h3>
-        </div>
-        {headerRight && <div className="flex flex-shrink-0 items-center gap-3">{headerRight}</div>}
-      </div>
-      {subtitle && <div className="label-12 text-gray-900">{subtitle}</div>}
-      {empty ? (
-        <div className="copy-14 flex min-h-[214px] items-center justify-center text-gray-900">{emptyText}</div>
-      ) : (
-        children
       )}
     </Card>
   );

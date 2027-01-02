@@ -1,5 +1,5 @@
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ChartTooltipBox } from '@/components/charts/VitalsAreaChart';
+import { ChartTooltipBox } from '@/components/charts/ChartTooltipBox';
 import type { Axis } from './vitalsScale';
 
 export interface VitalsPoint {
@@ -108,7 +108,7 @@ export function VitalsPlot({ points, series, axis, phone }: VitalsPlotProps) {
           height={24}
         />
         <YAxis {...yAxisProps(axis, phone)} />
-        <Tooltip content={<PointTooltip series={series} />} />
+        <Tooltip content={<PointTooltip series={series} />} isAnimationActive={false} />
         {series.map((s) =>
           s.fill ? (
             <Area key={s.key} {...LINE_PROPS} dataKey={s.key} stroke={s.color} fill={s.fill} fillOpacity={1} />

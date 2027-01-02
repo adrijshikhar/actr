@@ -65,7 +65,7 @@ export function RunnersView(props: RunnersViewProps) {
   if (phone && context?.activeTab === 'runner-log') {
     return (
       <PhoneRunnerLog runners={view.names} timeMode={timeMode} refreshRef={view.refreshLogRef}
-        onBack={() => context.setActiveTab('runners')} onReload={view.refresh} />
+        onBack={() => context.goBackTo('runners')} onReload={view.refresh} />
     );
   }
   const cards = <RunnerCards runners={runners} loading={loading} stopped={stopped} phone={phone} />;

@@ -26,12 +26,12 @@ export function Drawer({ open, onOpenChange, title, footer, children, className 
           className
         )}
       >
-        <div className="flex h-[60px] flex-shrink-0 items-center justify-between gap-2 pl-4 pr-1">
+        <div className="flex h-[60px] shrink-0 items-center justify-between gap-2 pl-4 pr-1">
           <DialogTitle className="truncate">{title}</DialogTitle>
           <AnimateIcon animateOnHover asChild>
           <DialogClose
             aria-label="Close"
-            className="inline-flex h-11 w-11 flex-shrink-0 cursor-pointer items-center justify-center rounded-lg text-gray-1000"
+            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-gray-1000"
           >
             <X size={20} strokeWidth={1.8} aria-hidden="true" />
           </DialogClose>
@@ -46,7 +46,7 @@ export function Drawer({ open, onOpenChange, title, footer, children, className 
           {children}
         </div>
         {footer && (
-          <div className="flex flex-shrink-0 gap-3 border-t bg-background-200 px-4 pb-[calc(16px+env(safe-area-inset-bottom))] pt-3 [&>*:last-child]:flex-[2] [&>*]:flex-1">
+          <div className="flex shrink-0 gap-3 border-t bg-background-200 px-4 pb-[calc(16px+env(safe-area-inset-bottom))] pt-3 [&>*:last-child]:flex-2 *:flex-1">
             {footer}
           </div>
         )}

@@ -5,6 +5,7 @@ import { Settings } from '@/components/animate-ui/icons/settings';
 import { ActrLogo } from '@/components/ui/ActrLogo';
 import type { ButtonIcon } from '@/components/ui/button';
 import { Dot, Skeleton } from '@/components/ui/controls';
+import { RollingCount } from '@/components/ui/rolling-count';
 import { Highlight, HighlightItem } from '@/components/ui/motion';
 import { useAppContext } from '@/context/AppContext';
 import { formatAppVersion } from '@/lib/format';
@@ -29,8 +30,8 @@ function NavButton({ icon: Icon, label, active = false, mark, onClick }: NavButt
         onClick={onClick}
         className={cn(
           // relative z-[1]: above the gliding fill of the active item.
-          'relative z-[1] flex h-10 w-full shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 text-left',
-          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700',
+          'relative z-1 flex h-10 w-full shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 text-left',
+          'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700',
           active ? 'text-gray-1000' : 'text-gray-900 hover:bg-gray-100'
         )}
       >
@@ -68,7 +69,7 @@ function SidebarNav() {
   const section = activeSection(activeTab);
   const marks: Partial<Record<string, React.ReactNode>> = {
     runners: showMarks && status && (
-      <span className="label-12 tabular-nums text-gray-900">{runners.length || status.total_runners || 0}</span>
+      <span className="label-12 tabular-nums text-gray-900"><RollingCount value={runners.length || status.total_runners || 0} /></span>
     ),
     history: jobsRunning && <DotMark label={`${activeJobs} active`} />,
   };

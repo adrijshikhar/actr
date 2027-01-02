@@ -21,7 +21,7 @@ function SecretRow({ secret, onDeleteClick }: { secret: SecretMetadata } & Pick<
     <TableRow className="h-[52px]">
       <TableCell className="max-w-0">
         <div className="flex min-w-0 items-center gap-2" title={secret.key}>
-          <KeyRound className="h-4 w-4 flex-shrink-0 text-gray-900" aria-hidden="true" />
+          <KeyRound className="h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
           <span className="label-13-mono truncate">{secret.key}</span>
         </div>
       </TableCell>

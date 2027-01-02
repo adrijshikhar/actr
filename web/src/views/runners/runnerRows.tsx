@@ -51,7 +51,7 @@ export function phoneRunnerRow(event: RunnerEvent, timeMode: LogTimeMode, dated:
           <span className="label-12 ml-auto shrink-0 tabular-nums text-gray-900" title={lastSeen(event, timeMode)}>{event.count} times</span>
         )}
       </div>
-      <p className={cn('copy-14 break-words', level.textColor)}>{event.message}</p>
+      <p className={cn('copy-14 wrap-break-word', level.textColor)}>{event.message}</p>
     </div>
   );
 }

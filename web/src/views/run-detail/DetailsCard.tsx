@@ -7,7 +7,7 @@ import { runRepo } from './runText';
 function Row({ label, value, mono, title }: { label: string; value: string; mono?: boolean; title?: string }) {
   return (
     <div className="flex h-8 items-center justify-between gap-4">
-      <span className="label-13 flex-shrink-0 text-gray-900">{label}</span>
+      <span className="label-13 shrink-0 text-gray-900">{label}</span>
       <span className={cn('truncate tabular-nums text-gray-1000', mono ? 'label-13-mono' : 'label-13')} title={title ?? value}>{value}</span>
     </div>
   );

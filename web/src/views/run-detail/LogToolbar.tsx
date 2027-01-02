@@ -39,7 +39,7 @@ export interface LogToolbarProps extends LogToolsProps {
 /** Desktop head of the log card. */
 export function LogToolbar({ lineCount, title, isStreaming, isFullscreen, onReload, onToggleFullscreen, ...tools }: LogToolbarProps) {
   return (
-    <div className="flex h-12 flex-shrink-0 select-none items-center justify-between gap-4 border-b px-4 font-sans">
+    <div className="flex h-12 shrink-0 select-none items-center justify-between gap-4 border-b px-4 font-sans">
       <div className="flex min-w-0 items-center gap-4">
         {isStreaming && <LiveMark className="label-13" />}
         {title && <span className="label-14 truncate font-medium text-gray-1000" title={title}>{title}</span>}

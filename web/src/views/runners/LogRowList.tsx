@@ -23,9 +23,17 @@ interface RowListProps<E extends LogEntry> {
   endNotice?: string;
 }
 
+/** Entries that have faded in, for every list that shows them (card and full screen). Dropped entries leave by themselves. */
+const faded = new WeakSet<LogEntry>();
+
 function Row<E extends LogEntry>({ entry, state, renderRow }: { entry: E } & Omit<RowListProps<E>, 'endNotice'>) {
+  // Decided at the first mount, so a later line does not change the element and a row that scrolls back in stays still.
+  const [fade] = React.useState(() => state.fresh.includes(entry.id) && !faded.has(entry));
+  React.useEffect(() => {
+    if (fade) faded.add(entry);
+  }, [fade, entry]);
   const row = renderRow(entry);
-  return state.fresh.includes(entry.id) ? <RowFade>{row}</RowFade> : row;
+  return fade ? <RowFade>{row}</RowFade> : row;
 }
 
 function EndNotice({ children }: { children?: string }) {

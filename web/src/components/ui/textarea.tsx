@@ -99,7 +99,7 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
               aria-hidden="true"
               data-testid="textarea-masked-mirror"
               className={cn(
-                'pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-[9px] pr-14 font-mono text-gray-1000 md:pr-9',
+                'pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap wrap-break-word px-3 py-[9px] pr-14 font-mono text-gray-1000 md:pr-9',
                 isLargeField(sizeVariant) ? 'copy-16' : 'copy-14'
               )}
             >

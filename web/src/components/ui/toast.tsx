@@ -24,7 +24,7 @@ const ToastViewport = React.forwardRef<
   <ToastPrimitives.Viewport
     ref={ref}
     className={cn(
-      'fixed z-[60] flex flex-col gap-3 outline-none',
+      'fixed z-60 flex flex-col gap-3 outline-hidden',
       'bottom-[calc(var(--bottom-bar,0px)+16px)] left-4 right-4 md:bottom-14 md:left-auto md:right-6 md:w-[420px]',
       className
     )}
@@ -44,7 +44,7 @@ const KIND_ICON: Record<ToastKind, { icon: React.ElementType; className: string 
 function ToastKindIcon({ kind }: { kind: ToastKind }) {
   const { icon: Icon, className } = KIND_ICON[kind];
   const spin = kind === 'progress' ? { animate: true, loop: true } : {};
-  return <Icon {...spin} className={cn('mt-0.5 h-4 w-4 flex-shrink-0', className)} aria-hidden="true" />;
+  return <Icon {...spin} className={cn('mt-0.5 h-4 w-4 shrink-0', className)} aria-hidden="true" />;
 }
 
 function usePauseableDismiss(id: string, kind: ToastKind, paused: boolean, onDismiss: (id: string) => void) {
@@ -97,7 +97,7 @@ function ToastActions({ item, onDismiss }: { item: ToastItem; onDismiss: (id: st
         <button
           type="button"
           onClick={() => run(link)}
-          className="label-14 hit-44 inline-flex cursor-pointer items-center gap-1 rounded font-medium text-blue-900 hover:underline"
+          className="label-14 hit-44 inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-blue-900 hover:underline"
         >
           <span>{link.label}</span>
           {link.arrow && <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />}
@@ -161,7 +161,7 @@ export function ToastCard({ item, onDismiss, cardRef }: ToastCardProps) {
         <AnimateIcon animateOnHover asChild>
         <ToastPrimitives.Close
           aria-label="Dismiss notification"
-          className="hit-44 -my-0.5 inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded text-gray-900 hover:bg-gray-100 hover:text-gray-1000"
+          className="hit-44 -my-0.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-gray-900 hover:bg-gray-100 hover:text-gray-1000"
         >
           <X size={16} strokeWidth={1.5} aria-hidden="true" />
         </ToastPrimitives.Close>

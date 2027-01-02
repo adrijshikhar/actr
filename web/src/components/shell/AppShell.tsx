@@ -37,7 +37,7 @@ function useHelpShortcut(openSettings: (section?: 'help') => void) {
 const PHONE_BOTTOM_BAR = 'calc(57px + env(safe-area-inset-bottom))';
 
 export function AppShell({ children, slots }: AppShellProps) {
-  const { openSettings, visibleToasts, dismissToast, daemonLogOpen, isPhone, activeTab } = useAppContext();
+  const { openSettings, visibleToasts, dismissToast, isPhone, activeTab } = useAppContext();
   useHelpShortcut(openSettings);
   // The runner log is the same view as Runners: a new key there would remount it.
   const page = activeTab === 'runner-log' ? 'runners' : activeTab;
@@ -59,7 +59,7 @@ export function AppShell({ children, slots }: AppShellProps) {
             </div>
             {slots?.renderSettingsDialog?.()}
             {slots?.renderStopDialog?.()}
-            {daemonLogOpen && slots?.renderDaemonLog?.()}
+            {slots?.renderDaemonLog?.()}
             {slots?.renderToastViewport ? (
               slots.renderToastViewport()
             ) : (

@@ -266,7 +266,7 @@ export function LogViewer({
   const tools = { isSearchOpen: c.isSearchOpen, copied: c.copied, canCopy: logs.length > 0, onToggleSearch: toggleSearch, onCopy: () => void handleCopy() };
 
   return (
-    <div ref={c.panelRef} role="region" aria-label="Run log output" tabIndex={-1} className={cn('flex select-text flex-col overflow-hidden bg-background-100 focus:outline-none', !isPhone && 'rounded-md border', c.isFullscreen ? 'fixed inset-0 z-50 h-screen w-screen rounded-none border-0' : 'min-h-0 flex-1', className)}>
+    <div ref={c.panelRef} role="region" aria-label="Run log output" tabIndex={-1} className={cn('flex select-text flex-col overflow-hidden bg-background-100 focus:outline-hidden', !isPhone && 'rounded-md border', c.isFullscreen ? 'fixed inset-0 z-50 h-screen w-screen rounded-none border-0' : 'min-h-0 flex-1', className)}>
       {!isPhone && (
         <LogToolbar {...tools} lineCount={c.parsedLines.length} title={title} isStreaming={isStreaming} onReload={onReload}
           isFullscreen={c.isFullscreen} onToggleFullscreen={() => c.setIsFullscreen((p) => !p)} />

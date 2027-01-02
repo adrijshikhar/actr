@@ -44,11 +44,15 @@ function icon(Icon: typeof Power) {
   return <Icon className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />;
 }
 
+function runnersCaption(runnerCount: number) {
+  return <>on <RollingCount value={runnerCount} /> {runnerCount === 1 ? 'runner' : 'runners'}</>;
+}
+
 function slotsBody(props: DashboardMetricGridProps): Partial<MetricCardProps> {
   const { status, slotSummary, runnerCount, daemonRunning, onOpenRunners } = props;
   if (!status) return { figure: '--' };
   if (!runnerCount) return { figure: '--', caption: 'No runners' };
-  const caption = `on ${runnerCount} ${runnerCount === 1 ? 'runner' : 'runners'}`;
+  const caption = runnersCaption(runnerCount);
   const footLink = { label: 'Runners', onClick: onOpenRunners };
   if (!daemonRunning) return { figure: '--', caption, footLeft: 'No jobs run', footLink };
   if (!slotSummary.hasRunners) return { figure: '--', caption, footLink };
@@ -56,7 +60,7 @@ function slotsBody(props: DashboardMetricGridProps): Partial<MetricCardProps> {
     figure: <RollingCount value={slotSummary.freeSlots} />,
     unit: 'free',
     caption,
-    footLeft: `${slotSummary.busyRunners} busy · ${slotSummary.idleRunners} idle`,
+    footLeft: <><RollingCount value={slotSummary.busyRunners} /> busy · <RollingCount value={slotSummary.idleRunners} /> idle</>,
     footLink,
   };
 }

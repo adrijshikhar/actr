@@ -11,12 +11,28 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
-/** Status comes preset when the Dashboard opens History. */
+interface StatusFilter {
+  status: string;
+  endedSince?: string;
+}
+
+/** The filter kept in this history entry; an older version of the page may have left another shape. */
+function savedFilter(): StatusFilter | undefined {
+  const saved = window.history.state?.historyFilter;
+  const known = typeof saved?.status === 'string' && (saved.endedSince === undefined || typeof saved.endedSince === 'string');
+  return known ? saved : undefined;
+}
+
+/** Status comes preset when the Dashboard opens History, and stays through back. */
 function useStatusFilter(ctx: AppContextValue | null, onPreset: () => void) {
   const pendingStatus = ctx?.historyInitialStatus;
   const pendingEndedSince = ctx?.historyInitialEndedSince ?? undefined;
   const openHistoryWithStatus = ctx?.openHistoryWithStatus;
-  const [filter, setFilter] = React.useState({ status: pendingStatus || 'all', endedSince: pendingEndedSince });
+  const [filter, setFilter] = React.useState<StatusFilter>(() =>
+    (pendingStatus ? { status: pendingStatus, endedSince: pendingEndedSince } : savedFilter() ?? { status: 'all' }));
+  React.useEffect(() => {
+    window.history.replaceState({ ...window.history.state, historyFilter: filter }, '');
+  }, [filter]);
   React.useEffect(() => {
     if (!pendingStatus) return;
     onPreset();

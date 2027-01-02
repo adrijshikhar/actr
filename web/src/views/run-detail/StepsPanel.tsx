@@ -41,13 +41,13 @@ function StepRow({ icon, status, name, duration, selected, isPhone, oomKilled, o
       {icon}
       {status && <span className="sr-only">{getStatusMeta(status).accessibleLabel}</span>}
       <span className={cn('min-w-0 flex-1 truncate text-gray-1000', isPhone ? 'label-16 font-medium' : 'label-14')} title={name}>{name}</span>
-      {oomKilled && <span className="label-12 flex-shrink-0 text-red-900">OOM killed</span>}
-      {duration && <span className={cn('flex-shrink-0 tabular-nums text-gray-900', isPhone ? 'label-14' : 'label-13')}>{duration}</span>}
+      {oomKilled && <span className="label-12 shrink-0 text-red-900">OOM killed</span>}
+      {duration && <span className={cn('shrink-0 tabular-nums text-gray-900', isPhone ? 'label-14' : 'label-13')}>{duration}</span>}
     </button>
   );
 }
 
-const ALL_ICON = <Layers className="h-4 w-4 flex-shrink-0 text-gray-900" strokeWidth={1.5} aria-hidden="true" />;
+const ALL_ICON = <Layers className="h-4 w-4 shrink-0 text-gray-900" strokeWidth={1.5} aria-hidden="true" />;
 
 function StepRows({ steps, selectedStepId, onSelectStep, isPhone, total }: StepsProps & { isPhone: boolean; total?: string }) {
   return (
@@ -90,7 +90,7 @@ export function StepBar({ run, steps, selectedStepId, onSelectStep }: StepsProps
         {chosen && <span className="sr-only">{getStatusMeta(stepStatus(chosen)).accessibleLabel}</span>}
         <span className="label-14 min-w-0 flex-1 truncate font-medium text-gray-1000">{chosen ? stepName(chosen, index) : 'All steps'}</span>
         <span className="label-14 tabular-nums text-gray-900">{chosen ? stepDuration(chosen) : total}</span>
-        <ChevronDown className="h-4 w-4 flex-shrink-0 text-gray-900" aria-hidden="true" />
+        <ChevronDown className="h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
       </button>
       <Drawer open={open} onOpenChange={setOpen} title="Steps">
         <div className="-mx-4 -mb-3 flex flex-col">

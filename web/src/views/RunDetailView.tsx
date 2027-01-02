@@ -64,7 +64,7 @@ type RunScreen = ReturnType<typeof useRunScreen>;
 
 function PhoneRun({ screen: { detail, logs, metrics }, tab, onTab }: { screen: RunScreen; tab: RunTab; onTab: (tab: RunTab) => void }) {
   return (
-    <Tabs value={tab} onValueChange={(v) => onTab(v as RunTab)} className="flex min-h-[480px] flex-1 flex-col [contain:size]">
+    <Tabs value={tab} onValueChange={(v) => onTab(v as RunTab)} className="flex min-h-[480px] flex-1 flex-col contain-[size]">
       <PhoneRunHead run={detail.run} steps={detail.steps} isLive={detail.isStreamOpen} />
       <RunTabs />
       <TabsContent value="logs" className={PANEL}>
@@ -83,7 +83,7 @@ function DesktopRun({ runId, screen: { detail, logs, metrics }, tab, onTab }: {
   return (
     <Tabs value={tab} onValueChange={(v) => onTab(v as RunTab)} className="flex flex-1 flex-col gap-4">
       <RunTabs />
-      <div className="flex min-h-[640px] flex-1 flex-col gap-4 [contain:size] lg:min-h-[420px] lg:flex-row">
+      <div className="flex min-h-[640px] flex-1 flex-col gap-4 contain-[size] lg:min-h-[420px] lg:flex-row">
         <div className="flex flex-none flex-col gap-4 lg:min-h-0 lg:w-[312px]">
           <DetailsCard runId={runId} run={detail.run} />
           <StepsPanel steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} />

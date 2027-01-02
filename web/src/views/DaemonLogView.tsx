@@ -6,12 +6,12 @@ import { PhoneDaemonLog } from './daemon-log/PhoneDaemonLog';
 
 /** Full screen over everything. A dialog, so that it stacks over Settings, Esc closes it first and focus returns. */
 export function DaemonLogView() {
-  const { closeDaemonLog, isPhone } = useAppContext();
+  const { closeDaemonLog, daemonLogOpen, isPhone } = useAppContext();
   const titleId = React.useId();
   const content = React.useRef<HTMLDivElement>(null);
   const Body = isPhone ? PhoneDaemonLog : DesktopDaemonLog;
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) closeDaemonLog(); }}>
+    <Dialog open={daemonLogOpen} onOpenChange={(open) => { if (!open) closeDaemonLog(); }}>
       <DialogContent ref={content} aria-labelledby={titleId} aria-describedby={undefined}
         // On the phone a focused search field would open the keyboard.
         onOpenAutoFocus={isPhone ? (event) => { event.preventDefault(); content.current?.focus(); } : undefined}

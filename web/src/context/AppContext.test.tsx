@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StopDaemonDialog } from '@/components/dialogs/StopDaemonDialog';
@@ -179,6 +179,40 @@ it('reports a pending Stop failure if its confirmation dialog closes', async () 
     rerender(app(false));
     failStop();
     expect(await screen.findByText('Stop request failed')).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps the stop dialog open on browser back only while the daemon stops', async () => {
+  let failStop = () => {};
+  const stop = new Promise<Response>((resolve) => {
+    failStop = () => { void jsonRes({ error: 'Stop request failed' }, 500).then(resolve); };
+  });
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url === '/api/service/stop') return stop;
+    if (url === '/api/service') return jsonRes({ status: 'running' });
+    if (url === '/api/status') return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 1, total_runners: 1 });
+    return url.startsWith('/api/runs') ? jsonRes({ runs: [], total: 0 }) : jsonRes([]);
+  }));
+  const Ask = () => {
+    const { setStopModalOpen } = useAppContext();
+    return <button type="button" onClick={() => setStopModalOpen(true)}>ask</button>;
+  };
+  const browserBack = () => act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+  try {
+    const user = userEvent.setup();
+    render(<AppProvider><AppShell slots={{ renderStopDialog: () => <StopDaemonDialog /> }}><Ask /></AppShell></AppProvider>);
+    await screen.findByText('Daemon running');
+    await user.click(screen.getByRole('button', { name: 'ask' }));
+    await user.click(screen.getByRole('button', { name: /^Stop daemon$/ }));
+    browserBack();
+    expect(screen.getByRole('dialog', { name: 'Stop the daemon?' })).toBeInTheDocument();
+    failStop();
+    expect(await screen.findByText('Stop request failed')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Stop daemon$/ })).toBeEnabled());
+    browserBack();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   } finally {
     vi.unstubAllGlobals();
   }

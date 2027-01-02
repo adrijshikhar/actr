@@ -24,19 +24,19 @@ function ListRowContent({ icon, name, sub, right, rightSub, mono, chevron }: Lis
   return (
     <>
       {icon && (
-        <span className={cn('flex h-5 w-4 flex-shrink-0 items-center text-gray-900', sub && 'mt-3 self-start')}>{icon}</span>
+        <span className={cn('flex h-5 w-4 shrink-0 items-center text-gray-900', sub && 'mt-3 self-start')}>{icon}</span>
       )}
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className={cn('truncate font-medium text-gray-1000', mono ? 'label-14-mono' : 'label-16')}>{name}</span>
         {sub && <span className="label-14 truncate text-gray-900">{sub}</span>}
       </span>
       {right && (
-        <span className="label-14 flex flex-shrink-0 flex-col items-end gap-1 tabular-nums">
+        <span className="label-14 flex shrink-0 flex-col items-end gap-1 tabular-nums">
           <span className="text-gray-1000">{right}</span>
           {rightSub && <span className="text-gray-900">{rightSub}</span>}
         </span>
       )}
-      {chevron && <ChevronRight size={16} strokeWidth={1.5} className="-mr-[5px] flex-shrink-0 text-gray-900" aria-hidden="true" />}
+      {chevron && <ChevronRight size={16} strokeWidth={1.5} className="mr-[-5px] shrink-0 text-gray-900" aria-hidden="true" />}
     </>
   );
 }
@@ -71,7 +71,7 @@ export function Chip({ children, onRemove }: { children: string; onRemove: () =>
       type="button"
       onClick={onRemove}
       aria-label={`Remove filter ${children}`}
-      className="label-13 hit-44 inline-flex h-8 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl bg-gray-200 pl-3 pr-2.5 font-medium text-gray-1000"
+      className="label-13 hit-44 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl bg-gray-200 pl-3 pr-2.5 font-medium text-gray-1000"
     >
       <span>{children}</span>
       <X size={16} strokeWidth={1.5} aria-hidden="true" />
