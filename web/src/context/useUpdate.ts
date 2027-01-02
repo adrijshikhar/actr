@@ -8,6 +8,7 @@ import {
   type UpdatePolicy,
   type UpdateStatus,
 } from '@/lib/settings-api';
+import { isUnauthorizedError } from '@/lib/api';
 import { storageKey } from '@/lib/server';
 import type { ToastItemInput } from '@/lib/toast-queue';
 
@@ -81,14 +82,14 @@ function useUpdateStatus(held?: React.RefObject<boolean>) {
       const next = await fetchUpdate(limit.signal);
       if (!isStatus(next)) throw new Error('no update status');
       if (asked === generation.current) apply(next);
-    } catch {
-      // Expected while the server restarts; the Updates section shows it otherwise.
-      if (asked === generation.current) setFailed(true);
+    } catch (error) {
+      // Expected while the server restarts, or a held 401; the Updates section shows it otherwise.
+      if (asked === generation.current && !(held?.current && isUnauthorizedError(error))) setFailed(true);
     } finally {
       clearTimeout(timer);
       busy.current = false;
     }
-  }, [apply]);
+  }, [apply, held]);
 
   return { update, setUpdate, failed, answers, running, load, replace };
 }

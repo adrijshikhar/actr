@@ -58,6 +58,8 @@ export function ServerNotes() {
   }, [serverProblem, reload, reloadUpdate]);
 
   const tryAgain = () => void refreshAll();
+  // Without its entry in the list there is nothing to edit.
+  const listed = servers.saved.some((s) => s.name === servers.chosen);
 
   switch (serverProblem) {
     case 'no_answer':
@@ -69,7 +71,14 @@ export function ServerNotes() {
     case 'wrong_key':
       return (
         <>
-          <ActionNote tone="red" filled title={`${name} does not accept the saved key`} label="Edit server" allowed={admin} onClick={() => setEditing(true)}>
+          <ActionNote
+            tone="red"
+            filled
+            title={`${name} does not accept the saved key`}
+            label={listed ? 'Edit server' : 'Try again'}
+            allowed={!listed || admin}
+            onClick={listed ? () => setEditing(true) : () => { void reload(); tryAgain(); }}
+          >
             Change it in Settings {'>'} Servers.
           </ActionNote>
           <EditServerDialog name={editing ? servers.chosen : null} isPhone={isPhone} onClose={() => setEditing(false)} />

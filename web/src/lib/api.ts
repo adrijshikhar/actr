@@ -94,7 +94,13 @@ export async function requestLocal<T>(endpoint: string, options?: RequestInit): 
     throw new ApiError(res.status, errMsg, code);
   }
 
-  return res.json() as Promise<T>;
+  try {
+    return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    // An answer that breaks off is no answer: the request may have done its work.
+    throw new NetworkError();
+  }
 }
 
 export interface StatusResponse {

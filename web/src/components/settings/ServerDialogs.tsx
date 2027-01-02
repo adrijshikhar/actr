@@ -93,7 +93,7 @@ function Unencrypted() {
 const plain = (address: string) => address.trim() !== '' && !/^https:\/\//i.test(address.trim());
 
 const LostKey = ({ where }: { where: string }) => (
-  <>Lost it? Run <code className="label-13-mono">actr keys rotate main</code> {where}</>
+  <>Lost it? Run <code className="label-13-mono">actr keys list</code>, then <code className="label-13-mono">actr keys rotate &lt;name&gt;</code> {where}</>
 );
 
 function KeyField({ help, error, isPhone, ...props }: InputProps & { label: string; help: React.ReactNode; isPhone: boolean }) {
@@ -128,24 +128,37 @@ function Actions({ form, label, pendingLabel, disabled, pending, isPhone, onCanc
   );
 }
 
-export function AddServerDialog({ open, isPhone, onOpenChange }: { open: boolean; isPhone: boolean; onOpenChange: (open: boolean) => void }) {
+/** Counts the openings, so that each one mounts a fresh form while the dialog can still fade out. */
+function useOpening(open: boolean): number {
+  const [last, setLast] = React.useState({ open, count: 0 });
+  if (last.open !== open) setLast({ open, count: open ? last.count + 1 : last.count });
+  return last.count;
+}
+
+interface AddServerDialogProps {
+  open: boolean;
+  isPhone: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export function AddServerDialog(props: AddServerDialogProps) {
+  return <AddServerForm key={useOpening(props.open)} {...props} />;
+}
+
+function AddServerForm({ open, isPhone, onOpenChange }: AddServerDialogProps) {
   const [address, setAddress] = React.useState('');
   const [key, setKey] = React.useState('');
   const [name, setName] = React.useState('');
   const [askName, setAskName] = React.useState(false);
-  const { pending, errors, setErrors, run, reset } = useRequest();
-
-  // Also on close, so that the key does not stay in memory.
-  React.useEffect(() => {
-    setAddress('');
-    setKey('');
-    setName('');
-    setAskName(false);
-    reset();
-  }, [open, reset]);
+  const { pending, errors, setErrors, run } = useRequest();
 
   const incomplete = !address.trim() || !key.trim() || (askName && !name.trim());
-  const close = () => { if (!pending) onOpenChange(false); };
+  // The key is dropped here, so that it does not stay in memory.
+  const close = () => {
+    if (pending) return;
+    setKey('');
+    onOpenChange(false);
+  };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (incomplete) return;
@@ -216,9 +229,9 @@ export function AddServerDialog({ open, isPhone, onOpenChange }: { open: boolean
 
 /** The name stays while the dialog fades out. */
 function useLast<T>(value: T | null | undefined): T | undefined {
-  const last = React.useRef(value ?? undefined);
-  if (value != null) last.current = value;
-  return last.current;
+  const [last, setLast] = React.useState(value ?? undefined);
+  if (value != null && value !== last) setLast(value);
+  return value ?? last;
 }
 
 export function RemoveServerDialog({ name, isPhone, onClose, onRemoved }: {
@@ -274,48 +287,46 @@ export interface EditServerDialogProps {
 }
 
 /** A change to the chosen server loads the page again. */
-export function EditServerDialog({ name, isPhone, onClose, onChanged, saved }: EditServerDialogProps) {
+export function EditServerDialog(props: EditServerDialogProps) {
   const app = useOptionalAppContext();
-  const found = (saved ?? app?.servers?.saved)?.find((s) => s.name === name);
-  const server = useLast(found);
-  const [newName, setName] = React.useState('');
-  const [address, setAddress] = React.useState('');
+  const server = useLast((props.saved ?? app?.servers?.saved)?.find((s) => s.name === props.name));
+  const opening = useOpening(props.name !== null);
+  return server ? <EditServerForm key={opening} server={server} {...props} /> : null;
+}
+
+/** A reload of the list keeps what was typed. */
+function EditServerForm({ server, name, isPhone, onClose, onChanged }: EditServerDialogProps & { server: SavedServer }) {
+  const [newName, setName] = React.useState(server.name);
+  const [address, setAddress] = React.useState(server.address);
   const [key, setKey] = React.useState('');
   const [removing, setRemoving] = React.useState(false);
-  const { pending, errors, setErrors, run, reset } = useRequest();
-  const loaded = found !== undefined;
+  const { pending, errors, setErrors, run } = useRequest();
 
-  // Fills the fields when it opens, and drops the typed key when it closes. A reload of the list keeps what was typed.
-  React.useEffect(() => {
-    // Not when it closes: the fields stay while the dialog fades out.
-    if (found) {
-      setName(found.name);
-      setAddress(found.address);
-    }
-    setKey('');
-    setRemoving(false);
-    reset();
-  }, [name, loaded, reset]);
-
-  const moved = address.trim() !== (server?.address ?? '');
+  const moved = address.trim() !== server.address;
   const incomplete = !newName.trim() || !address.trim() || (moved && !key.trim());
-  const close = () => { if (!pending) onClose(); };
+  // The key is dropped here, so that it does not stay in memory.
+  const done = () => {
+    setKey('');
+    onClose();
+  };
+  const close = () => { if (!pending) done(); };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (incomplete || !server) return;
+    if (incomplete) return;
     const changes = {
       ...(newName.trim() !== server.name ? { name: newName.trim() } : {}),
-      ...(moved ? { address: address.trim() } : {}),
+      // A new key goes with the address that is shown: the saved one may have changed meanwhile.
+      ...(moved || key.trim() ? { address: address.trim() } : {}),
       ...(key.trim() ? { key: key.trim() } : {}),
     };
-    if (Object.keys(changes).length === 0) return onClose();
+    if (Object.keys(changes).length === 0) return done();
     void run(async () => {
       const next = await updateServer(server.name, changes);
       if (server.name === chosenServer()) {
         window.location.assign(serverHref(next.name));
         return 'leaving';
       }
-      onClose();
+      done();
       onChanged?.(server.name, next);
     });
   };
@@ -368,7 +379,7 @@ export function EditServerDialog({ name, isPhone, onClose, onChanged, saved }: E
         name={removing && name !== null ? name : null}
         isPhone={isPhone}
         onClose={() => setRemoving(false)}
-        onRemoved={(removed) => { onClose(); onChanged?.(removed, null); }}
+        onRemoved={(removed) => { done(); onChanged?.(removed, null); }}
       />
     </ResponsiveDialog>
   );

@@ -93,10 +93,23 @@ describe('server problems', () => {
     expect(screen.queryByText(/Failed to communicate/)).not.toBeInTheDocument();
   });
 
-  it('lets an observer of this machine not edit the server', async () => {
-    setup('?server=lab', { broken: () => failure(502, 'wrong_key'), role: 'observer' });
+  it('offers an observer of this machine no editing', async () => {
+    setup('?server=lab', { broken: () => failure(403, 'role'), role: 'observer' });
     render(<App />);
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Edit server' })).toHaveAttribute('aria-disabled', 'true'));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/servers\/lab\/api\/status/), expect.anything()));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByRole('button', { name: 'Edit server' })).not.toBeInTheDocument();
+  });
+
+  it('offers Try again while the chosen server is not in the loaded list', async () => {
+    const world: World = { broken: () => failure(502, 'wrong_key'), saved: [] };
+    setup('?server=lab', world);
+    render(<App />);
+    expect(await note('lab does not accept the saved key')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit server' })).not.toBeInTheDocument();
+    world.saved!.push('lab');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Edit server' })).toBeInTheDocument();
   });
 
   it('shows the saved key note with Edit server and no login page', async () => {
@@ -226,6 +239,7 @@ describe('where to run a command', () => {
     await openSettings('Help');
     expect(screen.getByText('For a second repository, see Documentation. Run this on lab, in the folder of the repository:')).toBeInTheDocument();
     expect(screen.getAllByText('Run this on lab:')).toHaveLength(2);
+    expect(screen.getByText('Check lab')).toBeInTheDocument();
   });
 
   it('names the server in the stopped note', async () => {

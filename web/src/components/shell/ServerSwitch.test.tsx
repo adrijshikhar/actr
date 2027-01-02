@@ -3,6 +3,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProvider, useAppContext } from '@/context/AppContext';
+import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import { AppShell } from './AppShell';
 import { useTopBar } from './TopBarSlots';
 
@@ -121,6 +122,44 @@ describe('ServerSwitch', () => {
     expect(menu).toHaveTextContent('This dashboard');
   });
 
+  it.each([
+    ['a rejected key', () => json({ error: 'no', code: 'wrong_key' }, 502), 'Wrong key'],
+    ['an old server', () => json({ error: 'api endpoint not found' }, 404), 'Too old'],
+    ['an unreadable answer', () => json({ ...info(''), runner_version: 7 }), 'No answer'],
+  ])('names %s in the list', async (_, answer, text) => {
+    setup({ saved: ['lab'], names: { '/servers/lab/api/name': answer } });
+    renderShell();
+    await userEvent.click(await trigger());
+    const row = await screen.findByRole('menuitemradio', { name: /^lab/ });
+    await vi.waitFor(() => expect(row).toHaveTextContent(`lab${text}`));
+  });
+
+  it('asks each server once when the saved list arrives late', async () => {
+    let arrive = () => {};
+    setup();
+    const fetchMock = vi.mocked(fetch);
+    const rest = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, init) => url === '/api/servers'
+      ? new Promise((resolve) => { arrive = () => resolve(rest(url, init)); })
+      : rest(url, init));
+    renderShell();
+    await userEvent.click(await trigger());
+    const menu = await screen.findByRole('menu');
+    await within(menu).findAllByText('v0.4.2');
+    const asked = () => fetchMock.mock.calls.filter(([url]) => url === '/api/name').length;
+    const before = asked();
+    await act(async () => arrive());
+    expect(await within(menu).findByText('v0.4.1')).toBeInTheDocument();
+    expect(asked()).toBe(before);
+  });
+
+  it('shows the full name of a server on hover', async () => {
+    setup();
+    renderShell();
+    await userEvent.click(await trigger());
+    expect(await within(await screen.findByRole('menu')).findByText('home-server')).toHaveAttribute('title', 'home-server');
+  });
+
   it('opens Settings at Servers from Manage servers', async () => {
     setup();
     renderShell();
@@ -156,6 +195,17 @@ describe('PhoneServerSwitch', () => {
     expect(list).not.toContainElement(screen.getByRole('button', { name: 'Manage servers' }));
     expect(list).not.toContainElement(screen.getByText('This dashboard'));
     await userEvent.click(screen.getByRole('button', { name: 'Manage servers' }));
-    expect(screen.getByTestId('section')).toHaveTextContent('servers');
+    await vi.waitFor(() => expect(screen.getByTestId('section')).toHaveTextContent('servers'));
+  });
+
+  it('gives the focus back to the switch after Manage servers and closing Settings', async () => {
+    setup({ phone: true });
+    render(<AppProvider><AppShell><Probe /></AppShell><SettingsDialog /></AppProvider>);
+    await userEvent.click(await trigger());
+    await userEvent.click(await screen.findByRole('button', { name: 'Manage servers' }));
+    await screen.findByRole('dialog', { name: 'Settings' });
+    await userEvent.keyboard('{Escape}');
+    const button = await trigger();
+    await vi.waitFor(() => expect(button).toHaveFocus());
   });
 });

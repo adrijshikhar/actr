@@ -7,6 +7,7 @@ import { AdminOnly, useLocalRole } from '@/components/ui/admin-only';
 import { Skeleton } from '@/components/ui/controls';
 import { TooltipContent, TooltipRoot, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppContext } from '@/context/AppContext';
+import { ApiError } from '@/lib/api';
 import { formatAppVersion } from '@/lib/format';
 import { chooseServer } from '@/lib/server';
 import { fetchServerName } from '@/lib/servers-api';
@@ -16,19 +17,25 @@ import { cn } from '@/lib/utils';
 export function useVersions(names: string[]): Partial<Record<string, string>> {
   const [versions, setVersions] = React.useState<Partial<Record<string, string>>>({});
   const list = JSON.stringify(names);
+  const answered = React.useRef(new Set<string>());
   React.useEffect(() => {
     let closed = false;
-    const stops = (JSON.parse(list) as string[]).map((name) => {
+    const stops = (JSON.parse(list) as string[]).filter((name) => !answered.current.has(name)).map((name) => {
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), 5000);
       const show = (version: string) => {
         clearTimeout(timer);
-        if (!closed) setVersions((old) => ({ ...old, [name]: version }));
+        if (closed) return;
+        answered.current.add(name);
+        setVersions((old) => ({ ...old, [name]: version }));
       };
-      fetchServerName(name, abort.signal).then(
-        (info) => show(formatAppVersion(info.runner_version).display),
-        () => show('No answer'),
-      );
+      // catch after then: an answer that cannot be read is 'No answer' too.
+      fetchServerName(name, abort.signal)
+        .then((info) => show(formatAppVersion(info.runner_version).display))
+        .catch((err) => {
+          const code = err instanceof ApiError ? err.code : undefined;
+          show(code === 'wrong_key' ? 'Wrong key' : code === 'too_old' ? 'Too old' : 'No answer');
+        });
       return () => { clearTimeout(timer); abort.abort(); };
     });
     return () => {
@@ -74,7 +81,7 @@ function ServerMenu({ chosenRef, onManage }: MenuProps) {
           <DropdownMenu.RadioItem key={name} value={name} ref={name === chosen ? chosenRef : undefined}
             className={cn(ITEM, name ? 'h-10' : 'h-13', name === chosen && 'bg-gray-200 data-highlighted:bg-gray-200')}>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="label-14 truncate font-medium text-gray-1000">{name || 'host'}</span>
+              <span className="label-14 truncate font-medium text-gray-1000" title={name || 'host'}>{name || 'host'}</span>
               {!name && <span className="label-13 truncate text-gray-900">Runs this dashboard</span>}
             </span>
             <ServerRowEnd version={versions[name]} check={name === chosen} />

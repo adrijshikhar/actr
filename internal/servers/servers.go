@@ -62,7 +62,12 @@ func (s *Store) List() ([]Server, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	// A misspelled field must not read as an empty list that the next change writes back.
 	dec.KnownFields(true)
-	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+	err = dec.Decode(&f)
+	if err == nil {
+		// A second document would be dropped by the next change.
+		err = dec.Decode(new(any))
+	}
+	if !errors.Is(err, io.EOF) {
 		// The yaml error can quote a key, so it is left out.
 		return nil, fmt.Errorf("%s is damaged: repair or remove it", path)
 	}
@@ -96,15 +101,17 @@ func (s *Store) Add(v Server) error {
 	})
 }
 
-// Update replaces the server called name with next, which may have another name.
-func (s *Store) Update(name string, next Server) error {
-	if err := checkName(next.Name); err != nil {
-		return err
-	}
+// Update replaces the server called name with what change makes of it; the name may change.
+// change gets the entry as saved now, so that it keeps what others wrote meanwhile.
+func (s *Store) Update(name string, change func(Server) Server) error {
 	return s.change(func(list []Server) ([]Server, error) {
 		i := indexOf(list, name)
 		if i < 0 {
 			return nil, ErrNoSuchServer
+		}
+		next := change(list[i])
+		if err := checkName(next.Name); err != nil {
+			return nil, err
 		}
 		if next.Name != name && indexOf(list, next.Name) >= 0 {
 			return nil, ErrNameTaken

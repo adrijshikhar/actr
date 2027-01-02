@@ -340,3 +340,60 @@ func TestProxy_StreamEndsWithClientAndLogin(t *testing.T) {
 		})
 	}
 }
+
+// shortLimits shortens the time limits of the proxy for one test.
+func shortLimits(t *testing.T) {
+	t.Helper()
+	get, other := proxyGetTimeout, proxyTimeout
+	proxyGetTimeout, proxyTimeout = 100*time.Millisecond, time.Second
+	t.Cleanup(func() { proxyGetTimeout, proxyTimeout = get, other })
+}
+
+func TestProxy_TimeLimits(t *testing.T) {
+	shortLimits(t)
+	url := fakeOther(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/status":
+			<-r.Context().Done()
+		case "/api/runs":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"runs":`)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/api/update/check":
+			time.Sleep(200 * time.Millisecond) // longer than a GET may take
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: one\n\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(1200 * time.Millisecond) // longer than every limit
+			_, _ = io.WriteString(w, "data: two\n\n")
+		}
+	})
+	srv, key := proxyServer(t, ServerConfig{}, url)
+	front := httptest.NewServer(srv)
+	t.Cleanup(front.Close)
+	base := front.URL + "/servers/home-server/api/"
+
+	resp, _ := openStream(t, base+"status", bearer(key), nil) //nolint:bodyclose // openStream closes it
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	assert.Contains(t, string(body), `"no_answer"`)
+
+	resp, _ = openStream(t, base+"runs", bearer(key), nil) //nolint:bodyclose // openStream closes it
+	started := time.Now()
+	_, err = io.ReadAll(resp.Body)
+	require.Error(t, err)
+	assert.Less(t, time.Since(started), 10*time.Second)
+
+	rec := serve(t, srv, call{method: "POST", target: "/servers/home-server/api/update/check", header: bearer(key), body: "{}"})
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	resp, _ = openStream(t, base+"metrics/stream", bearer(key), nil) //nolint:bodyclose // openStream closes it
+	body, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "data: one\n\ndata: two\n\n", string(body))
+}

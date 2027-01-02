@@ -158,40 +158,44 @@ func (s *Server) handleServerUpdate(w http.ResponseWriter, r *http.Request, stor
 	if !readBody(w, r, &body) || !checkServerName(w, body.Name) {
 		return
 	}
-	next, err := store.Get(name)
+	saved, err := store.Get(name)
 	if err != nil {
 		writeServerError(w, err)
 		return
 	}
-	key, ask := strings.TrimSpace(body.Key), false
+	key, address := strings.TrimSpace(body.Key), saved.Address
 	if body.Address != "" {
-		address, ok := parseServerAddress(w, body.Address)
+		given, ok := parseServerAddress(w, body.Address)
 		if !ok {
 			return
 		}
-		if address != next.Address {
-			// The saved key must not go to an address it was not given for.
-			if key == "" {
-				writeCodedError(w, http.StatusBadRequest, "a new address needs its access key", "key_needed")
-				return
-			}
-			next.Address = address
+		// The saved key must not go to an address it was not given for.
+		if given != saved.Address && key == "" {
+			writeCodedError(w, http.StatusBadRequest, "a new address needs its access key", "key_needed")
+			return
 		}
-	}
-	if key != "" {
-		next.Key, ask = key, true
-	}
-	if body.Name != "" {
-		next.Name = body.Name
+		address = given
 	}
 	var role webauth.Role
-	if ask {
+	if key != "" {
 		var ok bool
-		if _, role, ok = askServer(w, r.Context(), next.Address, next.Key); !ok {
+		if _, role, ok = askServer(w, r.Context(), address, key); !ok {
 			return
 		}
 	}
-	if err := store.Update(name, next); err != nil {
+	var next servers.Server
+	// Only what was given is written; a key goes with the address it was checked against.
+	err = store.Update(name, func(v servers.Server) servers.Server {
+		if key != "" {
+			v.Address, v.Key = address, key
+		}
+		if body.Name != "" {
+			v.Name = body.Name
+		}
+		next = v
+		return v
+	})
+	if err != nil {
 		writeServerError(w, err)
 		return
 	}
@@ -241,7 +245,7 @@ func askServer(w http.ResponseWriter, ctx context.Context, address, key string) 
 		return fail("that server needs a newer actr", "too_old")
 	}
 	var answer nameResponse
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(data, &answer) != nil || config.ValidateName(answer.Name) != nil {
+	if resp.StatusCode != http.StatusOK || media != "application/json" || json.Unmarshal(data, &answer) != nil || config.ValidateName(answer.Name) != nil {
 		return fail(notActr, "not_actr")
 	}
 	role, err := webauth.ParseRole(string(answer.Role))

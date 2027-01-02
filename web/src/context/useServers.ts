@@ -40,11 +40,13 @@ export function useServers(): ServersState {
 
   React.useEffect(() => { void reload(); }, [reload]);
 
-  const name = chosen || (local?.own_name ? local.name : '');
+  const own = local?.own_name ? local.name : '';
+  // A saved server with the same name would make two machines look alike.
+  const name = chosen || (saved.some((server) => server.name === own) ? 'host' : own);
   React.useEffect(() => { document.title = name ? `${name} · actr` : 'actr'; }, [name]);
 
   return {
-    chosen, label: name || 'host', saved, others: saved.length > 0,
+    chosen, label: name || 'host', saved, others: Boolean(chosen) || saved.length > 0,
     local, info: chosen ? remote : local, asked, reload,
   };
 }
@@ -52,6 +54,6 @@ export function useServers(): ServersState {
 /** 'unknown' until the role is there, so that an observer never asks for the secrets. */
 export function secretsAccess(servers: ServersState | undefined): 'yes' | 'no' | 'unknown' {
   if (!servers) return 'yes';
-  if (servers.info) return servers.info.role === 'observer' ? 'no' : 'yes';
-  return servers.asked ? 'yes' : 'unknown';
+  if (!servers.info) return 'unknown';
+  return servers.info.role === 'observer' ? 'no' : 'yes';
 }

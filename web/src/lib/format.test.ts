@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isNewerVersion,
   formatAppVersion,
   formatBytes,
   formatClockTime,
@@ -118,3 +119,13 @@ describe('a step or run without a real start time', () => {
   });
 });
 
+
+describe('isNewerVersion', () => {
+  it('is no release with more than nine digits', () => {
+    expect(isNewerVersion('v1000000000.0.0', 'v1.0.0')).toBe(false);
+  });
+
+  it('compares padded parts as numbers', () => {
+    expect(isNewerVersion('v01.2.1', 'v1.2.0')).toBe(true);
+  });
+});

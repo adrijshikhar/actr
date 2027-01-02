@@ -58,7 +58,7 @@ const FORM_ID = 'new-key-form';
 
 /** Mounted only while open, so it starts empty each time. */
 export function NewKeyDialog({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
-  const { isPhone, holdAuthErrors, setShownKey } = useAppContext();
+  const { isPhone, holdAuthErrors, setShownKey, keyLock } = useAppContext();
   const [name, setName] = React.useState('');
   const [role, setRole] = React.useState<Role>('observer');
   const [days, setDays] = React.useState('');
@@ -70,7 +70,8 @@ export function NewKeyDialog({ onClose, onChanged }: { onClose: () => void; onCh
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || keyLock.current) return;
+    keyLock.current = true;
     void run(async () => {
       setError(null);
       holdAuthErrors(true);
@@ -80,6 +81,7 @@ export function NewKeyDialog({ onClose, onChanged }: { onClose: () => void; onCh
         onClose();
         onChanged();
       } catch (err) {
+        keyLock.current = false;
         holdAuthErrors(false);
         setError(err);
         if (noAnswer(err)) onChanged();
@@ -167,24 +169,28 @@ const QUESTIONS = {
 
 /** Rotate or revoke, asked. Mounted only while open. */
 export function KeyQuestionDialog({ question, onClose, onChanged }: { question: KeyQuestion; onClose: () => void; onChanged: () => void }) {
-  const { isPhone, holdAuthErrors, setShownKey, servers } = useAppContext();
+  const { isPhone, holdAuthErrors, setShownKey, keyLock, servers } = useAppContext();
   const [error, setError] = React.useState<unknown>(null);
   const { pending, run } = useOnce();
-  const { action, key: { name, current } } = question;
+  const { action, key: { name } } = question;
   const { verb, text, pending: pendingLabel } = QUESTIONS[action];
   const size = isPhone ? 'large' : 'medium';
   const close = () => { if (!pending) onClose(); };
 
   // The key in use stops at once: hold the 401s before asking, until Done.
   const rotate = async () => {
-    const { key } = await rotateKey(name);
+    const { chosen } = servers;
+    // The address the page shows now: the new key must not follow a later change of it.
+    const address = servers.saved.find((s) => s.name === chosen)?.address;
+    const { key, current = false } = await rotateKey(name);
     setShownKey({ name, key, saving: current });
     onClose();
     if (!current) return onChanged();
-    const { chosen } = servers;
     let saveError: string | undefined;
     try {
-      await (chosen ? updateServer(chosen, { key }) : logIn(key));
+      if (!chosen) await logIn(key);
+      else if (address) await updateServer(chosen, { address, key });
+      else throw new Error('the server is not in the loaded list');
     } catch {
       saveError = chosen
         ? 'The new key could not be saved. Copy it, then edit the server in Settings > Servers.'
@@ -198,6 +204,8 @@ export function KeyQuestionDialog({ question, onClose, onChanged }: { question: 
     setError(null);
     try {
       if (action === 'rotate') {
+        if (keyLock.current) return;
+        keyLock.current = true;
         holdAuthErrors(true);
         await rotate();
       } else {
@@ -206,6 +214,7 @@ export function KeyQuestionDialog({ question, onClose, onChanged }: { question: 
         onChanged();
       }
     } catch (err) {
+      if (action === 'rotate') keyLock.current = false;
       holdAuthErrors(false);
       setError(err);
       if (noAnswer(err)) onChanged();
@@ -266,10 +275,11 @@ function ShownKeyBody({ value, saveError, isPhone }: { value: string; saveError?
  * takes it away: not a closed Settings, a changed layout or a changed section.
  */
 export function ShownKeyDialog() {
-  const { isPhone, shownKey, setShownKey, holdAuthErrors } = useAppContext();
+  const { isPhone, shownKey, setShownKey, holdAuthErrors, keyLock } = useAppContext();
   if (!shownKey) return null;
   const done = () => {
     setShownKey(null);
+    keyLock.current = false;
     holdAuthErrors(false);
   };
   return (

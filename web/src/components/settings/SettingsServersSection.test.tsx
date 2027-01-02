@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProvider, useAppContext, type SettingsSection } from '@/context/AppContext';
@@ -114,7 +114,7 @@ describe('Settings > Servers', () => {
     ['wrong_key', 'Access key *', 'This key does not belong to that server.'],
   ])('shows %s under its field and keeps the input', async (code, label, text) => {
     const user = userEvent.setup();
-    answers['POST /api/servers'] = fail(502, code);
+    answers['POST /api/servers'] = fail(code === 'bad_address' ? 400 : 502, code);
     open();
     const dialog = await openAdd(user);
     await fill(user, dialog);
@@ -134,7 +134,7 @@ describe('Settings > Servers', () => {
     await fill(user, dialog);
     enter(dialog);
     await within(dialog).findByText('This key does not belong to that server.');
-    expect(dialog).toHaveTextContent('Lost it? Run actr keys rotate main on that computer.');
+    expect(dialog).toHaveTextContent('Lost it? Run actr keys list, then actr keys rotate <name> on that computer.');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     await user.click(screen.getByRole('button', { name: 'Edit home-server' }));
@@ -142,7 +142,7 @@ describe('Settings > Servers', () => {
     await user.type(within(dialog).getByLabelText('Access key'), 'other');
     enter(dialog);
     await within(dialog).findByText('This key does not belong to that server.');
-    expect(dialog).toHaveTextContent('Lost it? Run actr keys rotate main on that computer.');
+    expect(dialog).toHaveTextContent('Lost it? Run actr keys list, then actr keys rotate <name> on that computer.');
   });
 
   it('asks for a name when it is taken', async () => {
@@ -191,6 +191,61 @@ describe('Settings > Servers', () => {
     enter(dialog);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit server' })).not.toBeInTheDocument());
     expect(writes()).toEqual([{ url: '/api/servers/home-server', method: 'PUT', body: { address: 'http://new', key: 'k2' } }]);
+  });
+
+  it('sends the shown address with a new key, and forgets a typed key on close', async () => {
+    const user = userEvent.setup();
+    answers['PUT /api/servers/home-server'] = [200, { name: 'home-server', address: 'http://192.168.1.20:18490', role: 'admin' }];
+    open();
+    const edit = await screen.findByRole('button', { name: 'Edit home-server' });
+    await user.click(edit);
+    let dialog = await screen.findByRole('dialog', { name: 'Edit server' });
+    await user.type(within(dialog).getByLabelText('Access key'), 'dropped');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await user.click(edit);
+    dialog = await screen.findByRole('dialog', { name: 'Edit server' });
+    expect(within(dialog).getByLabelText('Access key')).toHaveValue('');
+    await user.type(within(dialog).getByLabelText('Access key'), 'k2');
+    enter(dialog);
+    await waitFor(() => expect(writes()).toEqual([
+      { url: '/api/servers/home-server', method: 'PUT', body: { address: 'http://192.168.1.20:18490', key: 'k2' } },
+    ]));
+
+    const added = await openAdd(user);
+    await fill(user, added);
+    await user.click(within(added).getByRole('button', { name: 'Cancel' }));
+    expect(within(await openAdd(user)).getByLabelText('Access key *')).toHaveValue('');
+  });
+
+  it('ignores an older list that answers late', async () => {
+    const user = userEvent.setup();
+    at('');
+    servers = ['a', 'b'].map((name) => ({ name, address: `http://${name}` }));
+    answers['DELETE /api/servers/a'] = [200, { name: 'a' }];
+    answers['DELETE /api/servers/b'] = [200, { name: 'b' }];
+    open();
+    await screen.findByText('3 servers');
+    const real = window.fetch;
+    let late!: () => void;
+    let held = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const answer = await real(url, init);
+      // The section asks first after a change; its first answer after removing a is held back.
+      if (url === '/api/servers' && !init?.method && !held) {
+        held = true;
+        await new Promise<void>((resolve) => { late = resolve; });
+      }
+      return answer;
+    }));
+    for (const name of ['a', 'b']) {
+      await user.click(screen.getByRole('button', { name: `Remove ${name}` }));
+      const dialog = await screen.findByRole('dialog', { name: `Remove ${name}?` });
+      servers = servers.filter((s) => s.name !== name);
+      await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    }
+    await act(async () => late());
+    expect(screen.getByText('1 server')).toBeInTheDocument();
   });
 
   it('opens the new address of a renamed chosen server', async () => {
@@ -254,6 +309,7 @@ describe('Settings > Servers', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Daemon' }).parentElement).toHaveTextContent('home-server'));
     first.unmount();
     servers = [];
+    at('/');
     open('daemon');
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     expect(screen.getByRole('heading', { name: 'Daemon' }).parentElement).toHaveTextContent(/^Daemon$/);

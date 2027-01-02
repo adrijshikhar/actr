@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '@/components/shell/AppShell';
@@ -320,5 +320,70 @@ describe('SecretsView older answers', () => {
     rerender(<TooltipProvider><SecretsView secrets={[...old]} /></TooltipProvider>);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.getByText('0 secrets')).toBeInTheDocument();
+  });
+});
+
+describe('SecretsView and the role', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const info = (role: string) => ({ name: 'box', own_name: false, runner_version: '', web_version: '0.6.0', role, unencrypted: false });
+
+  function stubRole(answer: () => Promise<Response>) {
+    const fetchMock = vi.fn((url: string) => {
+      if (url === '/api/name') return answer();
+      if (url === '/api/servers') return jsonRes({ servers: [] });
+      if (url === '/api/secrets') return jsonRes([]);
+      if (url.startsWith('/api/status')) return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 0 });
+      if (url.startsWith('/api/runs')) return jsonRes({ runs: [], total: 0 });
+      return jsonRes(url.startsWith('/api/runners') ? [] : { status: 'running' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return () => fetchMock.mock.calls.filter(([url]) => url === '/api/secrets').length;
+  }
+
+  function Harness() {
+    const { setActiveTab, servers } = useAppContext();
+    React.useEffect(() => { setActiveTab('secrets'); }, [setActiveTab]);
+    return (
+      <>
+        <button type="button" onClick={() => void servers.reload()}>ask again</button>
+        <SecretsView />
+      </>
+    );
+  }
+
+  it('asks for no secrets and offers Try again when the role question failed', async () => {
+    let up = false;
+    const secretCalls = stubRole(() => (up ? jsonRes(info('admin')) : jsonRes({ error: 'boom' }, 500)));
+    const user = userEvent.setup();
+    renderWithTooltip(<AppProvider><Harness /></AppProvider>);
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(secretCalls()).toBe(0);
+    expect(screen.queryByRole('button', { name: 'Add secret' })).not.toBeInTheDocument();
+    up = true;
+    await user.click(retry);
+    expect(await screen.findByText('0 secrets')).toBeInTheDocument();
+  });
+
+  it('keeps Add secret disabled while the role is unknown', () => {
+    const secretCalls = stubRole(() => new Promise<Response>(() => {}));
+    renderWithTooltip(<AppProvider><Harness /></AppProvider>);
+    expect(screen.getAllByRole('button', { name: 'Add secret' })[0]).toBeDisabled();
+    expect(secretCalls()).toBe(0);
+  });
+
+  it('closes the open dialog when the role turns out to be observer', async () => {
+    let role = 'admin';
+    stubRole(() => jsonRes(info(role)));
+    const user = userEvent.setup();
+    renderWithTooltip(<AppProvider><Harness /></AppProvider>);
+    await screen.findByText('0 secrets');
+    await user.click(screen.getAllByRole('button', { name: 'Add secret' })[0]);
+    expect(screen.getByRole('dialog', { name: 'Add secret' })).toBeInTheDocument();
+    role = 'observer';
+    // The dialog hides the rest of the page from roles and pointer.
+    fireEvent.click(screen.getByText('ask again'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText('Needs an admin key')).toBeInTheDocument();
   });
 });

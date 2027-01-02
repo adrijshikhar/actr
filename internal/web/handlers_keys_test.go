@@ -77,3 +77,14 @@ func TestKeysRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, map[string]any{"name": "laptop"}, gone)
 }
+
+func TestKeyRotate_SaysWhetherTheKeyIsInUse(t *testing.T) {
+	srv := authServer(t, ServerConfig{})
+	boss := newKey(t, srv, "boss", webauth.Admin)
+	newKey(t, srv, "spare", webauth.Admin)
+	for _, tc := range []struct{ name, want string }{{"spare", `"current":false`}, {"boss", `"current":true`}} {
+		rec := serve(t, srv, call{method: "POST", target: "/api/keys/" + tc.name + "/rotate", header: bearer(boss)})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), tc.want, tc.name)
+	}
+}

@@ -1,4 +1,4 @@
-import { request, requestLocal, type NameInfo } from './api';
+import { ApiError, request, requestLocal, type NameInfo } from './api';
 
 export type Role = 'observer' | 'admin';
 
@@ -23,6 +23,8 @@ export interface NewKey {
   name: string;
   role: Role;
   key: string;
+  /** Only after a rotation: the login that asked uses this key. */
+  current?: boolean;
 }
 
 const body = (method: string, value: unknown): RequestInit => ({ method, body: JSON.stringify(value) });
@@ -34,8 +36,15 @@ export function fetchLocalName(signal?: AbortSignal): Promise<NameInfo> {
 }
 
 /** '' is this machine. */
-export function fetchServerName(server: string, signal?: AbortSignal): Promise<NameInfo> {
-  return requestLocal<NameInfo>(server ? `/servers/${encodeURIComponent(server)}/api/name` : '/api/name', { signal });
+export async function fetchServerName(server: string, signal?: AbortSignal): Promise<NameInfo> {
+  try {
+    return await requestLocal<NameInfo>(server ? `/servers/${encodeURIComponent(server)}/api/name` : '/api/name', { signal });
+  } catch (err) {
+    if (server && err instanceof ApiError && err.status === 404 && err.message === 'api endpoint not found') {
+      throw new ApiError(404, `Needs a newer actr on ${server}`, 'too_old');
+    }
+    throw err;
+  }
 }
 
 export async function fetchServers(signal?: AbortSignal): Promise<SavedServer[]> {

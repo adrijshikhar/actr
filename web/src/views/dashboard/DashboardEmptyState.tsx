@@ -29,7 +29,7 @@ export function FirstStartState({ isPhone, onGetStarted }: { isPhone: boolean; o
     <EmptyState
       icon={<Terminal strokeWidth={1.5} />}
       title="Connect a repository"
-      description={other ? `Run this on ${other}, in the folder of the repository:` : here}
+      description={other ? <span className="[overflow-wrap:anywhere]">{`Run this on ${other}, in the folder of the repository:`}</span> : here}
       action={
         isPhone ? (
           <CommandBox command="actr register" className="w-full" />

@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '@/components/shell/AppShell';
@@ -163,6 +164,23 @@ describe('new version toast', () => {
     app();
     await pass(0);
     expect(screen.queryByText('actr v0.6.0 is available')).not.toBeInTheDocument();
+  });
+});
+
+describe('while a key is rotated', () => {
+  function Held() {
+    const { holdAuthErrors, updateFailed } = useAppContext();
+    React.useEffect(() => { holdAuthErrors(true); }, [holdAuthErrors]);
+    return <span>failed: {String(updateFailed)}</span>;
+  }
+
+  it('does not count a 401 as a failed update check', async () => {
+    const server = fakeServer();
+    server.updateCode = 401;
+    render(<AppProvider><Held /></AppProvider>);
+    await pass(0);
+    expect(gets(server.calls)).toBe(1);
+    expect(screen.getByText('failed: false')).toBeInTheDocument();
   });
 });
 

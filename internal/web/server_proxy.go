@@ -20,14 +20,18 @@ import (
 
 const serversPrefix = "/servers/"
 
+// The time limits of one passed-on request; tests shorten them.
+var (
+	proxyGetTimeout = 20 * time.Second // first answer of a GET: below the 30 s after which the page asks again
+	proxyTimeout    = 2 * time.Minute  // first answer of other requests, then the rest of a JSON answer
+)
+
 // serverTransport reaches the saved servers: directly, never through a proxy of the environment.
 var serverTransport = &http.Transport{
 	DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 	TLSHandshakeTimeout: 5 * time.Second,
-	// Stopping a busy daemon may take 30 seconds.
-	ResponseHeaderTimeout: 2 * time.Minute,
-	IdleConnTimeout:       90 * time.Second,
-	DisableCompression:    true,
+	IdleConnTimeout:     90 * time.Second,
+	DisableCompression:  true,
 }
 
 // proxyFailure is the code for an answer of the other server that is not passed on.
@@ -87,6 +91,12 @@ func (s *Server) serveServerProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	check, _ := s.credentials(r)
+	limit, bodyLimit := proxyTimeout, proxyTimeout
+	if r.Method == http.MethodGet {
+		limit = proxyGetTimeout
+	}
+	timer := time.AfterFunc(limit, cancel)
+	defer timer.Stop()
 
 	proxy := &httputil.ReverseProxy{
 		Transport:     serverTransport,
@@ -109,7 +119,10 @@ func (s *Server) serveServerProxy(w http.ResponseWriter, r *http.Request) {
 				return failedBadAnswer
 			}
 			resp.Header = pickHeaders(resp.Header, "Content-Type", "Cache-Control", "Retry-After")
-			if stream {
+			if !stream {
+				timer.Reset(bodyLimit)
+			} else {
+				timer.Stop() // a live stream has no limit
 				resp.Header.Set("X-Accel-Buffering", "no")
 				resp.Body = cancelledBody{ReadCloser: resp.Body, ctx: ctx}
 				go watchLogin(ctx, cancel, s.streamRecheck, check)

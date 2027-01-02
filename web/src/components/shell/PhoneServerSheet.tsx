@@ -36,7 +36,8 @@ function ServerList({ close }: { close: () => void }) {
         ))}
       </ul>
       <AdminOnly allowed={admin}>
-        <button type="button" onClick={() => { close(); openSettings('servers'); }} className={cn(ROW, BUTTON, 'h-13')}>
+        {/* Settings opens after the focus is back on the switch, so that closing it returns there. */}
+        <button type="button" onClick={() => { close(); setTimeout(() => openSettings('servers')); }} className={cn(ROW, BUTTON, 'h-13')}>
           <Settings size={20} strokeWidth={1.8} className="shrink-0 text-gray-900" aria-hidden="true" />
           <span className="label-14 text-gray-1000">Manage servers</span>
         </button>

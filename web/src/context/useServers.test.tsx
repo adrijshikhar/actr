@@ -41,3 +41,21 @@ it('uses the own name of this machine', async () => {
   await waitFor(() => expect(result.current.label).toBe('studio'));
   expect(document.title).toBe('studio · actr');
 });
+
+it('calls this machine host when a saved server has its name', async () => {
+  fake({ '/api/name': name('studio', true), '/api/servers': { servers: [{ name: 'studio', address: 'http://x' }] } });
+  const { result } = renderHook(useServers);
+  await waitFor(() => expect(result.current.asked).toBe(true));
+  expect(result.current.label).toBe('host');
+  expect(document.title).toBe('host · actr');
+});
+
+it('counts a chosen server as a second one when the list fails', async () => {
+  window.history.replaceState(null, '', '/?server=home-server');
+  fake({});
+  const { result } = renderHook(useServers);
+  expect(result.current).toMatchObject({ others: true, label: 'home-server' });
+  await waitFor(() => expect(result.current.asked).toBe(true));
+  expect(result.current.others).toBe(true);
+  window.history.replaceState(null, '', '/');
+});

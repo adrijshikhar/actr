@@ -41,13 +41,18 @@ function useSavedServers() {
   const [error, setError] = React.useState<unknown>(null);
   // Goes up with every load, so that each server is asked again.
   const [round, setRound] = React.useState(0);
+  // Only the newest load counts: an older answer may come last.
+  const newest = React.useRef(0);
   const load = React.useCallback(async () => {
+    const asked = ++newest.current;
     try {
-      setSaved(await fetchServers());
+      const next = await fetchServers();
+      if (asked !== newest.current) return;
+      setSaved(next);
       setError(null);
       setRound((n) => n + 1);
     } catch (err) {
-      setError(err);
+      if (asked === newest.current) setError(err);
     }
   }, []);
   React.useEffect(() => { void load(); }, [load]);

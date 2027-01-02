@@ -79,6 +79,11 @@ function useSecretsController(initialSecrets: SecretMetadata[]) {
   const access = secretsAccess(ctx?.servers);
   const data = useSecretsData(initialSecrets, !ctx?.isUnauthorized && access === 'yes');
   useSecretsContextSync(data.loadData, isAddOpen || Boolean(deleteTargetKey));
+  React.useEffect(() => {
+    if (access !== 'no') return;
+    setIsAddOpen(false);
+    setDeleteTargetKey(null);
+  }, [access]);
 
   const existingKeys = React.useMemo(() => new Set(data.secretsList.map((s) => s.key)), [data.secretsList]);
   const openAdd = () => { data.setErrorMessage(null); setIsAddOpen(true); };
@@ -96,7 +101,8 @@ function useSecretsController(initialSecrets: SecretMetadata[]) {
   };
 
   return {
-    ...data, access, isUnauthorized: ctx?.isUnauthorized ?? false, isPhone: ctx?.isPhone ?? false, isAddOpen, setIsAddOpen,
+    ...data, access, reloadRole: ctx?.servers?.reload, roleFailed: access === 'unknown' && Boolean(ctx?.servers?.asked),
+    isUnauthorized: ctx?.isUnauthorized ?? false, isPhone: ctx?.isPhone ?? false, isAddOpen, setIsAddOpen,
     deleteTargetKey, setDeleteTargetKey, addWrapRef,
     existingKeys, openAdd, openDelete, notifyMutation, restoreDeleteFocus,
   };
@@ -118,7 +124,7 @@ function DesktopSecrets({ s }: { s: Controller }) {
     <div className="flex items-center gap-2">
       <ReloadButton onReload={s.loadData} />
       <span ref={s.addWrapRef} className="contents">
-        <Button size="small" onClick={s.openAdd}>
+        <Button size="small" disabled={s.access !== 'yes'} onClick={s.openAdd}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           Add secret
         </Button>
@@ -144,7 +150,7 @@ function PhoneSecrets({ s }: { s: Controller }) {
         ? <SecretsList secrets={s.secretsList} loading={s.state === 'loading'} onDeleteClick={s.openDelete} />
         : <NoList s={s} />}
       <span ref={s.addWrapRef} className="contents">
-        <FloatingButton label="Add secret" onClick={s.openAdd} />
+        <FloatingButton label="Add secret" disabled={s.access !== 'yes'} onClick={s.openAdd} />
       </span>
     </div>
   );
@@ -163,6 +169,11 @@ export function SecretsView({ secrets: initialSecrets = EMPTY_SECRETS }: Secrets
       )}
       {s.isUnauthorized ? <span className="text-gray-900">--</span>
         : s.access === 'no' ? <Card><EmptyState title="Needs an admin key" /></Card>
+        : s.roleFailed ? (
+          <Note tone="red" action={<Button variant="tertiary" size="small" onClick={() => void s.reloadRole?.()}>Try again</Button>}>
+            Could not check what your key may do.
+          </Note>
+        )
         : <Body s={s} />}
       <AddSecretDialog
         open={s.isAddOpen}

@@ -60,8 +60,10 @@ export function AdminOnly({ allowed, side = 'bottom', children, ...rest }: Admin
     onMouseDownCapture: (event: React.MouseEvent<HTMLElement>) => { block(event); event.currentTarget.focus(); },
     onKeyDownCapture: (event: React.KeyboardEvent<HTMLElement>) => {
       touch.current = false;
+      // A Radix tab chooses on Enter and Space with Ctrl or Cmd too.
+      if (event.key === 'Enter' || event.key === ' ') return block(event);
       if (event.metaKey || event.ctrlKey || event.key === 'Tab' || event.key === 'Escape') return;
-      if (event.key === 'Enter' || event.key === ' ' || event.currentTarget.tagName === 'SELECT') block(event);
+      if (event.currentTarget.tagName === 'SELECT') block(event);
     },
     onFocusCapture: (event: React.FocusEvent) => {
       // A Radix tab also chooses on focus.

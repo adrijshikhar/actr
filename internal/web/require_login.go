@@ -18,6 +18,7 @@ func (s *Server) requireLogin(w http.ResponseWriter, r *http.Request) (webauth.A
 		}
 		if hasBearer {
 			s.slowWrongKey(r.Context())
+			code = "wrong_key"
 		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="actr"`)
 		writeCodedError(w, http.StatusUnauthorized, "unauthorized", code)

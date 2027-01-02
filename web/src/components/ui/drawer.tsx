@@ -36,7 +36,7 @@ export function Drawer({ open, onOpenChange, title, footer, children, className,
           className
         )}
       >
-        <div className="flex h-13 shrink-0 items-center justify-between gap-2 pl-4 pr-1">
+        <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 pl-4 pr-1">
           <DialogTitle className="heading-16 truncate">{title}</DialogTitle>
           {!locked && (
             <AnimateIcon animateOnHover asChild>

@@ -71,7 +71,7 @@ export function SettingsHelpSection({ onOpenRunners, isPhone = false }: Settings
         <Row name="A job stays queued" caption="All slots are in use, no runner has its labels, or the daemon is stopped.">
           <ActionLink label="Runners" onClick={onOpenRunners} className={cn(isPhone && 'min-h-10')} />
         </Row>
-        <Row name="Check this computer" caption="Looks for Git and Node.js." stack={isPhone}>
+        <Row name={`Check ${other || 'this computer'}`} caption="Looks for Git and Node.js." stack={isPhone}>
           <Command command="actr doctor" isPhone={isPhone} />
         </Row>
         <ExternalRow href={DOCS_URL} label="Documentation" />

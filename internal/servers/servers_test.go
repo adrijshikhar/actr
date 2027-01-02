@@ -26,6 +26,9 @@ func names(t *testing.T, s *Store) []string {
 	return out
 }
 
+// to is a change that replaces the whole entry.
+func to(v Server) func(Server) Server { return func(Server) Server { return v } }
+
 func TestStore_AddUpdateRemove(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "not-yet-there")
 	s := Open(dir)
@@ -60,20 +63,20 @@ func TestStore_AddUpdateRemove(t *testing.T) {
 	}
 
 	for name, want := range map[string]error{"b": ErrNameTaken, "host": ErrNameTaken} {
-		if err := s.Update("a", Server{Name: name}); !errors.Is(err, want) {
+		if err := s.Update("a", to(Server{Name: name})); !errors.Is(err, want) {
 			t.Errorf("rename to %q: %v", name, err)
 		}
 	}
-	if err := s.Update("a", Server{Name: "Bad Name"}); err == nil {
+	if err := s.Update("a", to(Server{Name: "Bad Name"})); err == nil {
 		t.Error("Update accepted a bad name")
 	}
-	if err := s.Update("nope", Server{Name: "c"}); !errors.Is(err, ErrNoSuchServer) {
+	if err := s.Update("nope", to(Server{Name: "c"})); !errors.Is(err, ErrNoSuchServer) {
 		t.Errorf("Update unknown: %v", err)
 	}
-	if err := s.Update("a", Server{Name: "a", Address: "http://y:2", Key: "k2"}); err != nil {
+	if err := s.Update("a", to(Server{Name: "a", Address: "http://y:2", Key: "k2"})); err != nil {
 		t.Fatalf("same name: %v", err)
 	}
-	if err := s.Update("a", Server{Name: "c", Address: "http://y:2", Key: "k2"}); err != nil {
+	if err := s.Update("a", to(Server{Name: "c", Address: "http://y:2", Key: "k2"})); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	if got, err := s.Get("c"); err != nil || got != (Server{Name: "c", Address: "http://y:2", Key: "k2"}) {
@@ -118,6 +121,7 @@ func TestStore_DamagedFileIsKept(t *testing.T) {
 		"servers: actr_key_secret",
 		"server:\n  - name: a\n    key: actr_key_secret\n",
 		"servers: [",
+		"servers:\n  - name: a\n    key: actr_key_secret\n---\nservers:\n  - name: c\n",
 	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "servers.yaml")
@@ -130,12 +134,12 @@ func TestStore_DamagedFileIsKept(t *testing.T) {
 		for _, err := range []error{
 			listErr, getErr,
 			s.Add(Server{Name: "b"}),
-			s.Update("a", Server{Name: "b"}),
+			s.Update("a", to(Server{Name: "b"})),
 			s.Remove("a"),
 		} {
 			if err == nil || !strings.Contains(err.Error(), path) {
 				t.Errorf("%q: error must name the file, got %v", content, err)
-			} else if strings.Contains(err.Error(), "actr_") {
+			} else if strings.Contains(strings.Replace(err.Error(), path, "", 1), "actr_") {
 				t.Errorf("error shows the key: %v", err)
 			}
 		}

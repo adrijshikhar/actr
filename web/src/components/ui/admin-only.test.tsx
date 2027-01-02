@@ -80,6 +80,21 @@ describe('AdminOnly', () => {
     expect(screen.getByRole('tab', { name: 'One' })).toHaveFocus();
   });
 
+  it.each(['{Control>}{Enter}{/Control}', '{Meta>}{Enter}{/Meta}', '{Control>} {/Control}', '{Meta>} {/Meta}'])(
+    'cannot choose a tab with %s', async (keys) => {
+      const change = vi.fn();
+      render(
+        <Tabs value="one" onValueChange={change}>
+          <TabsList aria-label="t">
+            <AdminOnly allowed={false}><TabsTrigger value="two">Two</TabsTrigger></AdminOnly>
+          </TabsList>
+        </Tabs>
+      );
+      act(() => screen.getByRole('tab', { name: 'Two' }).focus());
+      await userEvent.keyboard(keys);
+      expect(change).not.toHaveBeenCalled();
+    });
+
   it('opens the tooltip for 4 seconds on a touch tap', () => {
     vi.useFakeTimers();
     render(<AdminOnly allowed={false}><Button>Stop</Button></AdminOnly>);

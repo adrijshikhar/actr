@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/filelock"
 	"github.com/adrijshikhar/actr/internal/servers"
 	"github.com/adrijshikhar/actr/internal/webauth"
 	"github.com/stretchr/testify/assert"
@@ -179,4 +180,43 @@ func TestServersRoutes_NoConfigDir(t *testing.T) {
 		rec := serve(t, srv, call{method: method, target: target, header: bearer(own)})
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, pattern)
 	}
+}
+
+func TestServerUpdate_RenameKeepsKeyChangedMeanwhile(t *testing.T) {
+	srv := authServer(t, ServerConfig{})
+	auth := bearer(newKey(t, srv, "boss", webauth.Admin))
+	dir := srv.cfg.ConfigDir
+	require.NoError(t, servers.Open(dir).Add(servers.Server{Name: "lab", Address: "http://192.0.2.1:1", Key: "old-key"}))
+
+	// Hold the lock of the store, so the rename waits while the key changes.
+	lock, err := os.OpenFile(filepath.Join(dir, "servers.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	require.NoError(t, err)
+	defer func() { _ = lock.Close() }()
+	require.NoError(t, filelock.Lock(lock))
+	done := make(chan *httptest.ResponseRecorder)
+	go func() {
+		done <- serve(t, srv, call{method: "PUT", target: "/api/servers/lab", body: `{"name":"den"}`, header: auth})
+	}()
+	time.Sleep(200 * time.Millisecond) // the request gets to the lock
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "servers.yaml"),
+		[]byte("servers:\n  - name: lab\n    address: http://192.0.2.1:1\n    key: new-key\n"), 0o600))
+	require.NoError(t, filelock.Unlock(lock))
+
+	rec := <-done
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got, err := servers.Open(dir).Get("den")
+	require.NoError(t, err)
+	assert.Equal(t, "new-key", got.Key)
+}
+
+func TestServersRoutes_NameAnswerMustBeJSON(t *testing.T) {
+	url := fakeOther(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte(`{"name":"lab","role":"admin"}`))
+	})
+	srv := authServer(t, ServerConfig{})
+	auth := bearer(newKey(t, srv, "boss", webauth.Admin))
+	rec := serve(t, srv, call{method: "POST", target: "/api/servers", body: jsonBody(t, map[string]string{"address": url, "key": "k"}), header: auth})
+	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"not_actr"`)
 }

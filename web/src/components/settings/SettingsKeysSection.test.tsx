@@ -6,14 +6,17 @@ import { useAppContext } from '@/context/AppContext';
 import { SettingsKeysSection } from './SettingsKeysSection';
 
 // The section by itself, inside the real App: its login page, its new-key dialog.
+// Keyed by layout: the real dialog also mounts the section anew when the phone turns.
 vi.mock('@/components/settings/SettingsDialog', () => ({
   SettingsDialog: function Pane() {
-    return <SettingsKeysSection isPhone={useAppContext().isPhone} />;
+    const { isPhone } = useAppContext();
+    return <SettingsKeysSection key={String(isPhone)} isPhone={isPhone} />;
   },
 }));
 
 const NEW_KEY = 'actr_key_new0000000000000000000000000000000000000000000000000';
-const later = (year: number) => `${year}-04-02T12:00:00Z`;
+// Local noon, so that the date is 2 April in every time zone.
+const later = (year: number) => new Date(year, 3, 2, 12).toISOString();
 const THIS_YEAR = new Date().getFullYear();
 const key = (name: string, extra: object = {}) => ({
   name, role: 'admin', created: '2026-01-01T00:00:00Z', expires: null, last_used: null,
@@ -30,6 +33,7 @@ const fail = (status: number, code: string, error = code) => Response.json({ err
 
 let calls: Call[];
 let phone: boolean;
+let turned: ((event: { matches: boolean }) => void)[];
 
 function serve(answer: Answer = () => undefined, { keys = KEYS as object[], saved = [] as object[] } = {}) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -40,7 +44,11 @@ function serve(answer: Answer = () => undefined, { keys = KEYS as object[], save
     const path = url.replace(/^\/servers\/lab/, '');
     if (path === '/api/keys' && call.method === 'GET') return Response.json({ keys });
     if (path === '/api/keys') return Response.json({ name: (call.body as { name: string }).name, role: 'observer', key: NEW_KEY });
-    if (path.endsWith('/rotate')) return Response.json({ name: decodeURIComponent(path.split('/')[3]), role: 'admin', key: NEW_KEY });
+    if (path.endsWith('/rotate')) {
+      const name = decodeURIComponent(path.split('/')[3]);
+      const old = (keys as ReturnType<typeof key>[]).find((k) => k.name === name);
+      return Response.json({ name, role: old?.role, current: old?.current, key: NEW_KEY });
+    }
     if (path.startsWith('/api/keys/')) return Response.json({ name: 'x' });
     if (url === '/api/servers') return Response.json({ servers: saved });
     if (url === '/api/login') return Response.json({ proof: 'p2' });
@@ -76,10 +84,11 @@ async function rotate(user: ReturnType<typeof userEvent.setup>, name: string) {
 beforeEach(() => {
   calls = [];
   phone = false;
+  turned = [];
   localStorage.clear();
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: phone && query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {},
+    get matches() { return phone && query.includes('max-width'); }, media: query, addEventListener: (_: string, listener: (event: { matches: boolean }) => void) => turned.push(listener), removeEventListener() {},
   }));
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -134,6 +143,8 @@ describe('Access keys', () => {
     const { user } = await open();
     await click(user, /^my-agent/);
     const sheet = await dialog('my-agent');
+    // The head grows with a long title.
+    expect(within(sheet).getByRole('heading', { name: 'my-agent' }).parentElement).toHaveClass('min-h-13');
     for (const text of ['Role', 'Observer', 'Expires', `2 Apr ${THIS_YEAR + 1}`, 'Last used', 'Never']) {
       expect(within(sheet).getByText(text)).toBeInTheDocument();
     }
@@ -218,7 +229,7 @@ describe('Access keys', () => {
     const { user } = await open();
     await rotate(user, 'main');
     await waitFor(() => expect(sent('PUT', '/api/servers/lab')).toHaveLength(1));
-    expect(sent('PUT', '/api/servers/lab')[0].body).toEqual({ key: NEW_KEY });
+    expect(sent('PUT', '/api/servers/lab')[0].body).toEqual({ address: 'http://x', key: NEW_KEY });
     expect(sent('POST', '/api/login')).toHaveLength(0);
   });
 
@@ -249,6 +260,40 @@ describe('Access keys', () => {
     await rotate(user, 'main');
     expect(await screen.findByText('The new key could not be saved. Copy it, then edit the server in Settings > Servers.')).toBeInTheDocument();
     expect(screen.getByText(NEW_KEY)).toBeInTheDocument();
+  });
+
+  it('logs in when the answer says that the rotated key was the one in use', async () => {
+    serve((c) => (c.url.endsWith('/rotate') ? Response.json({ name: 'my-agent', role: 'observer', current: true, key: NEW_KEY }) : undefined));
+    const { user } = await open();
+    await rotate(user, 'my-agent');
+    await waitFor(() => expect(sent('POST', '/api/login')).toHaveLength(1));
+  });
+
+  it('shows the error in place of a list that could not be loaded again', async () => {
+    let gone = false;
+    serve((c) => {
+      if (c.method === 'DELETE') gone = true;
+      else if (gone && c.url === '/api/keys') return fail(500, 'broken');
+      return undefined;
+    });
+    const { user } = await open();
+    await click(user, 'Revoke my-agent');
+    await user.click(within(await dialog('Revoke my-agent?')).getByRole('button', { name: 'Revoke' }));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Rotate|Revoke) / })).not.toBeInTheDocument();
+  });
+
+  it('makes only one key at a time, also after the phone turns', async () => {
+    serve((c) => (c.method === 'POST' && c.url === '/api/keys' ? new Promise<Response>(() => {}) : undefined));
+    const { user } = await open();
+    await click(user, 'New key');
+    await user.type(screen.getByLabelText('Name *'), 'one{Enter}');
+    phone = true;
+    act(() => turned.forEach((listener) => listener({ matches: true })));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await click(user, 'New key');
+    await user.type(screen.getByLabelText('Name *'), 'two{Enter}');
+    expect(sent('POST', '/api/keys')).toHaveLength(1);
   });
 
   it('names the server in the question', async () => {

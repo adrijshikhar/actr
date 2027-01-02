@@ -28,6 +28,11 @@ type newKeyResponse struct {
 	Key  string       `json:"key"`
 }
 
+type rotatedKeyResponse struct {
+	newKeyResponse
+	Current bool `json:"current"` // the caller logged in with this key
+}
+
 // keyRoutes registers the routes for the access keys of this server.
 func (s *Server) keyRoutes() {
 	s.handle("GET /api/keys", webauth.Admin, s.withLogin(s.handleKeysList))
@@ -110,14 +115,17 @@ func (s *Server) handleKeyCreate(w http.ResponseWriter, r *http.Request, _ webau
 	writeJSON(w, http.StatusOK, newKeyResponse{Name: body.Name, Role: role, Key: key})
 }
 
-func (s *Server) handleKeyRotate(w http.ResponseWriter, r *http.Request, _ webauth.Access) {
+func (s *Server) handleKeyRotate(w http.ResponseWriter, r *http.Request, access webauth.Access) {
 	name := r.PathValue("name")
 	key, rotated, err := s.auth.Rotate(name)
 	if err != nil {
 		writeKeyError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newKeyResponse{Name: rotated.Name, Role: rotated.Role, Key: key})
+	writeJSON(w, http.StatusOK, rotatedKeyResponse{
+		newKeyResponse: newKeyResponse{Name: rotated.Name, Role: rotated.Role, Key: key},
+		Current:        access.KeyName == name,
+	})
 }
 
 func (s *Server) handleKeyRevoke(w http.ResponseWriter, r *http.Request, access webauth.Access) {

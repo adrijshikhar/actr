@@ -109,6 +109,8 @@ export interface AppContextValue {
   servers: ServersState;
   /** While on, a 401 changes no state and the page does not load again. */
   holdAuthErrors: (on: boolean) => void;
+  /** On from asking for a key until Done or a failure: one at a time, across layouts. */
+  keyLock: React.MutableRefObject<boolean>;
   shownKey: ShownKey | null;
   setShownKey: React.Dispatch<React.SetStateAction<ShownKey | null>>;
 }
@@ -247,6 +249,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshHandlerRef = React.useRef<(() => void | Promise<void>) | null>(null);
   const isPhone = useIsPhone();
   const [shownKey, setShownKey] = React.useState<ShownKey | null>(null);
+  const keyLock = React.useRef(false);
   const authHeld = React.useRef(false);
   const holdAuthErrors = React.useCallback((on: boolean) => { authHeld.current = on; }, []);
   const anyDialogOpen = Boolean(nav.settingsSection) || nav.stopModalOpen || nav.externalDialogOpen || shownKey !== null;
@@ -294,7 +297,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!data.isUnauthorized && nav.activeTab === 'secrets' && secrets === 'yes') void refreshSecrets();
   }, [nav.activeTab, data.isUnauthorized, secrets, refreshSecrets]);
 
-  severalServers.current = servers.others;
+  React.useLayoutEffect(() => { severalServers.current = servers.others; }, [servers.others]);
 
   const refreshAll = React.useCallback(async () => {
     setIsRefreshing(true);
@@ -312,7 +315,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ...data, ...service, ...prefs, ...nav, ...updates,
     isRefreshing, refreshHandlerRef, refreshAll,
     visibleToasts, pushToast, dismissToast, anyDialogOpen, isPhone, servers,
-    holdAuthErrors, shownKey, setShownKey,
+    holdAuthErrors, keyLock, shownKey, setShownKey,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

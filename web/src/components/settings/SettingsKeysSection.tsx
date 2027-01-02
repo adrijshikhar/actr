@@ -115,7 +115,6 @@ function useKeys() {
   const [keys, setKeys] = React.useState<ServerKey[] | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   const newest = React.useRef(0);
-  // A failure keeps the list that is already there.
   const load = React.useCallback(async () => {
     const asked = ++newest.current;
     try {
@@ -158,8 +157,10 @@ export function SettingsKeysSection({ isPhone }: { isPhone: boolean }) {
   const [question, setQuestion] = React.useState<KeyQuestion | null>(null);
   const [opened, setOpened] = React.useState<ServerKey | null>(null);
 
+  // A list that could not be loaded again may be out of date, so the error takes its place.
+  const failed = error !== null && <Unavailable error={error} isPhone={isPhone} onRetry={() => void load()} />;
   if (!keys || (error instanceof ApiError && error.code === 'login_local')) {
-    return error ? <Unavailable error={error} isPhone={isPhone} onRetry={() => void load()} /> : <Skeleton className="h-16 shrink-0" />;
+    return failed || <Skeleton className="h-16 shrink-0" />;
   }
 
   const ask: Ask = (action, key) => {
@@ -176,7 +177,7 @@ export function SettingsKeysSection({ isPhone }: { isPhone: boolean }) {
 
   return (
     <div className="flex flex-col gap-3">
-      {keys.length === 0 ? (
+      {failed || (keys.length === 0 ? (
         <EmptyState
           icon={<KeyRound />}
           title="No keys yet"
@@ -199,8 +200,8 @@ export function SettingsKeysSection({ isPhone }: { isPhone: boolean }) {
           </ul>
           {isPhone && newKey}
         </>
-      )}
-      {isPhone && opened && <KeySheet item={opened} onClose={() => setOpened(null)} ask={ask} />}
+      ))}
+      {isPhone && opened && !failed && <KeySheet item={opened} onClose={() => setOpened(null)} ask={ask} />}
       {adding && <NewKeyDialog onClose={() => setAdding(false)} onChanged={() => void load()} />}
       {question && <KeyQuestionDialog question={question} onClose={() => setQuestion(null)} onChanged={() => void load()} />}
     </div>

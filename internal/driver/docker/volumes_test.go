@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/adrijshikhar/actr/internal/driver"
@@ -71,7 +72,7 @@ func TestPrepareJob_Volumes(t *testing.T) {
 				assert.Contains(t, mockCli.createdHostConfig.Binds, tt.volume)
 				return
 			}
-			require.ErrorContains(t, err, tt.volume)
+			require.ErrorContains(t, err, strconv.Quote(tt.volume))
 			assert.ErrorContains(t, err, "actr config folder")
 			assert.Nil(t, mockCli.createdHostConfig)
 		})
