@@ -289,7 +289,7 @@ func runHeadlessInstall(cmd *cobra.Command, cfgDir, binPath string, o *headlessO
 		_, _ = out.Write(key.Bytes())
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Server running at %s\n%s", headlessURL(cfg), key.String()); err != nil {
+	if _, err := fmt.Fprintf(out, "Server running at %s\n%s", headlessURL(cfg), key.String()); err != nil && created {
 		return fmt.Errorf("show the access key, run \"actr keys rotate main%s\" to get another one: %w", dirFlag, err)
 	}
 	fmt.Fprintln(out, "Browser:    open the address and enter the access key")
