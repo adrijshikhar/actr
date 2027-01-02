@@ -20,9 +20,9 @@ The command:
 
 1. saves the settings in `web.yaml`,
 2. installs and starts the runner service,
-3. makes the first access key, named `main`, with the role `admin`,
+3. makes the access key `main`, with the role `admin`, when there is no `auth_token` and no key that still works (an expired `main` is replaced),
 4. installs and starts the web dashboard service,
-5. prints the address and the key.
+5. prints the address, and the new key if it made one.
 
 ```text
 Runner service installed and started.
@@ -35,9 +35,9 @@ More keys:  actr keys create <name>
 
 **Save the key now.** actr stores only a fingerprint (a hash) of it, so it cannot show it again.
 
-You can run the command again, for example to change an option. It keeps your other settings and your keys, and makes no new key. It does not restart a runner that is running, so jobs go on. The dashboard is restarted.
+You can run the command again, for example to change an option. It keeps your other settings and your keys. It makes a new `main` key only in the case of step 3. It does not restart a runner that is running, so jobs go on. The dashboard is restarted.
 
-If the runner is not registered yet, the command says `Register the runner: actr register`.
+If the runner is not registered yet, the command says `Register the runner: actr register`. On Termux, the runner service is then not installed: register, and run the command again.
 
 ### Options
 
@@ -47,7 +47,7 @@ If the runner is not registered yet, the command says `Register the runner: actr
 | `--host <address>` | The address to listen on, such as `192.168.1.20`. |
 | `--port <number>` | The port. Default `18490`. |
 | `--allow-http` | Serve plain HTTP on the network. |
-| `--name <name>` | A name for this server: `a-z`, `0-9` and `-`, at most 40. Default: taken from the computer's name. |
+| `--name <name>` | A name for this server: 1 to 40 characters from `a-z`, `0-9` and `-`. No `-` first or last. Default: taken from the computer's name. |
 
 All options in this table need `--headless`.
 
@@ -69,7 +69,7 @@ actr service install --headless --host 192.168.1.20 --allow-http
 
 **3. A home network that you trust.** The command is the same as in way 2. The connection is **not encrypted**: without HTTPS, others in the network can read your access key. Give the computer a fixed address in your router, so that it does not change. Then open `http://192.168.1.20:18490`.
 
-If you switch from way 1 to way 2 or 3, the last command removes the saved `public_url`.
+If you switch from way 1 to way 2 or 3, the last command removes the saved `public_url` and sets `secure_cookie` to `false`.
 
 ## Keys and roles
 
@@ -107,7 +107,7 @@ Without a terminal, `rotate` and `revoke` need `--yes`.
 actr keys rotate main
 ```
 
-The old key stops at once, and so do the logins made with it. The name, the role and the lifetime stay: a 90-day key gets 90 new days.
+The old key stops at once, and so do the logins made with it. A page that gets live data can go on for up to 5 seconds. The name, the role and the lifetime stay: a 90-day key gets 90 new days.
 
 ### A script or program
 
@@ -124,10 +124,11 @@ curl -H "Authorization: Bearer $ACTR_KEY" https://actr.example.com/api/status
 On the server computer:
 
 ```sh
-actr keys rotate main
+actr keys list
+actr keys rotate <name>
 ```
 
-If there is no key named `main`, run `actr keys list` to see the names, or make a new one with `actr keys create <name> --role admin`.
+`list` shows the names. Or make a new key with `actr keys create <name> --role admin`.
 
 ## The old token setting
 
@@ -154,7 +155,7 @@ port: 18490
 | `allow_http` | `true` if you accept plain HTTP on the network. |
 | `name` | Name of this server. |
 | `secure_cookie` | `true` makes the browser send the login cookie only over HTTPS. Set by itself with `public_url`. |
-| `no_open` | `true`: do not open a browser at start. |
+| `no_open` | `true`: do not open a browser at start. A service keeps the value from its installation: after a change, run `actr web install` again. A `--headless` service never opens a browser. |
 | `auth_token` | The old token setting, see above. |
 
 - While `web.yaml` exists, only it counts. Until then, actr reads `global.web` in `config.yaml`. The two are not mixed.
@@ -169,7 +170,9 @@ On Linux, your services stop when you log out, unless "linger" is on. The comman
 sudo loginctl enable-linger <user>
 ```
 
-On macOS, the services start when you log in.
+If the command cannot check linger, for example without `loginctl`, it warns and goes on.
+
+On macOS, the services run only while you are logged in. They stop when you log out.
 
 ## Android (Termux)
 
@@ -181,9 +184,9 @@ The same command works. A start after a reboot needs the Termux:Boot app. See [a
 |---|---|
 | `Other machines need a safe way to reach this server.` | Add `--public-url`, or `--host` with `--allow-http`. |
 | `A dashboard is already running (PID N).` | Run `actr web stop`, then the command again. |
-| `the server did not answer within 4 seconds` | Read `~/.actr/web.log`. A new key is printed anyway: save it. |
+| `the server did not answer within 4 seconds` | Read `~/.actr/web.log`. On Termux, read the log in `$PREFIX/var/log/sv/actr-web/`. A new key is printed anyway: save it. |
 | `This key does not work here.` | The key was rotated, revoked or has expired, or belongs to another server. See [a lost key](#a-lost-key). |
-| An error that names `auth.json` | The file is damaged. No key in it works, and actr does not overwrite it. Restore it, or delete it and run `actr keys create main --role admin`. |
+| An error that names `auth.json` | Read the error first. Check the file permissions and the free disk space. If the file is damaged, no key in it works: make a copy of it, then restore it, or delete it and run `actr keys create main --role admin`. |
 
 A job step that prints an access key shows `***` in its log.
 
