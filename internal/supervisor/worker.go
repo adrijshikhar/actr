@@ -23,6 +23,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
 	"github.com/adrijshikhar/actr/internal/protocol"
+	"github.com/adrijshikhar/actr/internal/runnerlog"
 	"github.com/adrijshikhar/actr/internal/telemetry"
 	"github.com/adrijshikhar/actr/internal/vault"
 	dockerclient "github.com/docker/docker/client"
@@ -60,6 +61,7 @@ type RepoWorker struct {
 	dockerCloser     io.Closer
 	tracer           *telemetry.Manager
 	powerMgr         *power.Manager
+	runnerEvents     *runnerlog.Recorder
 	repoSem          chan struct{}
 	executingJobs    atomic.Int32
 	workFolder       string
@@ -87,6 +89,10 @@ func NewRepoWorker(alias string, repoCfg config.RepoConfig, resMgr *ResourceMana
 	maxJobs := repoCfg.MaxConcurrentJobs
 	if maxJobs <= 0 {
 		maxJobs = 1
+	}
+
+	if monServer != nil {
+		monServer.SetHolder(&resMgr.gate)
 	}
 
 	w := &RepoWorker{
@@ -356,7 +362,7 @@ func (w *RepoWorker) Stop(ctx context.Context) error {
 	}
 
 	if broker != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if err := broker.DeleteSession(cleanupCtx); err != nil {
 			logger.Warn("failed to delete broker session", "repo", w.repoAlias, "error", err)
@@ -369,6 +375,19 @@ func (w *RepoWorker) Stop(ctx context.Context) error {
 	w.mu.Unlock()
 
 	return nil
+}
+
+func (w *RepoWorker) waitForShutdown(ctx context.Context) {
+	w.mu.Lock()
+	done := w.doneCh
+	w.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // executeWithGuards acquires a global execution permit from ResourceManager and releases it
@@ -401,12 +420,7 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 	osName := platform.RunnerOS()
 	archName := platform.RunnerArch()
 
-	_, _, agentName, agentID, poolID := w.getConnectionInfo()
-	if broker := w.getBrokerClient(); broker != nil && agentName != "" {
-		if err := broker.CreateSession(pollingCtx, agentName, agentID, poolID); err != nil {
-			logger.Error("failed to create broker session", "repo", w.repoAlias, "error", err)
-		}
-	}
+	sessionActive := w.connectBroker(pollingCtx, w.getBrokerClient(), false)
 
 	const (
 		minBackoff = 500 * time.Millisecond
@@ -445,23 +459,27 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		}
 
 		// Wait until global execution capacity is available before polling
-		if err := w.resMgr.WaitAvailable(pollingCtx); err != nil {
+		if err := w.enterPoll(pollingCtx); err != nil {
 			<-w.repoSem
 			return
 		}
 
 		msg, err := broker.GetMessage(pollingCtx, runnerVersion, osName, archName)
 		if err != nil {
+			w.resMgr.gate.Leave(false)
 			<-w.repoSem
 			if pollingCtx.Err() != nil || ctx.Err() != nil {
 				return
 			}
-			_, _, agentName, agentID, poolID = w.getConnectionInfo()
-			if agentName != "" && protocol.IsSessionInvalidError(err) {
-				logger.Warn("broker session invalid; recreating broker session", "repo", w.repoAlias)
-				if sessErr := broker.CreateSession(pollingCtx, agentName, agentID, poolID); sessErr != nil {
-					logger.Warn("failed to recreate broker session", "repo", w.repoAlias, "error", sessErr)
+			name := w.runnerName()
+			if protocol.IsSessionInvalidError(err) {
+				if sessionActive {
+					logger.Warn("broker session invalid; recreating broker session", "repo", w.repoAlias)
+					w.runnerEvents.SessionClosed(name)
 				}
+				sessionActive = w.connectBroker(pollingCtx, broker, true)
+			} else {
+				w.runnerEvents.ConnectionError(name, err)
 			}
 			select {
 			case <-pollingCtx.Done():
@@ -480,6 +498,7 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		backoff = minBackoff
 
 		if msg == nil || (!strings.EqualFold(msg.MessageType, "RunnerJobRequest") && !strings.EqualFold(msg.MessageType, "PipelineAgentJobRequest")) {
+			w.resMgr.gate.Leave(false)
 			<-w.repoSem
 			if msg == nil {
 				select {
@@ -503,9 +522,12 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 			reqRef.RunnerRequestID = strconv.FormatInt(msg.MessageID, 10)
 		}
 
+		w.resMgr.gate.Leave(true)
+
 		// Acquire global execution permit after receiving job and before acknowledging
 		permit, err := w.resMgr.Acquire(ctx)
 		if err != nil {
+			w.resMgr.gate.Finish()
 			<-w.repoSem
 			return
 		}
@@ -514,12 +536,29 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		w.jobWg.Add(1)
 		go func(ref protocol.JobRequestReference, p Permit) {
 			defer w.jobWg.Done()
+			defer w.resMgr.gate.Finish()
 			defer w.executingJobs.Add(-1)
 			defer func() { <-w.repoSem }()
 			_ = w.executeWithPermit(p, func() error {
 				return w.dispatchJob(ctx, ref)
 			})
 		}(reqRef, permit)
+	}
+}
+
+// enterPoll waits for free capacity and an open gate, then counts the poll.
+func (w *RepoWorker) enterPoll(ctx context.Context) error {
+	gate := &w.resMgr.gate
+	for {
+		if err := gate.Wait(ctx); err != nil {
+			return err
+		}
+		if err := w.resMgr.WaitAvailable(ctx); err != nil {
+			return err
+		}
+		if gate.TryEnter() {
+			return nil
+		}
 	}
 }
 
@@ -538,6 +577,7 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 	if broker != nil {
 		if err := broker.AcknowledgeMessage(ctx, ref.RunnerRequestID); err != nil {
 			logger.Error("failed to ack message", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID, "error", err)
+			w.runnerEvents.JobError(w.runnerName(), err)
 			return fmt.Errorf("acknowledge message %s: %w", ref.RunnerRequestID, err)
 		}
 	}
@@ -562,20 +602,21 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 	jobSpec, err := runClient.AcquireJob(ctx, runServiceURL, ref.RunnerRequestID, ref.BillingOwnerID, token)
 	if err != nil {
 		logger.Error("failed to acquire job after message acknowledgement", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID, "error", err)
+		w.runnerEvents.JobError(w.runnerName(), err)
 		return fmt.Errorf("acquire job: %w", err)
 	}
 	if jobSpec == nil {
 		logger.Error("acquire job returned nil specification after message acknowledgement", "repo", w.repoAlias, "runnerRequestID", ref.RunnerRequestID)
+		w.runnerEvents.JobError(w.runnerName(), nil)
 		return fmt.Errorf("acquire job returned nil specification")
 	}
 
 	jobToken := engine.ResolveControlToken(jobSpec, token)
 
+	finishEvent := w.runnerEvents.Job(w.runnerName(), jobSpec, token)
 	var completeReq *protocol.CompleteJobRequest
 	defer func() {
-		if jobSpec == nil {
-			return
-		}
+		finishEvent(completeReq)
 		if completeReq == nil {
 			completeReq = &protocol.CompleteJobRequest{
 				PlanID:     jobSpec.PlanID,
@@ -583,7 +624,7 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 				Conclusion: "failure",
 			}
 		}
-		completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		completeCtx, cancel := engine.JobCompletionContext(ctx)
 		defer cancel()
 		_ = runClient.CompleteJob(completeCtx, runServiceURL, jobToken, completeReq)
 	}()

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -425,6 +428,10 @@ func TestWebCmd_Adapters(t *testing.T) {
 		Status:    monitor.StatusSuccess,
 		StartedAt: time.Now().Add(-10 * time.Minute),
 		EndedAt:   time.Now(),
+		MetricsSummary: monitor.RunMetricsSummary{
+			PeakCPUPercent: 75,
+			PeakRSSBytes:   256 * 1024 * 1024,
+		},
 		Steps: []*monitor.StepMetadata{
 			{ID: "step-1", Name: "Step 1", Status: monitor.StatusSuccess},
 		},
@@ -615,7 +622,7 @@ func TestWebCmd_UnboundedStepLogsLookup(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 
 	// Step from oldest run (step-unbounded-00) must be retrievable even though there are 60 runs
 	logs, err := adapter.GetStepLogs(ctx, "run-unbounded-00", "step-unbounded-00")
@@ -703,7 +710,7 @@ func TestWebCmd_HistoryAdapterCountRunsByStatus(t *testing.T) {
 		ID: "r-s1", Name: "S1", Repo: "test/repo", Status: monitor.StatusSuccess, StartedAt: time.Now(),
 	}))
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 	q, r, err := adapter.CountRunsByStatus(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, q)
@@ -728,7 +735,7 @@ func TestWebCmd_HistoryAdapterGetStepLogsTail(t *testing.T) {
 	}))
 	require.NoError(t, store.AppendStepLogs("run-tail-adapter", "step-1", []string{"l1", "l2", "l3", "l4", "l5"}))
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 	tail, err := adapter.GetStepLogsTail(context.Background(), "run-tail-adapter", "step-1", 3)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"l3", "l4", "l5"}, tail)
@@ -738,7 +745,7 @@ func TestWebCmd_HistoryAdapterGetTelemetryHistoryAndStepLogsRange(t *testing.T) 
 	ctx := context.Background()
 
 	// Nil store returns empty telemetry slice without error
-	nilAdapter := newHistoryRunStoreAdapter(nil, nil)
+	nilAdapter := newHistoryRunStoreAdapter(nil)
 	emptyNil, err := nilAdapter.GetTelemetryHistory(ctx, "run-1", 10)
 	require.NoError(t, err)
 	assert.Empty(t, emptyNil)
@@ -748,7 +755,7 @@ func TestWebCmd_HistoryAdapterGetTelemetryHistoryAndStepLogsRange(t *testing.T) 
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
-	adapter := newHistoryRunStoreAdapter(store, nil)
+	adapter := newHistoryRunStoreAdapter(store)
 
 	// Empty SQLite store returns empty slice
 	emptyRun, err := adapter.GetTelemetryHistory(ctx, "run-tel-1", 10)
@@ -1433,4 +1440,151 @@ func TestWebCmd_YAMLPortZeroPrecedence(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, service.DefaultWebPort, norm.Port)
 	})
+}
+
+func TestWebCmd_HistoryAdapterSearchWorkflowCaseInsensitiveAndCancelled(t *testing.T) {
+	tmpDir := t.TempDir()
+	store, err := history.NewSQLiteStore(filepath.Join(tmpDir, "history.db"))
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	base := time.Now().UTC().Add(-10 * time.Minute)
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-wf-1",
+		Name:      "linux-build",
+		Workflow:  "Nightly Release Workflow",
+		Repo:      "owner/actr",
+		Status:    monitor.StatusCancelled,
+		StartedAt: base,
+	}))
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-wf-2",
+		Name:      "macos-test",
+		Workflow:  `CI_50%_Matrix build	est`,
+		Repo:      "owner/actr",
+		Status:    monitor.StatusFailed,
+		StartedAt: base.Add(time.Minute),
+	}))
+
+	require.NoError(t, store.RecordRun(&monitor.RunMetadata{
+		ID:        "run-wf-3",
+		Name:      "search-decoy",
+		Workflow:  "CIa50xMatrix buildtest",
+		Repo:      "owner/actr",
+		Status:    monitor.StatusSuccess,
+		StartedAt: base.Add(2 * time.Minute),
+	}))
+
+	adapter := newHistoryRunStoreAdapter(store)
+	ctx := context.Background()
+
+	// Matches workflow case-insensitively
+	runs, total, err := adapter.GetRuns(ctx, 25, 0, "", "", "nightly release")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "run-wf-1", runs[0].ID)
+
+	for _, query := range []string{"50%", "CI_", `build	est`} {
+		runs, total, err = adapter.GetRuns(ctx, 25, 0, "", "", query)
+		require.NoError(t, err)
+		assert.Equal(t, 1, total, "query %q", query)
+		require.Len(t, runs, 1)
+		assert.Equal(t, "run-wf-2", runs[0].ID, "query %q", query)
+	}
+
+	// Filters by cancelled without matching failed
+	runs, total, err = adapter.GetRuns(ctx, 25, 0, "", "cancelled", "")
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, runs, 1)
+	assert.Equal(t, monitor.StatusCancelled, runs[0].Status)
+}
+
+func TestWebCmd_ResolveMaxConcurrentJobsAndMonitorUptime(t *testing.T) {
+	// Multi-repo supervisor defaults to 2
+	multiDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(multiDir, "config.yaml"), []byte("version: \"1\"\nrepos:\n  a:\n    url: https://github.com/o/a\n"), 0o600))
+	assert.Equal(t, 2, web.ResolveMaxConcurrentJobs(multiDir))
+
+	// Explicit multi-repo limit
+	require.NoError(t, os.WriteFile(filepath.Join(multiDir, "config.yaml"), []byte("version: \"1\"\nglobal:\n  max_concurrent_jobs: 5\nrepos:\n  a:\n    url: https://github.com/o/a\n"), 0o600))
+	assert.Equal(t, 5, web.ResolveMaxConcurrentJobs(multiDir))
+
+	// Single runner defaults to 1
+	singleDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(singleDir, ".runner"), []byte(`{"agentName":"r1"}`), 0o600))
+	assert.Equal(t, 1, web.ResolveMaxConcurrentJobs(singleDir))
+
+	assert.Equal(t, 8, demoMaxConcurrentJobs())
+
+	// monitorClientAdapter implements web.UptimeProvider and returns daemon uptime from monitor.Server
+	sockDir, err := os.MkdirTemp("", "actr-web-mon-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "mon.sock")
+	monSrv := monitor.NewServer(sockPath, "test")
+	require.NoError(t, monSrv.Start())
+	defer func() { _ = monSrv.Stop() }()
+
+	adapter := &monitorClientAdapter{client: monitor.NewClient(sockPath)}
+	var upProv web.UptimeProvider = adapter
+	time.Sleep(time.Second)
+	up, err := upProv.GetUptime(context.Background())
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, up, int64(1))
+}
+
+func TestWebCmd_SettingsAskTheDaemonOfTheConfigFolder(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sock") // short: a unix socket path has a length limit
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("HOME", t.TempDir())
+	var told atomic.Bool
+	listener, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
+	require.NoError(t, err)
+	daemon := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/retention" {
+			told.Store(true)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(monitor.Snapshot{ActiveJobs: []*monitor.JobInfo{{ID: "j"}}})
+	})}
+	go func() { _ = daemon.Serve(listener) }()
+	t.Cleanup(func() { _ = daemon.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := newWebCmd()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetArgs([]string{"--foreground", "--port", "0", "--no-open", "--config-dir", dir, "--sock", filepath.Join(dir, "other.sock")})
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	defer func() {
+		cancel()
+		assert.NoError(t, <-done)
+	}()
+	var info *webPIDInfo
+	require.Eventually(t, func() bool {
+		got, err := readWebPID(dir)
+		if err != nil || got.Port <= 0 || !checkServerHealth(got.Port) {
+			return false
+		}
+		info = got
+		return true
+	}, 5*time.Second, 20*time.Millisecond)
+	base := fmt.Sprintf("http://127.0.0.1:%d", info.Port)
+
+	resp, err := http.Get(base + "/api/storage")
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	var status web.StorageStatus
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&status))
+	assert.Equal(t, 1, status.JobsRunning)
+
+	req, err := http.NewRequest(http.MethodPut, base+"/api/storage/limits", strings.NewReader(`{"max_runs":5,"max_log_mb":10,"max_metric_days":1}`))
+	require.NoError(t, err)
+	saved, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = saved.Body.Close()
+	assert.True(t, told.Load())
 }

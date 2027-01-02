@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
 )
@@ -16,12 +18,52 @@ import (
 // ErrUnsupportedOS is returned when native OS service management is not supported on the current platform.
 var ErrUnsupportedOS = errors.New("unsupported operating system for service management")
 
+// ErrStopPending indicates a stop request whose terminal state has not been confirmed.
+var ErrStopPending = errors.New("service stop is pending")
+
 const (
 	// DefaultWebHost is the default loopback interface for the managed web service.
 	DefaultWebHost = "127.0.0.1"
 	// DefaultWebPort is the default TCP port for the managed web service.
 	DefaultWebPort = 18490
+	// daemonLogFile receives the daemon's output in the config directory (launchd and systemd).
+	daemonLogFile = "daemon.log"
 )
+
+var (
+	// defaultStopTimeout allows up to 30s for supervisor/daemon graceful drain on Stop().
+	defaultStopTimeout = 30 * time.Second
+	stopPollInterval   = 250 * time.Millisecond
+)
+
+func isServiceStoppedState(state string) bool {
+	switch state {
+	case "installed/stopped", "not installed", "inactive", "failed", "unknown":
+		return true
+	default:
+		return false
+	}
+}
+
+func waitForServiceStop(ctx context.Context, statusFn func(context.Context) (string, error)) error {
+	ticker := time.NewTicker(stopPollInterval)
+	defer ticker.Stop()
+
+	for {
+		status, err := statusFn(ctx)
+		if err == nil && isServiceStoppedState(status) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			if err != nil {
+				return fmt.Errorf("%w: %w (last status error: %w)", ErrStopPending, ctx.Err(), err)
+			}
+			return fmt.Errorf("%w: service still %q: %w", ErrStopPending, status, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
 
 // WebOptions configures the managed actr web dashboard service.
 // Authentication tokens are intentionally excluded from service manifests so
@@ -155,6 +197,11 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
 		argXML.WriteString("</string>\n")
 	}
 
+	exitTimeoutXML := ""
+	if label == "com.github.actr" {
+		exitTimeoutXML = "    <key>ExitTimeOut</key>\n    <integer>35</integer>\n"
+	}
+
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -181,21 +228,24 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
     <string>Standard</string>
     <key>Nice</key>
     <integer>0</integer>
-    <key>RunAtLoad</key>
+%s    <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
     <true/>
 </dict>
-</plist>`, xmlEscape(label), argXML.String(), workEsc, pathEsc, homeEsc, logEsc, logEsc)
+</plist>`, xmlEscape(label), argXML.String(), workEsc, pathEsc, homeEsc, logEsc, logEsc, exitTimeoutXML)
 }
 
 // GenerateDarwinPlist generates a launchd property list XML string for the macOS runner service.
+// Note: launchd owns the StandardOutPath/StandardErrorPath file descriptors directly and has no
+// native log-size cap directive; rotating daemon.log without breaking launchd FD ownership is
+// intentionally left to external log management (unlike Termux runit, which uses svlogd).
 func GenerateDarwinPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr",
 		binPath,
 		workDir,
-		"daemon.log",
+		daemonLogFile,
 		[]string{"run", "--config-dir", workDir},
 	)
 }
@@ -256,7 +306,7 @@ func GenerateLinuxUnit(binPath, workDir string) string {
 		"actr GitHub Actions Runner",
 		binPath,
 		workDir,
-		"daemon.log",
+		daemonLogFile,
 		[]string{"run", "--config-dir", workDir},
 	)
 }

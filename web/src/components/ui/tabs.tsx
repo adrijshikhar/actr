@@ -1,5 +1,5 @@
 import * as React from 'react';
-import * as TabsPrimitive from '@radix-ui/react-tabs';
+import * as TabsPrimitive from '@animate-ui/react/primitives/radix-ui/tabs';
 import { cn } from '@/lib/utils';
 
 const Tabs = TabsPrimitive.Root;
@@ -11,7 +11,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      'inline-flex h-9 items-center justify-center rounded-geist border border-border/80 bg-secondary/50 p-1 text-muted-foreground select-none',
+      'flex select-none gap-6 border-b px-4 md:px-0',
       className
     )}
     {...props}
@@ -26,7 +26,9 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      'inline-flex h-7 items-center justify-center whitespace-nowrap rounded-[4px] px-3 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#0070f3] disabled:pointer-events-none disabled:opacity-50 border border-transparent data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border-border/80 cursor-pointer',
+      'label-14 inline-flex h-11 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-0.5 text-gray-900 transition-colors duration-150 md:h-12',
+      'hover:bg-gray-100 disabled:pointer-events-none disabled:opacity-50',
+      'data-[state=active]:border-gray-1000 data-[state=active]:text-gray-1000',
       className
     )}
     {...props}
@@ -41,7 +43,7 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      'mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+      'data-[state=inactive]:hidden',
       className
     )}
     {...props}

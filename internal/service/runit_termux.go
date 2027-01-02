@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,8 +105,8 @@ func termuxInstallService(svBase, prefix, svcName, runScript string) error {
 	return nil
 }
 
-func termuxSVCommand(ctx context.Context, svBase string, execFn termuxExecFunc, action, svcName string) (string, error) {
-	cmd := execFn(ctx, "sv", action, svcName)
+func termuxSVCommand(ctx context.Context, svBase string, execFn termuxExecFunc, args ...string) (string, error) {
+	cmd := execFn(ctx, "sv", args...)
 	baseEnv := cmd.Env
 	if len(baseEnv) == 0 {
 		baseEnv = os.Environ()
@@ -138,14 +140,18 @@ func isRunitMissingSupervise(err error, out string) bool {
 }
 
 func termuxStatusService(svBase string, execFn termuxExecFunc, svcName string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
+	defer cancel()
+	return termuxStatusServiceContext(ctx, svBase, execFn, svcName)
+}
+
+func termuxStatusServiceContext(ctx context.Context, svBase string, execFn termuxExecFunc, svcName string) (string, error) {
 	runPath := filepath.Join(svBase, svcName, "run")
 	if _, err := os.Stat(runPath); errors.Is(err, os.ErrNotExist) {
 		return "not installed", nil
 	} else if err != nil {
 		return "", fmt.Errorf("stat service script %s: %w", runPath, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
-	defer cancel()
 	out, err := termuxSVCommand(ctx, svBase, execFn, "status", svcName)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("sv status %s failed: %w", svcName, ctxErr)
@@ -182,16 +188,25 @@ func termuxStartService(svBase string, execFn termuxExecFunc, svcName string) er
 }
 
 func termuxStopService(svBase string, execFn termuxExecFunc, svcName string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
-	out, err := termuxSVCommand(ctx, svBase, execFn, "down", svcName)
+	waitSecs := int(math.Ceil(defaultStopTimeout.Seconds()))
+	if waitSecs < 1 {
+		waitSecs = 1
+	}
+	out, err := termuxSVCommand(ctx, svBase, execFn, "-w", strconv.Itoa(waitSecs), "down", svcName)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("sv down %s failed: %w", svcName, ctxErr)
+		return fmt.Errorf("%w: sv down %s: %w", ErrStopPending, svcName, ctxErr)
+	}
+	if strings.HasPrefix(out, "timeout:") {
+		return fmt.Errorf("%w: sv down %s: %s", ErrStopPending, svcName, out)
 	}
 	if err != nil {
 		return fmt.Errorf("sv down %s failed: %s: %w", svcName, out, err)
 	}
-	return nil
+	return waitForServiceStop(ctx, func(pollCtx context.Context) (string, error) {
+		return termuxStatusServiceContext(pollCtx, svBase, execFn, svcName)
+	})
 }
 
 func isRunitNotSupervised(ctx context.Context, err error, out string) bool {

@@ -247,7 +247,8 @@ func (n *TreeNode) Matches(query string) bool {
 		monitor.StatusRunning:     {"running", "run", "active"},
 		monitor.StatusSkipped:     {"skipped", "skip"},
 		monitor.StatusQueued:      {"queued", "queue"},
-		monitor.StatusInterrupted: {"interrupted", "interrupt", "cancelled", "cancel", "stopped", "aborted"},
+		monitor.StatusInterrupted: {"interrupted", "interrupt", "stopped", "aborted"},
+		monitor.StatusCancelled:   {"cancelled", "canceled", "cancel"},
 	}
 	if aliases, ok := statusAliases[n.Status]; ok {
 		for _, a := range aliases {

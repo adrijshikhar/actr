@@ -11,13 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/monitor"
-	_ "modernc.org/sqlite"
 )
 
 var (
@@ -51,6 +51,15 @@ func withQueryTimeout(ctx context.Context) (context.Context, context.CancelFunc)
 // NewSQLiteStore initializes a pure-Go SQLite storage engine at dbPath.
 // Parent directories are created automatically if they do not exist.
 func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
+	return newSQLiteStore(dbPath, 5000)
+}
+
+// NewRunnerEventWriter opens a separate connection with a short lock wait for daemon events.
+func NewRunnerEventWriter(dbPath string) (*SQLiteStore, error) {
+	return newSQLiteStore(dbPath, 50)
+}
+
+func newSQLiteStore(dbPath string, busyTimeoutMS int) (*SQLiteStore, error) {
 	if dbPath == "" {
 		return nil, errors.New("dbPath cannot be empty")
 	}
@@ -62,7 +71,7 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	u := url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(dbPath),
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)",
+		RawQuery: fmt.Sprintf("_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)", busyTimeoutMS),
 	}
 	if dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file:") {
 		dir := filepath.Dir(dbPath)
@@ -273,6 +282,10 @@ func (s *SQLiteStore) initSchema() error {
 		`, time.Now().UTC()); err != nil {
 			return fmt.Errorf("record schema migration 2: %w", err)
 		}
+	}
+
+	if err := migrateRunnerEvents(ctx, tx); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -639,16 +652,43 @@ func (s *SQLiteStore) ListRunsContext(ctx context.Context, limit int) ([]*monito
 	return runs, nil
 }
 
+func escapeSQLLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+// toLowerASCII folds only ASCII A-Z to match SQLite's built-in ASCII-only LOWER().
+func toLowerASCII(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 // QueryRuns filters, counts, and paginates run summaries entirely in SQL without calling GetRun.
 // When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
-func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error) {
-	return s.QueryRunsContext(context.Background(), limit, offset, repo, status)
+func (s *SQLiteStore) QueryRuns(limit, offset int, repo, status string, q ...string) ([]*monitor.RunSummary, int, error) {
+	return s.QueryRunsContext(context.Background(), limit, offset, repo, status, q...)
 }
 
 // QueryRunsContext filters, counts, and paginates run summaries entirely in SQL without calling GetRun,
 // honoring caller context cancellation with a 15-second query timeout.
 // When limit <= 0, all matching rows starting at offset are returned. Negative offset is treated as 0.
-func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, repo, status string) ([]*monitor.RunSummary, int, error) {
+func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, repo, status string, q ...string) ([]*monitor.RunSummary, int, error) {
+	var search string
+	if len(q) > 0 {
+		search = q[0]
+	}
+	return s.QueryRunsEndedSinceContext(ctx, limit, offset, repo, status, search, time.Time{})
+}
+
+// QueryRunsEndedSinceContext also filters by the inclusive end time when endedSince is set.
+func (s *SQLiteStore) QueryRunsEndedSinceContext(ctx context.Context, limit, offset int, repo, status, q string, endedSince time.Time) ([]*monitor.RunSummary, int, error) {
 	if offset < 0 {
 		offset = 0
 	}
@@ -658,20 +698,7 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 	ctx, cancel := withQueryTimeout(ctx)
 	defer cancel()
 
-	var conditions []string
-	var filterArgs []any
-	if repo != "" {
-		conditions = append(conditions, "(repo = ? OR repo_alias = ?)")
-		filterArgs = append(filterArgs, repo, repo)
-	}
-	if status != "" {
-		conditions = append(conditions, "status = ?")
-		filterArgs = append(filterArgs, status)
-	}
-	whereClause := ""
-	if len(conditions) > 0 {
-		whereClause = " WHERE " + strings.Join(conditions, " AND ")
-	}
+	whereClause, filterArgs := runFiltersSQL(repo, status, q, endedSince)
 
 	var total int
 	countQuery := "SELECT COUNT(*) FROM runs" + whereClause
@@ -701,6 +728,14 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 	}
 	defer func() { _ = rows.Close() }()
 
+	runs, err := scanQueriedRuns(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return runs, total, nil
+}
+
+func scanQueriedRuns(rows *sql.Rows) ([]*monitor.RunSummary, error) {
 	runs := make([]*monitor.RunSummary, 0)
 	for rows.Next() {
 		var (
@@ -724,7 +759,7 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 			&summary.PeakRSSBytes,
 			&summary.StepCount,
 		); err != nil {
-			return nil, 0, fmt.Errorf("scan run summary: %w", err)
+			return nil, fmt.Errorf("scan run summary: %w", err)
 		}
 		if endedAt.Valid {
 			summary.EndedAt = endedAt.Time
@@ -732,10 +767,41 @@ func (s *SQLiteStore) QueryRunsContext(ctx context.Context, limit, offset int, r
 		runs = append(runs, &summary)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("iterate queried run summaries: %w", err)
+		return nil, fmt.Errorf("iterate queried run summaries: %w", err)
 	}
 
-	return runs, total, nil
+	return runs, nil
+}
+
+func runFiltersSQL(repo, status, q string, endedSince time.Time) (string, []any) {
+	var conditions []string
+	var filterArgs []any
+	if repo != "" {
+		conditions = append(conditions, "(repo = ? OR repo_alias = ?)")
+		filterArgs = append(filterArgs, repo, repo)
+	}
+	if status != "" {
+		if strings.EqualFold(status, "cancelled") || strings.EqualFold(status, "canceled") {
+			conditions = append(conditions, "status IN (?, ?)")
+			filterArgs = append(filterArgs, string(monitor.StatusCancelled), "canceled")
+		} else {
+			conditions = append(conditions, "status = ?")
+			filterArgs = append(filterArgs, status)
+		}
+	}
+	if q != "" {
+		pattern := "%" + escapeSQLLike(toLowerASCII(q)) + "%"
+		conditions = append(conditions, `(LOWER(workflow) LIKE ? ESCAPE '\' OR LOWER(name) LIKE ? ESCAPE '\' OR LOWER(id) LIKE ? ESCAPE '\')`)
+		filterArgs = append(filterArgs, pattern, pattern, pattern)
+	}
+	if !endedSince.IsZero() {
+		conditions = append(conditions, "actr_utc_datetime(ended_at) >= ?")
+		filterArgs = append(filterArgs, endedSince.UTC().Format(sortableDateTime))
+	}
+	if len(conditions) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conditions, " AND "), filterArgs
 }
 
 // CountRunsByStatus returns counts of queued and running runs via a single grouped query.
@@ -1434,79 +1500,50 @@ func (s *SQLiteStore) RecoverInterruptedRuns() (int, error) {
 	return len(interrupted), nil
 }
 
-// Prune removes oldest completed runs keeping only maxRuns and enforcing maxDiskBytes (satisfies Pruner interface).
-// Active runs (running, queued) are never pruned.
+// Prune deletes the oldest finished runs above the limits and returns how many it deleted.
+// It works in small batches with no time limit, so that a large clean-up finishes and the
+// daemon can write in between. On an error the count holds what is already deleted.
 func (s *SQLiteStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
+	var diskLimit int64
+	if len(maxDiskBytes) > 0 {
+		diskLimit = maxDiskBytes[0]
+	}
+	ctx := context.Background()
+	s.mu.RLock()
+	ids, err := s.prunableRuns(ctx, maxRuns, diskLimit)
+	s.mu.RUnlock()
+	if err != nil {
+		return 0, err
+	}
+
+	deleted := 0
+	for batch := range slices.Chunk(ids, 100) {
+		n, err := s.deleteFinishedRuns(ctx, batch)
+		deleted += n
+		if err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
+}
+
+func (s *SQLiteStore) deleteFinishedRuns(ctx context.Context, ids []string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := withQueryTimeout(context.Background())
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	// Only placeholders are put into the statement; steps and logs go with their run.
+	res, err := s.db.ExecContext(ctx, `DELETE FROM runs WHERE status NOT IN ('running', 'queued') AND ended_at IS NOT NULL AND id IN (?`+
+		strings.Repeat(",?", len(ids)-1)+`)`, args...)
 	if err != nil {
-		return 0, fmt.Errorf("begin prune tx: %w", err)
+		return 0, fmt.Errorf("delete pruned runs: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	prunedCount := 0
-
-	// 1. Count pruning: remove oldest completed runs beyond maxRuns limit
-	if maxRuns > 0 {
-		res, err := tx.ExecContext(ctx, `
-			DELETE FROM runs
-			WHERE id IN (
-				SELECT id FROM runs
-				WHERE status NOT IN ('running', 'queued') AND ended_at IS NOT NULL
-				ORDER BY started_at DESC
-				LIMIT -1 OFFSET ?
-			)
-		`, maxRuns)
-		if err != nil {
-			return 0, fmt.Errorf("prune runs by count: %w", err)
-		}
-		rows, err := res.RowsAffected()
-		if err != nil {
-			return 0, fmt.Errorf("prune runs rows affected: %w", err)
-		}
-		prunedCount += int(rows)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count pruned runs: %w", err)
 	}
-
-	// 2. Disk size retention: prune oldest completed runs until total tracked log bytes <= maxDiskBytes[0]
-	if len(maxDiskBytes) > 0 && maxDiskBytes[0] > 0 {
-		diskLimit := maxDiskBytes[0]
-		var totalBytes int64
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(log_bytes), 0) FROM runs`).Scan(&totalBytes)
-		if err != nil {
-			return 0, fmt.Errorf("query total run log bytes: %w", err)
-		}
-		for totalBytes > diskLimit {
-			// Delete oldest completed run
-			var oldestID string
-			var runBytes int64
-			err = tx.QueryRowContext(ctx, `
-				SELECT id, log_bytes FROM runs
-				WHERE status NOT IN ('running', 'queued') AND ended_at IS NOT NULL
-				ORDER BY started_at ASC
-				LIMIT 1
-			`).Scan(&oldestID, &runBytes)
-			if err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					break
-				}
-				return 0, fmt.Errorf("query oldest completed run for prune: %w", err)
-			}
-
-			if _, err := tx.ExecContext(ctx, "DELETE FROM runs WHERE id = ?", oldestID); err != nil {
-				return 0, fmt.Errorf("delete pruned run %s: %w", oldestID, err)
-			}
-			totalBytes -= runBytes
-			prunedCount++
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit prune tx: %w", err)
-	}
-	return prunedCount, nil
+	return int(n), nil
 }

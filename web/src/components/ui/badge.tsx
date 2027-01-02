@@ -1,41 +1,76 @@
 import * as React from 'react';
-import { cva, type VariantProps } from 'class-variance-authority';
+import { getStatusMeta, type CanonicalStatus } from '@/lib/status';
+import { StatusIcon } from './status-icon';
 import { cn } from '@/lib/utils';
 
-const badgeVariants = cva(
-  'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0070f3]',
-  {
-    variants: {
-      variant: {
-        default:
-          'border-transparent bg-primary text-primary-foreground',
-        secondary:
-          'border-border bg-secondary text-secondary-foreground',
-        destructive:
-          'border-status-danger-border bg-status-danger-bg text-status-danger-text',
-        outline: 'border-border text-foreground',
-        success:
-          'border-status-success-border bg-status-success-bg text-status-success-text',
-        warning:
-          'border-status-warning-border bg-status-warning-bg text-status-warning-text',
-        info:
-          'border-status-info-border bg-status-info-bg text-status-info-text',
-      },
-    },
-    defaultVariants: {
-      variant: 'default',
-    },
-  }
-);
+const GRAY = 'bg-gray-200 text-gray-1000';
+const BLUE = 'bg-blue-300 text-blue-900';
+const GREEN = 'bg-green-300 text-green-900';
+const RED = 'bg-red-300 text-red-900';
 
-export interface BadgeProps
-  extends React.HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> {}
+const STATUS_BADGE_CLASSES: Record<CanonicalStatus, string> = {
+  running: BLUE,
+  busy: BLUE,
+  success: GREEN,
+  idle: GREEN,
+  failed: RED,
+  offline: RED,
+  queued: 'bg-amber-300 text-amber-900',
+  interrupted: GRAY,
+  cancelled: GRAY,
+  waiting: GRAY,
+  skipped: GRAY,
+  unknown: GRAY,
+};
 
-function Badge({ className, variant, ...props }: BadgeProps) {
+export interface StatusBadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
+  status?: string | null;
+  size?: 'small' | 'medium';
+  showIcon?: boolean;
+  labelOverride?: string;
+}
+
+export function StatusBadge({
+  status,
+  size = 'medium',
+  showIcon = false,
+  labelOverride,
+  className,
+  ...props
+}: StatusBadgeProps) {
+  const meta = getStatusMeta(status);
   return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
+    <span
+      className={cn(
+        'button-12 inline-flex select-none items-center gap-1.5 whitespace-nowrap rounded-xl',
+        size === 'small' ? 'h-5 px-2' : 'h-6 px-3',
+        STATUS_BADGE_CLASSES[meta.canonical],
+        className
+      )}
+      {...props}
+    >
+      {showIcon && meta.iconName && <StatusIcon status={status} size={14} decorative />}
+      <span>{labelOverride ?? meta.label}</span>
+    </span>
   );
 }
 
-export { Badge, badgeVariants };
+export interface ChipBadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
+  kind?: 'count' | 'steps';
+}
+
+export function ChipBadge({ kind = 'count', className, children, ...props }: ChipBadgeProps) {
+  return (
+    <span
+      className={cn(
+        'button-12 inline-flex select-none items-center whitespace-nowrap rounded-xl tabular-nums',
+        GRAY,
+        kind === 'steps' ? 'h-5 px-2' : 'h-6 px-3',
+        className
+      )}
+      {...props}
+    >
+      {children}
+    </span>
+  );
+}

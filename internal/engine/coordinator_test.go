@@ -1944,9 +1944,9 @@ func TestCoordinator_ExecuteJob_TimeoutEnforced(t *testing.T) {
 	if completeReq == nil {
 		t.Fatal("expected non-nil CompleteJobRequest")
 	}
-	if completeReq.Conclusion != "cancelled" {
-		t.Errorf("expected Conclusion 'cancelled' on timeout, got %q", completeReq.Conclusion)
-	}
+	assert.Equal(t, "failure", completeReq.Conclusion)
+	require.Len(t, completeReq.StepResults, 1)
+	assert.Equal(t, "failure", completeReq.StepResults[0].Conclusion)
 }
 
 type mockActionResolver struct {
@@ -4148,4 +4148,61 @@ func TestCoordinator_RunnerTempPermissions0700(t *testing.T) {
 	fi, err := os.Stat(preExisting)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+}
+
+func TestCoordinator_CancelledRunStoresCancelledInMonitor(t *testing.T) {
+	workDir := t.TempDir()
+	sockDir, err := os.MkdirTemp("", "actr-coord-mon-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "mon.sock")
+	monSrv := monitor.NewServer(sockPath, "test-runner")
+	require.NoError(t, monSrv.Start())
+	defer func() { _ = monSrv.Stop() }()
+
+	mock := &mockDriver{
+		executeFunc: func(ctx context.Context, step *driver.StepSpec, stdout, stderr io.Writer) (*driver.StepResult, error) {
+			<-ctx.Done()
+			return &driver.StepResult{ExitCode: 1, Error: ctx.Err()}, ctx.Err()
+		},
+	}
+	coord := NewCoordinator(mock, nil, workDir).WithTracer(nil)
+	coord.SetMonitorServer(monSrv)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+	}()
+
+	job := &protocol.JobSpecification{
+		JobID:   "job-cancel-mon",
+		JobName: "Cancel Monitor Test",
+		Steps:   []protocol.JobStep{{ID: "s1", Name: "Wait", Script: "sleep 10"}},
+	}
+
+	res, err := coord.ExecuteJob(ctx, job, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", res.Conclusion)
+
+	client := monitor.NewClient(sockPath)
+	snap, err := client.GetSnapshot(context.Background())
+	require.NoError(t, err)
+	require.NotEmpty(t, snap.RecentJobs)
+	assert.Equal(t, monitor.StatusCancelled, snap.RecentJobs[0].Status)
+}
+
+func TestCoordinator_CancelDuringWorkspacePreparation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := &mockDriver{prepareFunc: func(ctx context.Context, _ *driver.JobContext) error {
+		cancel()
+		return ctx.Err()
+	}}
+	coord := NewCoordinator(d, nil, t.TempDir())
+	job := &protocol.JobSpecification{JobID: "job-cancel-prepare", PlanID: "plan"}
+	result, err := coord.ExecuteJob(ctx, job, "", "")
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, result)
+	assert.Equal(t, "cancelled", result.Conclusion)
 }

@@ -1,94 +1,31 @@
-import { useId } from 'react';
 import { cn } from '@/lib/utils';
 
+const BODY_PATH = 'M1 0H4V1H1ZM4 1H5V4H4V3H1V2H4ZM0 3H1V4H0ZM1 4H4V5H1Z';
+const PIXEL_PATH = 'M4 4H5V5H4Z';
+
 export interface ActrLogoProps {
-  /** Size in pixels (default: 28) */
+  kind?: 'mark' | 'lockup';
   size?: number;
-  /** Whether to render inside the dark squircle background (default: true) */
-  showSquircle?: boolean;
-  /** Additional CSS class names */
   className?: string;
-  /** Whether to render subtle electric cyan/blue neon glow on the action chevron */
-  showGlow?: boolean;
 }
 
-/**
- * ActrLogo - Official Brand Identity Glyph for actr.
- *
- * Geometric "a⟩" emblem fusing the actr monogram 'a' with a forward-pointing
- * action runner chevron '⟩', embodying kinetic velocity and pipeline dispatch.
- */
-export function ActrLogo({
-  size = 28,
-  showSquircle = true,
-  className,
-  showGlow = false,
-}: ActrLogoProps) {
-  const reactId = useId().replace(/:/g, '');
-  const glowId = `actr-glow-${reactId}`;
-  const gradId = `actr-grad-${reactId}`;
-
+export function ActrLogo({ kind = 'mark', size = 20, className }: ActrLogoProps) {
+  // A multiple of 5 keeps every pixel of the 5×5 mark sharp.
+  const sharpSize = Math.max(15, Math.floor(size / 5) * 5);
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 32 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      role="img"
-      aria-label="actr logo"
-      className={cn('flex-shrink-0 select-none', className)}
-    >
-      <defs>
-        <linearGradient id={gradId} x1="19.5" y1="10.5" x2="25" y2="21.5" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#38bdf8" />
-          <stop offset="100%" stopColor="#0070f3" />
-        </linearGradient>
-
-        {showGlow && (
-          <filter id={glowId} x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy="0" stdDeviation="1.5" floodColor="#0070f3" floodOpacity="0.6" />
-          </filter>
-        )}
-      </defs>
-
-      {showSquircle && (
-        <rect
-          x="0.75"
-          y="0.75"
-          width="30.5"
-          height="30.5"
-          rx="7"
-          fill="#141414"
-          stroke="#2a2a2a"
-          strokeWidth="1.2"
-        />
-      )}
-
-      {/* Geometric 'a' bowl & stem */}
-      <circle
-        cx="12.5"
-        cy="16.5"
-        r="4.5"
-        stroke="#FFFFFF"
-        strokeWidth="2.2"
-      />
-      <path
-        d="M17 12V21"
-        stroke="#FFFFFF"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      />
-
-      {/* Action Runner Chevron (⟩) */}
-      <path
-        d="M19.5 10.5L25 16L19.5 21.5"
-        stroke={`url(#${gradId})`}
-        strokeWidth="2.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        filter={showGlow ? `url(#${glowId})` : undefined}
-      />
-    </svg>
+    <span className={cn('inline-flex min-w-0 select-none items-center gap-2', className)}>
+      <svg
+        width={sharpSize}
+        height={sharpSize}
+        viewBox="0 0 5 5"
+        role="img"
+        aria-label="actr"
+        className="flex-shrink-0"
+      >
+        <path d={BODY_PATH} className="fill-gray-1000" />
+        <path d={PIXEL_PATH} className="fill-blue-700" />
+      </svg>
+      {kind === 'lockup' && <span className="heading-16 text-gray-1000">actr</span>}
+    </span>
   );
 }

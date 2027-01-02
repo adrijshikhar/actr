@@ -2,10 +2,12 @@ package monitor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -707,5 +709,15 @@ func TestServer_Publish_PreservesStatusWhenEmptyAndCleansTelemetryPersist(t *tes
 	}
 	if stillTracked {
 		t.Fatal("expected lastTelemetryPersist entry deleted on EventJobFinish")
+	}
+}
+
+func TestSnapshotReportsTheDaemonVersion(t *testing.T) {
+	srv := NewServer("unused.sock", "r").WithVersion("v1.2.3")
+	rec := httptest.NewRecorder()
+	srv.handleSnapshot(rec, httptest.NewRequest(http.MethodGet, "/snapshot", nil))
+	var snap Snapshot
+	if err := json.NewDecoder(rec.Body).Decode(&snap); err != nil || snap.Version != "v1.2.3" {
+		t.Fatalf("version %q, error %v", snap.Version, err)
 	}
 }

@@ -72,47 +72,60 @@ func installLinux(unitName string, pathFn func() (string, error), content string
 }
 
 func statusLinux(unitName string, pathFn func() (string, error)) (string, error) {
-	unitPath, err := pathFn()
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(unitPath); errors.Is(err, os.ErrNotExist) {
-		return "not installed", nil
-	} else if err != nil {
-		return "", fmt.Errorf("stat unit %s: %w", unitPath, err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancel()
+	status, _, err := statusLinuxContext(ctx, unitName, pathFn)
+	return status, err
+}
+
+func statusLinuxContext(ctx context.Context, unitName string, pathFn func() (string, error)) (string, string, error) {
+	unitPath, err := pathFn()
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := os.Stat(unitPath); errors.Is(err, os.ErrNotExist) {
+		return "not installed", "not installed", nil
+	} else if err != nil {
+		return "", "", fmt.Errorf("stat unit %s: %w", unitPath, err)
+	}
 	out, err := execCommand(ctx, "systemctl", "--user", "is-active", unitName).CombinedOutput()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", fmt.Errorf("systemctl is-active %s failed: %w", unitName, ctxErr)
+		return "", "", fmt.Errorf("systemctl is-active %s failed: %w", unitName, ctxErr)
 	}
 	state := strings.TrimSpace(string(out))
 	if err == nil {
 		switch state {
 		case "active", "reloading", "refreshing":
-			return "running", nil
+			return "running", state, nil
 		}
-		return "", fmt.Errorf("unexpected systemctl is-active output for %s: %q", unitName, state)
+		return "", "", fmt.Errorf("unexpected systemctl is-active output for %s: %q", unitName, state)
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		code := exitErr.ExitCode()
 		switch state {
-		case "inactive", "failed", "deactivating", "activating":
+		case "inactive", "failed":
 			if code == 3 {
-				return "installed/stopped", nil
+				return "installed/stopped", state, nil
+			}
+		case "deactivating":
+			if code == 3 {
+				return "stopping", state, nil
+			}
+		case "activating":
+			if code == 3 {
+				return "starting", state, nil
 			}
 		case "unknown":
 			if code == 4 {
-				return "installed/stopped", nil
+				return "installed/stopped", state, nil
 			}
 		}
 	}
 	if state != "" {
-		return "", fmt.Errorf("systemctl is-active %s failed: %s: %w", unitName, state, err)
+		return "", "", fmt.Errorf("systemctl is-active %s failed: %s: %w", unitName, state, err)
 	}
-	return "", fmt.Errorf("systemctl is-active %s failed: %w", unitName, err)
+	return "", "", fmt.Errorf("systemctl is-active %s failed: %w", unitName, err)
 }
 
 func startLinux(unitName string) error {
@@ -159,8 +172,12 @@ func isSystemdUnitNotLoaded(ctx context.Context, unitName string, err error, out
 		strings.Contains(lower, "unit file "+unitLower+" does not exist")
 }
 
-func stopLinuxContext(ctx context.Context, unitName string) (string, error) {
-	out, err := execCommand(ctx, "systemctl", "--user", "stop", unitName).CombinedOutput()
+func stopLinuxContext(ctx context.Context, unitName string, wait bool) (string, error) {
+	args := []string{"--user", "stop", unitName}
+	if !wait {
+		args = append(args, "--no-block")
+	}
+	out, err := execCommand(ctx, "systemctl", args...).CombinedOutput()
 	outStr := strings.TrimSpace(string(out))
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return outStr, fmt.Errorf("systemctl stop failed: %w", ctxErr)
@@ -171,11 +188,16 @@ func stopLinuxContext(ctx context.Context, unitName string) (string, error) {
 	return outStr, nil
 }
 
-func stopLinux(unitName string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultCommandTimeout)
+func stopLinux(unitName string, pathFn func() (string, error)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
-	_, err := stopLinuxContext(ctx, unitName)
-	return err
+	if _, err := stopLinuxContext(ctx, unitName, false); err != nil {
+		return err
+	}
+	return waitForServiceStop(ctx, func(pollCtx context.Context) (string, error) {
+		_, rawState, err := statusLinuxContext(pollCtx, unitName, pathFn)
+		return rawState, err
+	})
 }
 
 func uninstallLinux(unitName string, pathFn func() (string, error)) error {
@@ -191,7 +213,7 @@ func uninstallLinux(unitName string, pathFn func() (string, error)) error {
 
 	ctxStop, cancelStop := context.WithTimeout(context.Background(), defaultCommandTimeout)
 	defer cancelStop()
-	if outStop, errStop := stopLinuxContext(ctxStop, unitName); errStop != nil && !isSystemdUnitNotLoaded(ctxStop, unitName, errStop, outStop) {
+	if outStop, errStop := stopLinuxContext(ctxStop, unitName, true); errStop != nil && !isSystemdUnitNotLoaded(ctxStop, unitName, errStop, outStop) {
 		return errStop
 	}
 
@@ -266,9 +288,9 @@ func Start() error {
 	return startLinux(ServiceUnitName)
 }
 
-// Stop stops the runner systemd service.
+// Stop stops the runner systemd service and waits up to defaultStopTimeout for drain.
 func Stop() error {
-	return stopLinux(ServiceUnitName)
+	return stopLinux(ServiceUnitName, unitPathFunc)
 }
 
 // Uninstall stops, disables, and removes the runner systemd unit file.
@@ -303,9 +325,9 @@ func StartWeb() error {
 	return startLinux(WebServiceUnitName)
 }
 
-// StopWeb stops the web dashboard systemd service.
+// StopWeb stops the web dashboard systemd service and waits up to defaultStopTimeout for drain.
 func StopWeb() error {
-	return stopLinux(WebServiceUnitName)
+	return stopLinux(WebServiceUnitName, webUnitPathFunc)
 }
 
 // UninstallWeb stops, disables, and removes the web dashboard systemd unit file.

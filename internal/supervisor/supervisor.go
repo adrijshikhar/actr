@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/power"
+	"github.com/adrijshikhar/actr/internal/runnerlog"
 	"github.com/adrijshikhar/actr/internal/telemetry"
 )
 
@@ -25,11 +27,11 @@ type Supervisor struct {
 	monServer     *monitor.Server
 	tracer        *telemetry.Manager
 	powerMgr      *power.Manager
+	runnerEvents  *runnerlog.Recorder
 	workers       map[string]*RepoWorker
 	pollingCtx    context.Context
 	pollingCancel context.CancelFunc
 	jobCtx        context.Context
-	jobCancel     context.CancelFunc
 	drainWg       sync.WaitGroup
 	statusWg      sync.WaitGroup
 	running       bool
@@ -125,6 +127,11 @@ func (s *Supervisor) Config() *config.SupervisorConfig {
 // Start boots the IPC monitor server and repository workers, awaiting context cancellation
 // and performing an orderly, graceful drain before returning.
 func (s *Supervisor) Start(ctx context.Context) error {
+	// Leave time for the monitor, runner log, and telemetry to flush.
+	return s.start(ctx, 10*time.Second, workerWindDownTimeout)
+}
+
+func (s *Supervisor) start(ctx context.Context, drainTimeout, windDownTimeout time.Duration) error {
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
@@ -132,10 +139,9 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	}
 	s.running = true
 
-	jobCtx, jobCancel := context.WithCancel(context.WithoutCancel(ctx))
-	defer jobCancel()
+	jobCtx, jobCancel := engine.WithDaemonJobContext(ctx)
+	defer jobCancel(nil)
 	s.jobCtx = jobCtx
-	s.jobCancel = jobCancel
 
 	pollingCtx, pollingCancel := context.WithCancel(ctx)
 	defer pollingCancel()
@@ -155,6 +161,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	for alias, w := range s.workers {
 		if err := w.Start(jobCtx, pollingCtx); err != nil {
 			logger.Error("failed to start worker", "repo", alias, "error", err)
+			w.runnerEvents.RunnerError(w.runnerName(), err)
 		}
 	}
 	s.mu.Unlock()
@@ -178,46 +185,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 
 	<-pollingCtx.Done()
 
-	// 1. Immediately halt broker message polling
-	pollingCancel()
-
-	// 2. Concurrently drain all workers with a 30-second deadline while jobCtx remains alive
-	drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer drainCancel()
-
-	s.mu.RLock()
-	workersToDrain := make([]*RepoWorker, 0, len(s.workers))
-	for _, w := range s.workers {
-		workersToDrain = append(workersToDrain, w)
-	}
-	s.mu.RUnlock()
-
-	for _, w := range workersToDrain {
-		s.drainWg.Add(1)
-		go func(worker *RepoWorker) {
-			defer s.drainWg.Done()
-			if err := worker.Stop(drainCtx); err != nil {
-				logger.Warn("worker stop encountered error or timed out", "repo", worker.repoAlias, "error", err)
-			}
-			if err := worker.Close(); err != nil {
-				logger.Warn("failed to close worker resources", "repo", worker.repoAlias, "error", err)
-			}
-		}(w)
-	}
-	s.drainWg.Wait()
-
-	// 3. Cancel job context after drain completes or times out
-	jobCancel()
-
-	// Bounded wait for all worker done channels to complete wind-down after job cancellation
-	windDownCtx, windDownCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	for _, w := range workersToDrain {
-		select {
-		case <-w.doneCh:
-		case <-windDownCtx.Done():
-		}
-	}
-	windDownCancel()
+	s.shutdownWorkers(ctx, jobCancel, drainTimeout, windDownTimeout)
 
 	s.statusWg.Wait()
 
@@ -286,6 +254,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			if s.powerMgr != nil {
 				w.WithPowerManager(s.powerMgr)
 			}
+			w.runnerEvents = s.runnerEvents
 			replacementWorkers[alias] = w
 		}
 	}
@@ -325,7 +294,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 
 	drainParentCtx := context.Background()
 	if baseJobCtx != nil {
-		drainParentCtx = context.WithoutCancel(baseJobCtx)
+		drainParentCtx = baseJobCtx
 	}
 	drainAndCloseWorker := func(worker *RepoWorker, label string) {
 		defer s.drainWg.Done()
@@ -333,6 +302,11 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 		defer drainCancel()
 		if err := worker.Stop(drainCtx); err != nil {
 			logger.Warn("failed to cleanly stop "+label+" worker", "repo", worker.repoAlias, "error", err)
+			if engine.IsDaemonShutdown(drainCtx) {
+				windDownCtx, cancel := context.WithTimeout(context.WithoutCancel(drainCtx), workerWindDownTimeout)
+				defer cancel()
+				worker.waitForShutdown(windDownCtx)
+			}
 		}
 		if err := worker.Close(); err != nil {
 			logger.Warn("failed to close "+label+" worker resources", "repo", worker.repoAlias, "error", err)
@@ -374,6 +348,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 		if s.running {
 			if err := w.Start(s.jobCtx, s.pollingCtx); err != nil {
 				logger.Error("failed to start worker", "repo", alias, "error", err)
+				w.runnerEvents.RunnerError(w.runnerName(), err)
 			}
 		}
 	}
@@ -394,6 +369,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 
 	s.updateMonitorStatus()
 	logger.Info("supervisor configuration reloaded", "maxConcurrentJobs", newCfg.Global.MaxConcurrentJobs)
+	s.runnerEvents.Info("daemon", fmt.Sprintf("Settings loaded again: at most %d jobs at once", newCfg.Global.MaxConcurrentJobs))
 	return nil
 }
 

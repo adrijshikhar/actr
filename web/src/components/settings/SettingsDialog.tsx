@@ -1,0 +1,221 @@
+import { CircleHelp, Download, HardDrive, Keyboard, Server, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
+import { IconButton } from '@/components/ui/button';
+import { Dot } from '@/components/ui/controls';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useAppContext, type NavTab, type SettingsSection } from '@/context/AppContext';
+import type { RunnerInfo, RunRecord, ServiceStatusResponse, StatusResponse } from '@/lib/api';
+import type { DaemonActionOptions, DaemonFailure } from '@/lib/daemon';
+import type { LogTimeMode } from '@/lib/format';
+import type { ThemePreference } from '@/lib/theme';
+import type { ToastItemInput } from '@/lib/toast-queue';
+import { cn } from '@/lib/utils';
+import { SettingsDaemonSection } from './SettingsDaemonSection';
+import { SettingsGeneralSection } from './SettingsGeneralSection';
+import { SettingsHelpSection } from './SettingsHelpSection';
+import { SettingsShortcutsSection } from './SettingsShortcutsSection';
+import { SettingsStorageSection } from './SettingsStorageSection';
+import { SettingsUpdatesSection } from './SettingsUpdatesSection';
+
+export interface SettingsDialogProps {
+  settingsSection?: SettingsSection | null;
+  closeSettings?: () => void;
+  openSettings?: (section?: SettingsSection) => void;
+  theme?: ThemePreference;
+  setTheme?: (next: ThemePreference) => void;
+  logTimes?: LogTimeMode;
+  setLogTimes?: (next: LogTimeMode) => void;
+  serviceStatus?: ServiceStatusResponse | null;
+  status?: StatusResponse | null;
+  runners?: RunnerInfo[];
+  runs?: RunRecord[];
+  handleStartDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
+  handleStopDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
+  serviceActionPending?: boolean;
+  updateAvailable?: boolean;
+  isPhone?: boolean;
+  pushToast?: (toast: ToastItemInput) => void;
+  setStopModalOpen?: (open: boolean) => void;
+  setActiveTab?: (tab: NavTab) => void;
+  openDaemonLog?: () => void;
+  onRestartDaemon?: (options?: DaemonActionOptions) => Promise<DaemonFailure | void>;
+  onRefreshAll?: () => Promise<void>;
+}
+
+interface SectionDef {
+  id: SettingsSection;
+  label: string;
+  icon: LucideIcon;
+}
+
+const DESKTOP_SECTIONS: SectionDef[] = [
+  { id: 'general', label: 'General', icon: SlidersHorizontal },
+  { id: 'daemon', label: 'Daemon', icon: Server },
+  { id: 'updates', label: 'Updates', icon: Download },
+  { id: 'storage', label: 'Storage', icon: HardDrive },
+  { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
+  { id: 'help', label: 'Help', icon: CircleHelp },
+];
+
+const PHONE_SECTIONS: SectionDef[] = DESKTOP_SECTIONS.filter((s) => s.id !== 'shortcuts');
+
+function useOptionalAppContext() {
+  try {
+    return useAppContext();
+  } catch {
+    return null;
+  }
+}
+
+function normalizeSection(section: SettingsSection | null | undefined, isPhone: boolean): SettingsSection | null {
+  if (!section) return null;
+  return section === 'shortcuts' && isPhone ? 'general' : section;
+}
+
+function resolveDialogBindings(props: SettingsDialogProps) {
+  const ctx = useOptionalAppContext();
+  const isPhone = props.isPhone ?? ctx?.isPhone ?? false;
+  return {
+    isPhone,
+    activeSection: normalizeSection(
+      props.settingsSection !== undefined ? props.settingsSection : ctx?.settingsSection,
+      isPhone
+    ),
+    closeSettings: props.closeSettings ?? ctx?.closeSettings ?? (() => {}),
+    openSettings: props.openSettings ?? ctx?.openSettings ?? (() => {}),
+    theme: props.theme ?? ctx?.theme ?? 'system',
+    setTheme: props.setTheme ?? ctx?.setTheme ?? (() => {}),
+    logTimes: props.logTimes ?? ctx?.logTimes ?? 'utc',
+    setLogTimes: props.setLogTimes ?? ctx?.setLogTimes ?? (() => {}),
+    serviceStatus: props.serviceStatus !== undefined ? props.serviceStatus : (ctx?.serviceStatus ?? null),
+    status: props.status !== undefined ? props.status : (ctx?.status ?? null),
+    runners: props.runners ?? ctx?.runners ?? [],
+    runs: props.runs ?? ctx?.runs ?? [],
+    handleStartDaemon: props.handleStartDaemon ?? ctx?.handleStartDaemon ?? (async () => {}),
+    handleStopDaemon: props.handleStopDaemon ?? ctx?.handleStopDaemon ?? (async () => {}),
+    serviceActionPending: props.serviceActionPending ?? ctx?.serviceActionPending ?? false,
+    updateAvailable: props.updateAvailable ?? ctx?.updateAvailable ?? false,
+    pushToast: props.pushToast ?? ctx?.pushToast ?? (() => {}),
+    setStopModalOpen: props.setStopModalOpen ?? ctx?.setStopModalOpen ?? (() => {}),
+    setActiveTab: props.setActiveTab ?? ctx?.setActiveTab ?? (() => {}),
+    openDaemonLog: props.openDaemonLog ?? ctx?.openDaemonLog ?? (() => {}),
+    onRefreshAll: props.onRefreshAll ?? ctx?.refreshAll,
+    onRestartDaemon: props.onRestartDaemon ?? ctx?.handleRestartDaemon,
+  };
+}
+
+type Bindings = ReturnType<typeof resolveDialogBindings>;
+
+function SettingsPane({ b, section }: { b: Bindings; section: SettingsSection }) {
+  const openRunners = () => { b.setActiveTab('runners'); b.closeSettings(); };
+  if (section === 'general') {
+    return <SettingsGeneralSection theme={b.theme} setTheme={b.setTheme} logTimes={b.logTimes} setLogTimes={b.setLogTimes} isPhone={b.isPhone} />;
+  }
+  if (section === 'daemon') return <SettingsDaemonSection {...b} onOpenRunners={openRunners} />;
+  if (section === 'updates') return <SettingsUpdatesSection isPhone={b.isPhone} />;
+  if (section === 'storage') return <SettingsStorageSection isPhone={b.isPhone} />;
+  if (section === 'shortcuts') return <SettingsShortcutsSection />;
+  return <SettingsHelpSection isPhone={b.isPhone} onOpenRunners={openRunners} />;
+}
+
+function UpdateMark({ b, section }: { b: Bindings; section: SettingsSection }) {
+  if (section !== 'updates' || !b.updateAvailable) return null;
+  return <><Dot tone="blue" className={b.isPhone ? undefined : 'ml-auto'} /><span className="sr-only">, update available</span></>;
+}
+
+function CloseButton({ b }: { b: Bindings }) {
+  return <IconButton label="Close settings" icon={X} variant="tertiary" size={b.isPhone ? 'phone' : 'default'} onClick={b.closeSettings} />;
+}
+
+const PANE = 'flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto';
+
+function PhoneLayout({ b }: { b: Bindings }) {
+  return (
+    <>
+      <div className="flex h-14 shrink-0 items-center justify-between pl-4 pr-2">
+        <DialogTitle>Settings</DialogTitle>
+        <CloseButton b={b} />
+      </div>
+      <TabsList aria-label="Settings sections" className="shrink-0 gap-4 overflow-x-auto [scrollbar-width:none]">
+        {PHONE_SECTIONS.map(({ id, label }) => <TabsTrigger key={id} value={id}>{label}<UpdateMark b={b} section={id} /></TabsTrigger>)}
+      </TabsList>
+      {PHONE_SECTIONS.map(({ id }) => (
+        <TabsContent key={id} value={id} className={cn(PANE, 'px-4 pt-2 pb-[calc(24px+env(safe-area-inset-bottom))]')}>
+          <SettingsPane b={b} section={id} />
+        </TabsContent>
+      ))}
+    </>
+  );
+}
+
+function DesktopLayout({ b }: { b: Bindings }) {
+  return (
+    <>
+      <div className="flex w-[200px] shrink-0 flex-col border-r bg-background-200 px-3">
+        <DialogTitle className="heading-16 flex h-14 shrink-0 items-center px-3">Settings</DialogTitle>
+        <TabsList aria-label="Settings sections" className="flex-col gap-1 border-b-0 md:px-0">
+          {DESKTOP_SECTIONS.map(({ id, label, icon: Icon }) => (
+            <TabsTrigger
+              key={id}
+              value={id}
+              className="h-9 w-full justify-start gap-3 rounded-md border-b-0 px-3 md:h-9 data-[state=active]:bg-gray-200"
+            >
+              <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <span className="truncate">{label}</span>
+              <UpdateMark b={b} section={id} />
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </div>
+      {DESKTOP_SECTIONS.map(({ id, label }) => (
+        <TabsContent key={id} value={id} className="flex min-w-0 flex-1 flex-col">
+          <div className="flex h-14 shrink-0 items-center justify-between gap-4 pl-6 pr-4">
+            <h3 className="heading-20">{label}</h3>
+            <CloseButton b={b} />
+          </div>
+          <div className={cn(PANE, 'px-6 pb-6 pt-2')}>
+            <SettingsPane b={b} section={id} />
+          </div>
+        </TabsContent>
+      ))}
+    </>
+  );
+}
+
+// Focus the chosen section, not the close cross (its tooltip would open with the dialog).
+function focusChosenSection(event: Event) {
+  const content = event.currentTarget as HTMLElement;
+  const chosen = content.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  if (!chosen) return;
+  event.preventDefault();
+  chosen.focus();
+}
+
+export function SettingsDialog(props: SettingsDialogProps) {
+  const b = resolveDialogBindings(props);
+  if (!b.activeSection) return null;
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) b.closeSettings(); }}>
+      <DialogContent
+        onOpenAutoFocus={focusChosenSection}
+        className={cn(
+          'gap-0 overflow-hidden p-0',
+          b.isPhone
+            ? 'left-0 top-0 h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top)]'
+            : 'h-[640px] w-[840px] max-w-[calc(100vw-32px)] flex-row'
+        )}
+      >
+        <DialogDescription className="sr-only">Configure theme, log times, notifications, daemon service, updates, storage, shortcuts, and help.</DialogDescription>
+        <Tabs
+          value={b.activeSection}
+          onValueChange={(next) => b.openSettings(next as SettingsSection)}
+          orientation={b.isPhone ? 'horizontal' : 'vertical'}
+          className={cn('flex min-h-0 min-w-0 flex-1', b.isPhone && 'flex-col')}
+        >
+          {b.isPhone ? <PhoneLayout b={b} /> : <DesktopLayout b={b} />}
+        </Tabs>
+      </DialogContent>
+    </Dialog>
+  );
+}

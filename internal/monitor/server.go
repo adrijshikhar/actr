@@ -18,6 +18,8 @@ import (
 type Server struct {
 	sockPath   string
 	runnerName string
+	version    string
+	startedAt  time.Time
 	listener   net.Listener
 	httpServer *http.Server
 
@@ -29,6 +31,7 @@ type Server struct {
 	telemetry             *TelemetrySample
 	supervisorStatus      *SupervisorStatus
 	reloadFn              func() error
+	holder                Holder
 	historyStore          HistoryStore
 	maxRuns               int
 	maxDiskBytes          int64
@@ -60,6 +63,7 @@ func NewServer(sockPath string, runnerName string) *Server {
 	return &Server{
 		sockPath:             sockPath,
 		runnerName:           runnerName,
+		startedAt:            time.Now().UTC(),
 		jobs:                 make(map[string]*JobInfo),
 		recentJobs:           make([]*JobInfo, 0),
 		activeJobs:           make([]*JobInfo, 0),
@@ -107,6 +111,14 @@ func (s *Server) WithTelemetryRetention(maxRows int, maxAge time.Duration) *Serv
 	defer s.mu.Unlock()
 	s.maxTelemetryRows = maxRows
 	s.maxTelemetryAge = maxAge
+	return s
+}
+
+// WithVersion sets the program version that the snapshot reports.
+func (s *Server) WithVersion(v string) *Server {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = v
 	return s
 }
 
@@ -405,6 +417,13 @@ func (s *Server) sortRecentJobsLocked() {
 	s.enforceRetentionBoundsLocked()
 }
 
+// SetStartedAt overrides the server start timestamp (intended for testing uptime calculations).
+func (s *Server) SetStartedAt(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startedAt = t
+}
+
 // Start opens the Unix domain socket, applies permission 0600,
 // and starts serving HTTP requests.
 func (s *Server) Start() error {
@@ -436,13 +455,18 @@ func (s *Server) Start() error {
 		_ = l.Close()
 		return fmt.Errorf("chmod socket 0600: %w", err)
 	}
+	s.mu.Lock()
+	s.startedAt = time.Now().UTC()
 	s.listener = l
+	s.mu.Unlock()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /snapshot", s.handleSnapshot)
 	mux.HandleFunc("GET /stream", s.handleStream)
 	mux.HandleFunc("GET /runs/{runID}/steps/{stepID}/logs", s.handleHistoricalStepLogs)
 	mux.HandleFunc("POST /reload", s.handleReload)
+	mux.HandleFunc("POST /retention", s.handleRetention)
+	s.registerHold(mux)
 
 	s.httpServer = &http.Server{
 		Handler:           mux,
@@ -597,8 +621,18 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		statusCopy = &cp
 	}
 
+	var uptimeSeconds int64
+	if !s.startedAt.IsZero() {
+		uptimeSeconds = int64(time.Since(s.startedAt).Seconds())
+		if uptimeSeconds < 0 {
+			uptimeSeconds = 0
+		}
+	}
+
 	snap := Snapshot{
 		RunnerName:       s.runnerName,
+		UptimeSeconds:    uptimeSeconds,
+		Version:          s.version,
 		SupervisorStatus: statusCopy,
 		ActiveJobs:       activeJobsCopy,
 		RecentJobs:       recentJobsCopy,
@@ -895,16 +929,6 @@ func (s *Server) applyJobFinishLocked(ev Event, store HistoryStore) []persistTas
 		mCopy := *peakMetrics
 		finishMetrics = &mCopy
 	}
-	finishMaxRuns := s.maxRuns
-	if finishMaxRuns <= 0 {
-		finishMaxRuns = 50
-	}
-	finishMaxDisk := s.maxDiskBytes
-	if finishMaxDisk <= 0 {
-		finishMaxDisk = 200 * 1024 * 1024
-	}
-	finishMaxTelemetryRows := s.maxTelemetryRows
-	finishMaxTelemetryAge := s.maxTelemetryAge
 	return []persistTask{
 		{
 			wait: true,
@@ -916,11 +940,12 @@ func (s *Server) applyJobFinishLocked(ev Event, store HistoryStore) []persistTas
 		},
 		{
 			fn: func() {
-				if _, err := store.Prune(finishMaxRuns, finishMaxDisk); err != nil {
+				maxRuns, maxDisk, maxRows, maxAge := s.retentionLimits()
+				if _, err := store.Prune(maxRuns, maxDisk); err != nil {
 					s.logPersistError("Prune", err)
 				}
-				if tStore, ok := store.(TelemetryStore); ok && (finishMaxTelemetryRows > 0 || finishMaxTelemetryAge > 0) {
-					if _, err := tStore.PruneTelemetry(finishMaxTelemetryRows, finishMaxTelemetryAge); err != nil {
+				if tStore, ok := store.(TelemetryStore); ok && (maxRows > 0 || maxAge > 0) {
+					if _, err := tStore.PruneTelemetry(maxRows, maxAge); err != nil {
 						s.logPersistError("PruneTelemetry", err)
 					}
 				}
@@ -1110,15 +1135,14 @@ func (s *Server) applyTelemetryEventLocked(ev Event, store HistoryStore) []persi
 				}
 				s.telemetryPersistCount++
 				shouldPrune := s.telemetryPersistCount%300 == 0 && (s.maxTelemetryRows > 0 || s.maxTelemetryAge > 0)
-				pruneRows := s.maxTelemetryRows
-				pruneAge := s.maxTelemetryAge
 				pending = append(pending, persistTask{
 					fn: func() {
 						if err := tStore.RecordTelemetrySample(runID, repoAlias, sampleCopy); err != nil {
 							s.logPersistError("RecordTelemetrySample", err)
 						}
 						if shouldPrune {
-							if _, err := tStore.PruneTelemetry(pruneRows, pruneAge); err != nil {
+							_, _, maxRows, maxAge := s.retentionLimits()
+							if _, err := tStore.PruneTelemetry(maxRows, maxAge); err != nil {
 								s.logPersistError("PruneTelemetry", err)
 							}
 						}

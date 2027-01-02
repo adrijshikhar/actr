@@ -778,7 +778,7 @@ func TestRunCommand_LimitFlags_InvalidInputs(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			ctx := context.Background()
 
-			code := dispatchWithContext(ctx, tt.args, &stdout, &stderr)
+			code := dispatchWithContext(ctx, append(tt.args, "--config-dir", t.TempDir()), &stdout, &stderr)
 			if code == 0 {
 				t.Fatalf("expected non-zero exit code for invalid input %v, got 0", tt.args)
 			}
@@ -1293,7 +1293,7 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 		jobSpec: &protocol.JobSpecification{JobID: "j1", PlanID: "p1"},
 	}
 	coord := &tokenCapturingCoordinator{}
-	ok, err := executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true)
+	ok, err := executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
 	if err != nil || !ok {
 		t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 	}
@@ -1310,7 +1310,7 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 		PlanID:    "p2",
 		Variables: map[string]string{"system.accessToken": "job-access-tok"},
 	}
-	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true)
+	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
 	if err != nil || !ok {
 		t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 	}
@@ -1351,7 +1351,7 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 			Steps:  []protocol.JobStep{{ID: "s1", Name: "check", Script: "echo ok"}},
 		},
 	}
-	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rsReal, realCoord, renewSrv.URL, protocol.JobRequestReference{}, "broker-auth-tok", true)
+	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rsReal, realCoord, renewSrv.URL, protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
 	if err != nil || !ok {
 		t.Fatalf("unexpected real coordinator error: ok=%v err=%v", ok, err)
 	}

@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
-	"github.com/adrijshikhar/actr/internal/demo"
 	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/logger"
@@ -278,6 +277,9 @@ func configureWebStartCmd(cmd *cobra.Command) {
 					if !errors.Is(svcErr, service.ErrUnsupportedOS) {
 						return fmt.Errorf("check web service status: %w", svcErr)
 					}
+				} else if svcStatus == "starting" || svcStatus == "stopping" {
+					fmt.Fprintf(cmd.OutOrStdout(), "actr web dashboard service is %s.\n", svcStatus)
+					return nil
 				} else if svcStatus == "installed/stopped" || svcStatus == "running" {
 					if svcStatus == "running" {
 						fmt.Fprintln(cmd.OutOrStdout(), "🚀 actr web dashboard service is already running")
@@ -440,7 +442,7 @@ func isManagedWebServiceRunning() (bool, error) {
 		}
 		return false, fmt.Errorf("check web service status: %w", svcErr)
 	}
-	return svcStatus == "running", nil
+	return svcStatus == "running" || svcStatus == "starting" || svcStatus == "stopping", nil
 }
 
 func stopManagedWebService(cmd *cobra.Command, cfgDir string) error {
@@ -555,6 +557,8 @@ func newWebStatusCmd() *cobra.Command {
 					switch svcStatus {
 					case "running":
 						fmt.Fprintln(cmd.OutOrStdout(), "● actr web dashboard service is running.")
+					case "starting", "stopping":
+						fmt.Fprintf(cmd.OutOrStdout(), "▲ actr web dashboard service is %s.\n", svcStatus)
 					case "installed/stopped":
 						fmt.Fprintln(cmd.OutOrStdout(), "○ actr web dashboard is stopped (OS service installed).")
 					default:
@@ -726,15 +730,26 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	return nil
 }
 
-func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
+func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
+	// After an update this process turns into the new program. Registered first, so that it
+	// runs last: the lock, the PID file and the database are released by then.
+	var runNewProgram func(token string) error
+	var token string
+	defer func() {
+		if retErr == nil && runNewProgram != nil {
+			retErr = runNewProgram(token)
+		}
+	}()
+
 	port, host, devMode, noOpen, demoMode, cfgDir, sockPath := opts.port, opts.host, opts.devMode, opts.noOpen, opts.demoMode, opts.cfgDir, opts.sockPath
 	if host == "" {
 		host = service.DefaultWebHost
 	}
-	token, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
+	resolvedToken, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
 	if err != nil {
 		return err
 	}
+	token = resolvedToken
 
 	if info, err := readWebPID(cfgDir); err == nil && isProcessAlive(info.PID) {
 		displayHost := webDisplayHost(info.Host)
@@ -764,78 +779,43 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 
 	masker := engine.NewSecretMasker()
 
-	var tmpDemoDir string
-	defer func() {
-		if tmpDemoDir != "" {
-			_ = os.RemoveAll(tmpDemoDir)
-		}
-	}()
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	if demoMode {
-		var err error
-		tmpDemoDir, err = os.MkdirTemp("", "actr-demo-web-*")
+		cleanup, err := configureDemoWeb(cmd.Context(), &serverCfg, masker)
 		if err != nil {
-			return fmt.Errorf("create demo temp dir: %w", err)
+			return err
 		}
-		demoStore, err := history.NewSQLiteStore(filepath.Join(tmpDemoDir, "demo_history.db"))
-		if err != nil {
-			return fmt.Errorf("create demo sqlite store: %w", err)
-		}
-		defer func() { _ = demoStore.Close() }()
-
-		if err := demo.SeedHistoryStore(demoStore); err != nil {
-			return fmt.Errorf("seed demo history store: %w", err)
-		}
-
-		tmpSock := filepath.Join(os.TempDir(), fmt.Sprintf("actr-demo-web-%d.sock", os.Getpid()))
-		demoCtx, cancel := context.WithCancel(cmd.Context())
-		defer cancel()
-
-		demoServer, err := demo.StartServerWithStore(demoCtx, tmpSock, demoStore)
-		if err != nil {
-			return fmt.Errorf("start demo monitor server: %w", err)
-		}
-		defer func() {
-			_ = demoServer.Stop()
-			_ = os.Remove(tmpSock)
-		}()
-
-		mClient := monitor.NewClient(tmpSock)
-		mAdapter := &monitorClientAdapter{client: mClient}
-		serverCfg.EventSubscriber = mAdapter
-		serverCfg.MetricsProvider = mAdapter
-
-		hAdapter := newHistoryRunStoreAdapter(demoStore, mClient)
-		hAdapter.demoMode = true
-		serverCfg.RunStore = hAdapter
-
-		serverCfg.RunnerProvider = &demoRunnerProvider{}
-		demoSecMgr := newDemoSecretManager()
-		serverCfg.SecretManager = demoSecMgr
-		for _, sec := range demoSecMgr.listSecretsInternal() {
-			masker.AddMask(sec.Value)
-		}
-		serverCfg.DaemonController = &demoDaemonController{status: "running"}
+		defer cleanup()
 	} else {
 		// 1. Monitor Client (EventSubscriber & MetricsProvider)
 		// Always initialize when sockPath is available because monitor.Client dials lazily on HTTP request
 		if sockPath == "" {
 			sockPath = filepath.Join(cfgDir, "daemon.sock")
 		}
+		serverCfg.DaemonSocket = sockPath
 		var mClient *monitor.Client
 		if sockPath != "" {
 			mClient = monitor.NewClient(sockPath)
 			mAdapter := &monitorClientAdapter{client: mClient}
 			serverCfg.EventSubscriber = mAdapter
 			serverCfg.MetricsProvider = mAdapter
+			serverCfg.UptimeProvider = mAdapter
 		}
+
+		// The settings work on this config folder's own files, whatever daemon --sock names.
+		ownDaemon := monitor.NewClient(filepath.Join(cfgDir, "daemon.sock"))
 
 		// 2. History RunStore
 		dbPath := filepath.Join(cfgDir, "history.db")
 		if store, err := history.NewSQLiteStore(dbPath); err == nil && store != nil {
 			defer func() { _ = store.Close() }()
-			serverCfg.RunStore = newHistoryRunStoreAdapter(store, mClient)
+			serverCfg.RunStore = newHistoryRunStoreAdapter(store)
+			serverCfg.Limits = newLimitsManager(cfgDir, store, ownDaemon)
 		}
+		serverCfg.Storage = newStorageManager(cfgDir, ownDaemon)
+		serverCfg.Updates, runNewProgram = newUpdateManager(ctx, cfgDir, ownDaemon, stop)
 
 		// 3. SecretManager & Masker
 		if vProvider, err := resolveVaultForDir(cfgDir); err == nil && vProvider != nil {
@@ -852,12 +832,10 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 		// 4. DaemonController
 		serverCfg.DaemonController = &serviceDaemonController{}
 	}
+	serverCfg.RunnerEvents, _ = serverCfg.RunStore.(web.RunnerEventStore)
 	serverCfg.Masker = masker
 
 	srv := web.NewServer(serverCfg)
-
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	if err := srv.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start web dashboard on port %d: %w", port, err)
@@ -942,9 +920,6 @@ func resolveVaultForDir(cfgDir string) (vault.Provider, error) {
 type historyRunStoreAdapter struct {
 	store    *history.SQLiteStore
 	demoMode bool
-	client   *monitor.Client
-	mu       sync.Mutex
-	samples  map[string][]*monitor.TelemetrySample
 }
 
 var _ web.RunStore = (*historyRunStoreAdapter)(nil)
@@ -991,53 +966,19 @@ func (a *historyRunStoreAdapter) GetTelemetryHistory(ctx context.Context, runID 
 	return a.store.GetRecentTelemetryContext(ctx, limit)
 }
 
-func newHistoryRunStoreAdapter(store *history.SQLiteStore, client *monitor.Client) *historyRunStoreAdapter {
-	return &historyRunStoreAdapter{
-		store:   store,
-		client:  client,
-		samples: make(map[string][]*monitor.TelemetrySample),
-	}
+func newHistoryRunStoreAdapter(store *history.SQLiteStore) *historyRunStoreAdapter {
+	return &historyRunStoreAdapter{store: store}
 }
 
 func (a *historyRunStoreAdapter) GetRuns(ctx context.Context, limit, offset int, repo, status, q string) ([]*history.RunRecord, int, error) {
-	if q == "" {
-		slice, total, err := a.store.QueryRunsContext(ctx, limit, offset, repo, status)
-		if err != nil {
-			return nil, 0, err
-		}
-		records := make([]*history.RunRecord, len(slice))
-		for i, sm := range slice {
-			records[i] = runSummaryToRecord(sm)
-		}
-		return records, total, nil
-	}
+	return a.GetRunsEndedSince(ctx, limit, offset, repo, status, q, time.Time{})
+}
 
-	summaries, err := a.store.ListRunsContext(ctx, 0)
+func (a *historyRunStoreAdapter) GetRunsEndedSince(ctx context.Context, limit, offset int, repo, status, q string, endedSince time.Time) ([]*history.RunRecord, int, error) {
+	slice, total, err := a.store.QueryRunsEndedSinceContext(ctx, limit, offset, repo, status, q, endedSince)
 	if err != nil {
 		return nil, 0, err
 	}
-	var filtered []*monitor.RunSummary
-	for _, s := range summaries {
-		if repo != "" && s.Repo != repo && s.RepoAlias != repo {
-			continue
-		}
-		if status != "" && string(s.Status) != status {
-			continue
-		}
-		if q != "" && !strings.Contains(s.Name, q) && !strings.Contains(s.ID, q) {
-			continue
-		}
-		filtered = append(filtered, s)
-	}
-	total := len(filtered)
-	if offset >= len(filtered) {
-		return []*history.RunRecord{}, total, nil
-	}
-	end := offset + limit
-	if limit <= 0 || end > len(filtered) {
-		end = len(filtered)
-	}
-	slice := filtered[offset:end]
 	records := make([]*history.RunRecord, len(slice))
 	for i, sm := range slice {
 		records[i] = runSummaryToRecord(sm)
@@ -1073,129 +1014,21 @@ func (a *historyRunStoreAdapter) GetStepLogsRange(ctx context.Context, runID, st
 }
 
 func (a *historyRunStoreAdapter) GetRunMetrics(ctx context.Context, runID string) ([]*monitor.TelemetrySample, error) {
-	if a.demoMode {
-		now := time.Now().UTC()
-		var samples []*monitor.TelemetrySample
-		for i := 20; i >= 0; i-- {
-			t := now.Add(-time.Duration(i*10) * time.Second)
-			factor := float64(20-i) / 20.0
-			cpu := 25.0 + 45.0*factor + float64((i*7)%15)
-			mem := uint64(180*1024*1024) + uint64(factor*float64(120*1024*1024))
-			diskWrite := uint64(2*1024*1024) + uint64((i%4)*1024*1024)
-			diskRead := uint64(5*1024*1024) + uint64((i%3)*2*1024*1024)
-			samples = append(samples, &monitor.TelemetrySample{
-				Timestamp:        t,
-				StepCPU:          cpu,
-				StepRSSBytes:     mem,
-				HostCPU:          cpu,
-				HostMemUsed:      mem,
-				DiskWriteRate:    diskWrite,
-				StepDiskReadRate: diskRead,
-				NetRxRate:        uint64(512 * 1024),
-				NetTxRate:        uint64(128 * 1024),
-			})
-		}
+	if a.store == nil {
+		return nil, nil
+	}
+	samples, err := a.store.GetRunTelemetryContext(ctx, runID, 0)
+	if err != nil || len(samples) > 0 || !a.demoMode {
+		return samples, err
+	}
+	run, err := a.store.GetRunContext(ctx, runID)
+	if err != nil || run == nil || !run.EndedAt.After(run.StartedAt) {
+		return samples, err
+	}
+	if run.MetricsSummary.PeakCPUPercent == 0 && run.MetricsSummary.PeakRSSBytes == 0 {
 		return samples, nil
 	}
-
-	// Prefer real persisted telemetry samples from SQLite when available.
-	if a.store != nil {
-		if persisted, err := a.store.GetRunTelemetryContext(ctx, runID, 0); err == nil && len(persisted) > 0 {
-			return persisted, nil
-		}
-	}
-
-	// If live daemon client is connected, try to sample live telemetry OUTSIDE mutex lock
-	var liveSample *monitor.TelemetrySample
-	if a.client != nil {
-		if snap, err := a.client.GetSnapshot(ctx); err == nil && snap != nil && snap.Telemetry != nil {
-			isActiveForRun := false
-			for _, job := range snap.ActiveJobs {
-				if job != nil && job.ID == runID {
-					isActiveForRun = true
-					break
-				}
-			}
-			if isActiveForRun {
-				sampleCopy := *snap.Telemetry
-				liveSample = &sampleCopy
-			}
-		}
-	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if liveSample != nil {
-		existing := a.samples[runID]
-		if len(existing) == 0 || !existing[len(existing)-1].Timestamp.Equal(liveSample.Timestamp) {
-			existing = append(existing, liveSample)
-			if len(existing) > 60 {
-				existing = existing[len(existing)-60:]
-			}
-			// Cap total tracked runs in a.samples to prevent unbounded growth
-			if len(a.samples) >= 50 && a.samples[runID] == nil {
-				for k := range a.samples {
-					delete(a.samples, k)
-					break
-				}
-			}
-			a.samples[runID] = existing
-		}
-	}
-
-	if len(a.samples[runID]) > 0 {
-		out := make([]*monitor.TelemetrySample, len(a.samples[runID]))
-		for i, s := range a.samples[runID] {
-			sampleCopy := *s
-			out[i] = &sampleCopy
-		}
-		return out, nil
-	}
-
-	// For completed/historical runs, synthesize samples from RunMetricsSummary if available
-	if a.store != nil {
-		run, err := a.store.GetRunContext(ctx, runID)
-		if err == nil && run != nil && (run.MetricsSummary.PeakCPUPercent > 0 || run.MetricsSummary.PeakRSSBytes > 0) {
-			startTime := run.StartedAt
-			if startTime.IsZero() {
-				startTime = time.Now().Add(-time.Duration(run.DurationSec) * time.Second)
-			}
-			duration := time.Duration(run.DurationSec) * time.Second
-			if duration <= 0 {
-				duration = 30 * time.Second
-			}
-			points := 10
-			var syn []*monitor.TelemetrySample
-			for i := 0; i <= points; i++ {
-				frac := float64(i) / float64(points)
-				t := startTime.Add(time.Duration(float64(duration) * frac))
-				cpu := run.MetricsSummary.PeakCPUPercent * (0.3 + 0.7*frac)
-				mem := uint64(float64(run.MetricsSummary.PeakRSSBytes) * (0.4 + 0.6*frac))
-				diskRate := uint64(0)
-				if run.DurationSec > 0 {
-					diskRate = run.MetricsSummary.TotalDiskWrittenBytes / uint64(run.DurationSec)
-				}
-				netRate := uint64(0)
-				if run.DurationSec > 0 {
-					netRate = (run.MetricsSummary.TotalNetRxBytes + run.MetricsSummary.TotalNetTxBytes) / uint64(run.DurationSec)
-				}
-				syn = append(syn, &monitor.TelemetrySample{
-					Timestamp:     t,
-					StepCPU:       cpu,
-					StepRSSBytes:  mem,
-					HostCPU:       cpu,
-					HostMemUsed:   mem,
-					DiskWriteRate: diskRate,
-					NetRxRate:     netRate / 2,
-					NetTxRate:     netRate / 2,
-				})
-			}
-			return syn, nil
-		}
-	}
-
-	return []*monitor.TelemetrySample{}, nil
+	return demoRunMetrics(run), nil
 }
 
 // vaultSecretManagerAdapter adapts vault.Provider to satisfy web.SecretManager.
@@ -1228,6 +1061,8 @@ type monitorClientAdapter struct {
 
 var _ web.EventSubscriber = (*monitorClientAdapter)(nil)
 var _ web.MetricsProvider = (*monitorClientAdapter)(nil)
+var _ web.UptimeProvider = (*monitorClientAdapter)(nil)
+var _ web.SnapshotProvider = (*monitorClientAdapter)(nil)
 
 func (a *monitorClientAdapter) SubscribeEvents(ctx context.Context) (<-chan monitor.Event, func(), error) {
 	if a.client == nil {
@@ -1256,6 +1091,9 @@ func (a *monitorClientAdapter) SubscribeEvents(ctx context.Context) (<-chan moni
 }
 
 func (a *monitorClientAdapter) GetCurrentMetrics(ctx context.Context) (*monitor.RunnerMetrics, error) {
+	if a.client == nil {
+		return nil, errors.New("monitor client is nil")
+	}
 	snap, err := a.client.GetSnapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -1264,6 +1102,41 @@ func (a *monitorClientAdapter) GetCurrentMetrics(ctx context.Context) (*monitor.
 		return snap.Telemetry, nil
 	}
 	return nil, nil
+}
+
+func (a *monitorClientAdapter) GetUptime(ctx context.Context) (int64, error) {
+	if a.client == nil {
+		return 0, errors.New("monitor client is nil")
+	}
+	snap, err := a.client.GetSnapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if snap == nil {
+		return 0, nil
+	}
+	return snap.UptimeSeconds, nil
+}
+
+func (a *monitorClientAdapter) GetDaemonSnapshot(ctx context.Context) (*web.DaemonSnapshot, error) {
+	if a.client == nil {
+		return nil, errors.New("monitor client is nil")
+	}
+	snap, err := a.client.GetSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if snap == nil {
+		return &web.DaemonSnapshot{}, nil
+	}
+	out := &web.DaemonSnapshot{
+		Metrics:       snap.Telemetry,
+		UptimeSeconds: snap.UptimeSeconds,
+	}
+	if snap.SupervisorStatus != nil {
+		out.GlobalMaxJobs = snap.SupervisorStatus.GlobalMaxJobs
+	}
+	return out, nil
 }
 
 // serviceDaemonController adapts internal/service to satisfy web.DaemonController.
@@ -1367,64 +1240,5 @@ func (m *demoSecretManager) DeleteSecret(ctx context.Context, key string) error 
 		return vault.ErrSecretNotFound
 	}
 	delete(m.secrets, key)
-	return nil
-}
-
-// demoRunnerProvider satisfies web.RunnerProvider with representative runner topology.
-type demoRunnerProvider struct{}
-
-var _ web.RunnerProvider = (*demoRunnerProvider)(nil)
-
-func (d *demoRunnerProvider) GetRunners(ctx context.Context) ([]web.RunnerInfo, error) {
-	return []web.RunnerInfo{
-		{
-			Repo:           "adrijshikhar/actr",
-			Name:           "actr-runner-darwin-01",
-			Labels:         []string{"self-hosted", "macOS", "ARM64", "actr"},
-			MaxConcurrency: 4,
-			ActiveSlots:    2,
-			QueuedJobs:     1,
-			Status:         "online",
-		},
-		{
-			Repo:           "adrijshikhar/aim",
-			Name:           "aim-runner-linux-02",
-			Labels:         []string{"self-hosted", "Linux", "X64", "docker"},
-			MaxConcurrency: 4,
-			ActiveSlots:    1,
-			QueuedJobs:     0,
-			Status:         "online",
-		},
-	}, nil
-}
-
-// demoDaemonController satisfies web.DaemonController with interactive state toggle.
-type demoDaemonController struct {
-	mu     sync.Mutex
-	status string
-}
-
-var _ web.DaemonController = (*demoDaemonController)(nil)
-
-func (d *demoDaemonController) Status() (string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.status == "" {
-		d.status = "running"
-	}
-	return d.status, nil
-}
-
-func (d *demoDaemonController) Start() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.status = "running"
-	return nil
-}
-
-func (d *demoDaemonController) Stop() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.status = "stopped"
 	return nil
 }

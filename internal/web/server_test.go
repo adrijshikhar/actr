@@ -337,8 +337,13 @@ func (m *mockRunStore) GetRuns(ctx context.Context, limit, offset int, repo, sta
 		if status != "" && string(r.Status) != status {
 			continue
 		}
-		if q != "" && !strings.Contains(r.Name, q) && !strings.Contains(r.ID, q) {
-			continue
+		if q != "" {
+			ql := strings.ToLower(q)
+			if !strings.Contains(strings.ToLower(r.Workflow), ql) &&
+				!strings.Contains(strings.ToLower(r.Name), ql) &&
+				!strings.Contains(strings.ToLower(r.ID), ql) {
+				continue
+			}
 		}
 		filtered = append(filtered, r)
 	}
@@ -2246,17 +2251,21 @@ func TestServer_Service(t *testing.T) {
 	// 8. Fallback behavior when DaemonController is nil
 	t.Run("fallback behavior when DaemonController nil", func(t *testing.T) {
 		var statusCalls, startCalls, stopCalls atomic.Int32
+		var currentState atomic.Value
+		currentState.Store("running")
 		srv := NewServer(ServerConfig{DaemonController: nil})
 		srv.serviceStatusFn = func() (string, error) {
 			statusCalls.Add(1)
-			return "running", nil
+			return currentState.Load().(string), nil
 		}
 		srv.serviceStartFn = func() error {
 			startCalls.Add(1)
+			currentState.Store("running")
 			return nil
 		}
 		srv.serviceStopFn = func() error {
 			stopCalls.Add(1)
+			currentState.Store("installed/stopped")
 			return nil
 		}
 
@@ -2278,7 +2287,7 @@ func TestServer_Service(t *testing.T) {
 			t.Fatalf("expected serviceStatusFn to be called once, got %d", got)
 		}
 
-		// POST /api/service/start executes s.serviceStartFn()
+		// POST /api/service/start executes s.serviceStartFn() and queries actual status
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/start", nil)
 		srv.ServeHTTP(rec, req)
@@ -2289,14 +2298,14 @@ func TestServer_Service(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			t.Fatalf("unmarshal error: %v", err)
 		}
-		if res["status"] != "started" {
-			t.Fatalf("expected status started, got %q", res["status"])
+		if res["status"] != "running" {
+			t.Fatalf("expected status running, got %q", res["status"])
 		}
 		if got := startCalls.Load(); got != 1 {
 			t.Fatalf("expected serviceStartFn to be called once, got %d", got)
 		}
 
-		// POST /api/service/stop executes s.serviceStopFn()
+		// POST /api/service/stop executes s.serviceStopFn() and queries actual status
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/service/stop", nil)
 		srv.ServeHTTP(rec, req)
@@ -2307,8 +2316,8 @@ func TestServer_Service(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			t.Fatalf("unmarshal error: %v", err)
 		}
-		if res["status"] != "stopped" {
-			t.Fatalf("expected status stopped, got %q", res["status"])
+		if res["status"] != "installed/stopped" {
+			t.Fatalf("expected status installed/stopped, got %q", res["status"])
 		}
 		if got := stopCalls.Load(); got != 1 {
 			t.Fatalf("expected serviceStopFn to be called once, got %d", got)
@@ -2380,8 +2389,8 @@ func TestServer_Service(t *testing.T) {
 			t.Fatalf("expected raw error not to leak in response body: %s", rec.Body.String())
 		}
 
-		if statusCalls.Load() != 2 || startCalls.Load() != 2 || stopCalls.Load() != 2 {
-			t.Fatalf("expected 2 calls each, got status=%d start=%d stop=%d",
+		if statusCalls.Load() != 4 || startCalls.Load() != 2 || stopCalls.Load() != 2 {
+			t.Fatalf("expected status=4 start=2 stop=2 calls, got status=%d start=%d stop=%d",
 				statusCalls.Load(), startCalls.Load(), stopCalls.Load())
 		}
 	})
@@ -2389,17 +2398,24 @@ func TestServer_Service(t *testing.T) {
 	// 9. Concurrent requests against per-Server fallback functions
 	t.Run("concurrent fallback requests", func(t *testing.T) {
 		var statusCalls, startCalls, stopCalls atomic.Int32
+		var running atomic.Bool
+		running.Store(true)
 		srv := NewServer(ServerConfig{DaemonController: nil})
 		srv.serviceStatusFn = func() (string, error) {
 			statusCalls.Add(1)
-			return "running", nil
+			if running.Load() {
+				return "running", nil
+			}
+			return "installed/stopped", nil
 		}
 		srv.serviceStartFn = func() error {
 			startCalls.Add(1)
+			running.Store(true)
 			return nil
 		}
 		srv.serviceStopFn = func() error {
 			stopCalls.Add(1)
+			running.Store(false)
 			return nil
 		}
 
@@ -2434,9 +2450,9 @@ func TestServer_Service(t *testing.T) {
 		for msg := range errCh {
 			t.Fatal(msg)
 		}
-		if statusCalls.Load() != workers || startCalls.Load() != workers || stopCalls.Load() != workers {
-			t.Fatalf("expected %d calls each, got status=%d start=%d stop=%d",
-				workers, statusCalls.Load(), startCalls.Load(), stopCalls.Load())
+		if statusCalls.Load() != workers*3 || startCalls.Load() != workers || stopCalls.Load() != workers {
+			t.Fatalf("expected status=%d start=%d stop=%d calls, got status=%d start=%d stop=%d",
+				workers*3, workers, workers, statusCalls.Load(), startCalls.Load(), stopCalls.Load())
 		}
 	})
 }
@@ -2501,8 +2517,8 @@ func TestServer_CrossOriginProtection(t *testing.T) {
 		req.Header.Set("Origin", "http://localhost:5174")
 		srv.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("expected 202 Accepted, got %d", rec.Code)
 		}
 	})
 }

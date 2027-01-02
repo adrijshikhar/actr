@@ -1,78 +1,22 @@
+@import './tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 0 0% 0%; /* #000000 Pitch Black Vercel Canvas */
-    --foreground: 0 0% 93%; /* #ededed Vercel Text */
-
-    --card: 0 0% 4%; /* #0a0a0a Vercel Card Surface */
-    --card-foreground: 0 0% 93%;
-
-    --popover: 0 0% 4%; /* #0a0a0a */
-    --popover-foreground: 0 0% 93%;
-
-    --primary: 0 0% 98%; /* #fafafa */
-    --primary-foreground: 0 0% 9%;
-
-    --secondary: 0 0% 7%; /* #111111 Vercel Secondary / Container */
-    --secondary-foreground: 0 0% 93%;
-
-    --muted: 0 0% 10%; /* #1a1a1a Vercel Muted Track */
-    --muted-foreground: 0 0% 65%; /* #a6a6a6 Vercel Muted Text (passes WCAG AA) */
-
-    --accent: 0 0% 10%; /* #1a1a1a Vercel Hover */
-    --accent-foreground: 0 0% 98%;
-
-    --destructive: 358 75% 59%; /* #e5484d Vercel Red */
-    --destructive-foreground: 0 0% 98%;
-
-    --border: 0 0% 19%; /* #303030 Defined Hairline Border */
-    --input: 0 0% 15%;
-    --ring: 212 100% 48%; /* #0070f3 Vercel Blue Focus Ring */
-
-    --radius: 0.375rem; /* 6px Vercel standard */
-
-    /* Official Vercel Geist Semantic Colors (Dark Mode) */
-    --ds-red-bg: rgba(229, 72, 77, 0.12);
-    --ds-red-border: rgba(229, 72, 77, 0.28);
-    --ds-red-solid: #e5484d;
-    --ds-red-text: #ff6369;
-
-    --ds-amber-bg: rgba(245, 166, 35, 0.12);
-    --ds-amber-border: rgba(245, 166, 35, 0.28);
-    --ds-amber-solid: #f5a623;
-    --ds-amber-text: #ff9900;
-
-    --ds-green-bg: rgba(46, 160, 67, 0.12);
-    --ds-green-border: rgba(46, 160, 67, 0.28);
-    --ds-green-solid: #30a46c;
-    --ds-green-text: #46a758;
-
-    --ds-blue-bg: rgba(0, 112, 243, 0.12);
-    --ds-blue-border: rgba(0, 112, 243, 0.28);
-    --ds-blue-solid: #0070f3;
-    --ds-blue-text: #52a8ff;
-
-    --ds-meter-healthy: #454545;
-  }
-}
-
-@layer base {
   * {
-    @apply border-border;
-  }
-  html, body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  }
-
-  /* Styled Minimal Scrollbars */
-  * {
+    border-color: var(--ds-gray-400);
     scrollbar-width: thin;
-    scrollbar-color: hsl(var(--border)) transparent;
+    scrollbar-color: var(--ds-gray-400) transparent;
   }
+
+  html,
+  body {
+    background-color: var(--ds-background-200);
+    color: var(--ds-gray-1000);
+  }
+
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -81,84 +25,195 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: hsl(var(--border));
+    background: var(--ds-gray-400);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: hsl(var(--muted-foreground) / 0.4);
+    background: var(--ds-gray-400);
   }
 
-  /* Minimalist UI <kbd> styling */
-  kbd {
-    @apply inline-flex items-center justify-center font-mono text-xs font-medium px-1.5 py-0.5 rounded border border-border bg-secondary text-muted-foreground shadow-sm;
+  ::selection {
+    background-color: var(--ds-blue-200);
+    color: var(--ds-gray-1000);
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .animate-in,
+    .animate-out,
+    .animate-spin,
     .animate-pulse,
     .animate-ping {
       animation: none !important;
+      transition: none !important;
     }
-  }
-
-  /* Cool Blue Selection */
-  ::selection {
-    background-color: hsl(212 100% 48% / 0.25);
-    color: #ffffff;
   }
 }
 
 @layer components {
-  /* Semantic Badges & Pills */
-  .badge-danger {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-danger-bg text-status-danger-text border border-status-danger-border font-sans font-medium text-[11px];
+  /* Geist type classes */
+  .heading-32 {
+    font-size: 32px;
+    line-height: 40px;
+    font-weight: 600;
+    letter-spacing: -1.28px;
   }
-  .badge-warning {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-warning-bg text-status-warning-text border border-status-warning-border font-sans font-medium text-[11px];
+  .heading-24 {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 600;
+    letter-spacing: -0.96px;
   }
-  .badge-success {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-success-bg text-status-success-text border border-status-success-border font-sans font-medium text-[11px];
+  .heading-20 {
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 600;
+    letter-spacing: -0.4px;
   }
-  .badge-info {
-    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-status-info-bg text-status-info-text border border-status-info-border font-sans font-medium text-[11px];
+  .heading-16 {
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    letter-spacing: -0.32px;
+  }
+  .heading-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    letter-spacing: -0.28px;
+  }
+  .button-16 {
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 500;
+  }
+  .button-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+  }
+  .button-12 {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+  }
+  .label-18 {
+    font-size: 18px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .label-16 {
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .label-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .label-13 {
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 400;
+  }
+  .label-12 {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+  }
+  .copy-16 {
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 400;
+  }
+  .copy-14 {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  .copy-13 {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 400;
+  }
+  .label-14-mono {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
+  }
+  .label-13-mono {
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
+  }
+  .label-12-mono {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
+  }
+  .copy-13-mono {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 400;
+    font-family: theme('fontFamily.mono');
   }
 
-  /* Inline Text Colors */
-  .text-status-danger {
-    @apply text-status-danger-text;
-  }
-  .text-status-warning {
-    @apply text-status-warning-text;
-  }
-  .text-status-success {
-    @apply text-status-success-text;
-  }
-  .text-status-info {
-    @apply text-status-info-text;
+  /* Keyboard focus on every control */
+  :focus-visible {
+    outline: 2px solid var(--ds-blue-700);
+    outline-offset: 2px;
   }
 
-  /* Inline Code */
-  .inline-code {
-    @apply px-1.5 py-0.5 rounded-[4px] bg-secondary text-foreground border border-border font-mono text-[11px] break-all;
+  /* Text fields: the second pixel is an inset shadow, so the text does not move */
+  .field {
+    border: 1px solid var(--ds-gray-400);
+    background-color: var(--ds-background-100);
+    color: var(--ds-gray-1000);
+  }
+  .field::placeholder {
+    color: var(--ds-gray-900);
+  }
+  .field:focus-visible {
+    outline: none;
+    border-color: var(--ds-gray-1000);
+    box-shadow: inset 0 0 0 1px var(--ds-gray-1000);
+  }
+  .field[aria-invalid='true'] {
+    border-color: var(--ds-red-900);
+    box-shadow: inset 0 0 0 1px var(--ds-red-900);
+  }
+  .field:disabled {
+    background-color: var(--ds-gray-100);
+    color: var(--ds-gray-700);
+    cursor: not-allowed;
   }
 
-  /* Official Vercel Geist Spinner */
-  .geist-spinner {
-    display: inline-block;
-    position: relative;
+  /* Phone: 44 px hit area for a control that is drawn smaller */
+  @media (max-width: 767px) {
+    .hit-44 {
+      position: relative;
+    }
+    .hit-44::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
   }
-  .geist-spinner-bar {
-    position: absolute;
-    top: 38%;
-    left: 45%;
-    width: 9%;
-    height: 24%;
-    background-color: currentColor;
-    border-radius: 9999px;
-    opacity: 0.15;
-    animation: geist-spinner-fade 1.2s linear infinite;
+
+  /* The tint of a new row fades out (RowFade). Animate UI has no colour effect for this. */
+  .row-new {
+    animation: actr-row-tint 1.2s ease-out;
   }
-  @keyframes geist-spinner-fade {
-    0% { opacity: 1; }
-    100% { opacity: 0.15; }
+  @keyframes actr-row-tint {
+    from {
+      background-color: var(--ds-gray-200);
+    }
   }
 }

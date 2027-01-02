@@ -64,6 +64,7 @@ type ResourceManager struct {
 	reservedJobs int
 	waitCh       chan struct{}
 	notifyCh     chan struct{}
+	gate         Gate // shared by all workers, also across reloads
 }
 
 // NewResourceManager initializes a new concurrency manager with the specified limit.

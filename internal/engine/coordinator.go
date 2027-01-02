@@ -583,8 +583,19 @@ func (c *Coordinator) finishJobMonitoring(
 	if srv == nil {
 		return
 	}
-	finalStatus := monitor.StatusSuccess
-	if conclusion != "success" {
+	var finalStatus monitor.StepStatus
+	switch strings.ToLower(strings.TrimSpace(conclusion)) {
+	case "success":
+		finalStatus = monitor.StatusSuccess
+	case "interrupted":
+		finalStatus = monitor.StatusInterrupted
+	case "cancelled", "canceled":
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			finalStatus = monitor.StatusFailed
+		} else {
+			finalStatus = monitor.StatusCancelled
+		}
+	default:
 		finalStatus = monitor.StatusFailed
 	}
 	srv.Publish(monitor.Event{
@@ -648,17 +659,7 @@ func (c *Coordinator) prepareJobWorkspace(
 	if rawDirName == "" {
 		rawDirName = "workspace"
 	}
-	sanitizedName := sanitizeJobDirComponent(rawDirName)
-	sanitizedID := sanitizeJobDirComponent(meta.jobID)
-	shortSuffix := sanitizedID
-	if len(shortSuffix) > 16 {
-		sum := sha256.Sum256([]byte(meta.jobID))
-		shortSuffix = hex.EncodeToString(sum[:4])
-	}
-	jobDirName := sanitizedName
-	if shortSuffix != "" && sanitizedName != sanitizedID && !strings.HasSuffix(jobDirName, shortSuffix) {
-		jobDirName = fmt.Sprintf("%s-%s", sanitizedName, shortSuffix)
-	}
+	jobDirName := JobDirName(rawDirName, meta.jobID)
 
 	jobWorkspace := filepath.Join(baseWorkDir, jobDirName)
 	if !platform.HasPathPrefix(jobWorkspace, baseWorkDir) || filepath.Clean(jobWorkspace) == filepath.Clean(baseWorkDir) {
@@ -762,6 +763,10 @@ func prepareCheckoutScript(step protocol.JobStep, evaluatedInputs, stepEnv map[s
 
 func (c *Coordinator) runJobSteps(ctx context.Context, state *jobRunState) error {
 	for i, step := range state.job.Steps {
+		if IsDaemonShutdown(ctx) {
+			state.conclusion = "cancelled"
+			break
+		}
 		if err := c.executeJobStep(ctx, state, i, step); err != nil {
 			return err
 		}
@@ -770,9 +775,13 @@ func (c *Coordinator) runJobSteps(ctx context.Context, state *jobRunState) error
 }
 
 func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, stepIdx int, step protocol.JobStep) error {
-	if ctx.Err() != nil {
+	switch ctx.Err() {
+	case context.Canceled:
 		state.jobCancelled = true
 		state.conclusion = "cancelled"
+	case context.DeadlineExceeded:
+		state.jobFailed = true
+		state.conclusion = "failure"
 	}
 
 	stepID := step.ID
@@ -803,7 +812,7 @@ func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, st
 	stepCtx := ctx
 	var stepCancel context.CancelFunc
 	if state.jobCancelled || ctx.Err() != nil {
-		stepCtx, stepCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		stepCtx, stepCancel = detachedStepContext(ctx, 5*time.Minute)
 	}
 	defer func() {
 		cmdFiles.cleanup()
@@ -870,13 +879,21 @@ func (c *Coordinator) executeJobStep(ctx context.Context, state *jobRunState, st
 		if res != nil && res.ExitCode != 0 {
 			exitCode = res.ExitCode
 		}
+		stepConclusion := "failure"
+		if errors.Is(stepCtx.Err(), context.Canceled) {
+			stepConclusion = "cancelled"
+		}
 		state.stepResults = append(state.stepResults, protocol.StepResult{
 			ID:         stepID,
-			Conclusion: "failure",
+			Conclusion: stepConclusion,
 			ExitCode:   exitCode,
 		})
-		state.jobCancelled = true
-		state.conclusion = "cancelled"
+		if stepConclusion == "cancelled" {
+			state.jobCancelled = true
+		} else {
+			state.jobFailed = true
+		}
+		state.conclusion = stepConclusion
 		return nil
 	}
 
@@ -1054,17 +1071,32 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	conclusion := "success"
 	defer func() {
-		c.finishJobMonitoring(ctx, cfg.tracer, jobSpan, meta, cfg.repoAlias, cfg.repoURL, conclusion, jobStartTime)
+		localConclusion := conclusion
+		if conclusion == "cancelled" && IsDaemonShutdown(ctx) {
+			localConclusion = "interrupted"
+			resp.Interrupted = true
+		}
+		c.finishJobMonitoring(ctx, cfg.tracer, jobSpan, meta, cfg.repoAlias, cfg.repoURL, localConclusion, jobStartTime)
 	}()
 
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupCtx, cancel := jobCleanupContext(ctx)
 		defer cancel()
 		_ = d.CleanupJob(cleanupCtx)
 	}()
 
 	ws, err := c.prepareJobWorkspace(ctx, d, job, meta, runServiceURL, cfg.defaultRepo, cfg.runnerName, cfg.limits)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			conclusion = "cancelled"
+			return &protocol.CompleteJobRequest{
+				PlanID:      job.PlanID,
+				JobID:       meta.jobID,
+				Conclusion:  "cancelled",
+				Outputs:     make(map[string]string),
+				StepResults: make([]protocol.StepResult, 0),
+			}, err
+		}
 		conclusion = "failure"
 		return newFailedCompleteJobRequest(job), err
 	}
@@ -1117,11 +1149,12 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	// Defer post-hooks teardown (LIFO) so that action cleanups run even on step setup failure or cancel
 	defer func() {
-		if len(state.postHooks) > 0 {
+		if len(state.postHooks) > 0 && !IsDaemonShutdown(ctx) {
 			jobFailed := conclusion != "success"
-			if postErr := c.executePostHooks(ctx, meta.jobID, state.postHooks, stepLogger, jobMasker, jobFailed); postErr != nil {
-				if conclusion == "success" {
-					conclusion = "failure"
+			if postErr := c.executePostHooks(ctx, meta.jobID, state.postHooks, stepLogger, jobMasker, jobFailed); postErr != nil && conclusion == "success" {
+				conclusion = "failure"
+				if IsDaemonShutdown(ctx) {
+					conclusion = "cancelled"
 				}
 			}
 		}
@@ -1422,16 +1455,26 @@ func (c *Coordinator) executeWithStreams(ctx context.Context, jobID, stepID, ste
 		}
 		c.NotifyStepFinish(jobID, stepID, stepDisplayName, monitor.StatusSuccess, exitCode)
 	} else {
+		stepStatus := monitor.StatusFailed
+		stepOutcome := "failed"
+		switch {
+		case IsDaemonShutdown(ctx):
+			stepStatus = monitor.StatusInterrupted
+			stepOutcome = "interrupted"
+		case errors.Is(ctx.Err(), context.Canceled):
+			stepStatus = monitor.StatusCancelled
+			stepOutcome = "cancelled"
+		}
 		if tracer != nil {
 			if stepSpan != nil {
 				if stepErr != nil {
 					tracer.RecordSpanError(stepSpan, stepErr)
 				}
-				tracer.FinishStepSpan(stepSpan, exitCode, "failed")
+				tracer.FinishStepSpan(stepSpan, exitCode, stepOutcome)
 			}
-			tracer.RecordStepCompletion(ctx, stepID, stepDisplayName, "failed", exitCode, durationSec)
+			tracer.RecordStepCompletion(ctx, stepID, stepDisplayName, stepOutcome, exitCode, durationSec)
 		}
-		c.NotifyStepFinish(jobID, stepID, stepDisplayName, monitor.StatusFailed, exitCode)
+		c.NotifyStepFinish(jobID, stepID, stepDisplayName, stepStatus, exitCode)
 	}
 
 	return res, duration, stepErr
@@ -2028,9 +2071,9 @@ func (c *Coordinator) ExecutePostHooks(ctx context.Context, jobID string, postHo
 }
 
 // executePostHooks executes all queued post-step hooks in reverse order (LIFO).
-// It decouples from the job context using context.WithoutCancel with a 5-minute timeout.
+// The hooks can run after GitHub cancels a job, up to their own timeout.
 func (c *Coordinator) executePostHooks(ctx context.Context, jobID string, postHooks []PostStepHook, stepLogger *StepLogger, jobMasker *SecretMasker, jobFailed bool) error {
-	postCtx, postCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	postCtx, postCancel := detachedStepContext(ctx, 5*time.Minute)
 	defer postCancel()
 
 	detector := c.getNodeDetector()
@@ -2046,6 +2089,9 @@ func (c *Coordinator) executePostHooks(ctx context.Context, jobID string, postHo
 
 	var firstErr error
 	for i := len(postHooks) - 1; i >= 0; i-- {
+		if IsDaemonShutdown(postCtx) {
+			return ErrDaemonShutdown
+		}
 		hook := postHooks[i]
 		hookCtx := make(map[string]any, len(hook.Context)+4)
 		for k, v := range hook.Context {
@@ -2264,6 +2310,27 @@ func (c *Coordinator) executeSinglePostHook(ctx context.Context, jobID string, h
 		return execErr
 	}
 	return nil
+}
+
+// JobDirName is the name of a job's folder inside the work folder.
+func JobDirName(jobName, jobID string) string {
+	if jobName == "" {
+		jobName = jobID
+	}
+	if jobName == "" {
+		jobName = "workspace"
+	}
+	name := sanitizeJobDirComponent(jobName)
+	id := sanitizeJobDirComponent(jobID)
+	suffix := id
+	if len(suffix) > 16 {
+		sum := sha256.Sum256([]byte(jobID))
+		suffix = hex.EncodeToString(sum[:4])
+	}
+	if suffix != "" && name != id && !strings.HasSuffix(name, suffix) {
+		return name + "-" + suffix
+	}
+	return name
 }
 
 // sanitizeJobDirComponent converts an arbitrary job name or ID into a safe single path segment.

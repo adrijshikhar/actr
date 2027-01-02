@@ -18,6 +18,10 @@ func TestServiceManifestGeneration(t *testing.T) {
 		t.Fatalf("expected Nice 0 in launchd plist: %s", manifest)
 	}
 
+	if !strings.Contains(manifest, "<key>ExitTimeOut</key>\n    <integer>35</integer>") {
+		t.Fatalf("expected launchd to allow 35 seconds before killing the runner: %s", manifest)
+	}
+
 	unit := GenerateLinuxUnit("/usr/local/bin/actr", "/home/user/.actr")
 	if !strings.Contains(unit, "[Service]") || !strings.Contains(unit, "/usr/local/bin/actr") || !strings.Contains(unit, "--config-dir") {
 		t.Fatalf("invalid systemd unit: %s", unit)

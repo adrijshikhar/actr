@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -318,8 +319,8 @@ func TestLinuxStatus_StatesAndTimeouts(t *testing.T) {
 		{name: "refreshing exit 0", script: `echo "refreshing"; exit 0`, want: "running"},
 		{name: "inactive exit 3", script: `echo "inactive"; exit 3`, want: "installed/stopped"},
 		{name: "failed exit 3", script: `echo "failed"; exit 3`, want: "installed/stopped"},
-		{name: "deactivating exit 3", script: `echo "deactivating"; exit 3`, want: "installed/stopped"},
-		{name: "activating exit 3", script: `echo "activating"; exit 3`, want: "installed/stopped"},
+		{name: "deactivating exit 3", script: `echo "deactivating"; exit 3`, want: "stopping"},
+		{name: "activating exit 3", script: `echo "activating"; exit 3`, want: "starting"},
 		{name: "reloading exit 3 rejected", script: `echo "reloading"; exit 3`, wantErr: true},
 		{name: "unknown exit 4", script: `echo "unknown"; exit 4`, want: "installed/stopped"},
 		{name: "inactive exit 1 rejected", script: `echo "inactive"; exit 1`, wantErr: true},
@@ -353,6 +354,78 @@ func TestLinuxStatus_StatesAndTimeouts(t *testing.T) {
 		}
 		if _, err := Status(); err == nil {
 			t.Fatal("expected timeout error")
+		}
+	})
+}
+
+func TestLinuxStop_GracefulWaitTimeoutAndPolling(t *testing.T) {
+	if defaultStopTimeout < 30*time.Second {
+		t.Fatalf("expected defaultStopTimeout >= 30s to allow 30s daemon drain, got %s", defaultStopTimeout)
+	}
+
+	tmpDir := t.TempDir()
+	origFunc := unitPathFunc
+	origExec := execCommand
+	origStopTimeout := defaultStopTimeout
+	origPollInterval := stopPollInterval
+	defer func() {
+		unitPathFunc = origFunc
+		execCommand = origExec
+		defaultStopTimeout = origStopTimeout
+		stopPollInterval = origPollInterval
+	}()
+
+	fakeUnit := filepath.Join(tmpDir, "actr.service")
+	unitPathFunc = func() (string, error) { return fakeUnit, nil }
+	if err := os.WriteFile(fakeUnit, []byte("[Unit]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("active to deactivating to inactive polls until inactive", func(t *testing.T) {
+		defaultStopTimeout = 500 * time.Millisecond
+		stopPollInterval = 15 * time.Millisecond
+
+		isActiveCalls := 0
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			for _, arg := range args {
+				if arg == "is-active" {
+					isActiveCalls++
+					switch isActiveCalls {
+					case 1:
+						return exec.CommandContext(ctx, "sh", "-c", `echo "active"; exit 0`)
+					case 2, 3:
+						return exec.CommandContext(ctx, "sh", "-c", `echo "deactivating"; exit 3`)
+					default:
+						return exec.CommandContext(ctx, "sh", "-c", `echo "inactive"; exit 3`)
+					}
+				}
+			}
+			return exec.CommandContext(ctx, "true")
+		}
+
+		if err := Stop(); err != nil {
+			t.Fatalf("expected Stop() to poll through deactivating until inactive, got: %v", err)
+		}
+		if isActiveCalls < 4 {
+			t.Fatalf("expected Stop() to poll systemctl is-active through deactivating to inactive (>=4 calls), got %d", isActiveCalls)
+		}
+	})
+
+	t.Run("stop times out when unit remains deactivating", func(t *testing.T) {
+		defaultStopTimeout = 60 * time.Millisecond
+		stopPollInterval = 15 * time.Millisecond
+
+		execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			for _, arg := range args {
+				if arg == "is-active" {
+					return exec.CommandContext(ctx, "sh", "-c", `echo "deactivating"; exit 3`)
+				}
+			}
+			return exec.CommandContext(ctx, "true")
+		}
+
+		if err := Stop(); !errors.Is(err, ErrStopPending) {
+			t.Fatalf("expected pending stop when unit remains deactivating, got %v", err)
 		}
 	})
 }
