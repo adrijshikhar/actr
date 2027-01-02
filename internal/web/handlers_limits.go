@@ -51,9 +51,6 @@ func (s *Server) handleLimitsSave(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "not available")
 		return
 	}
-	if !s.requireLocalOrigin(w, r) {
-		return
-	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	var limits RetentionLimits
