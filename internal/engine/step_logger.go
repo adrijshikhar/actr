@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,9 @@ const (
 	maxSecretMasks     = 10000
 	maxLineBufferBytes = 1024 * 1024 // 1 MiB
 )
+
+// shortcut: a key cut by the line buffer is not found; hold back a tail if that happens.
+var accessKeyPattern = regexp.MustCompile(`actr_key_[a-z2-7]{52}`)
 
 // SecretMasker maintains a thread-safe list of sensitive values and redacts them with ***.
 type SecretMasker struct {
@@ -94,6 +98,9 @@ func (sm *SecretMasker) AddMask(secret string) {
 // Mask replaces all occurrences of registered secrets with *** in descending-length order
 // so longer secrets take precedence over shorter overlapping prefixes or substrings.
 func (sm *SecretMasker) Mask(s string) string {
+	if strings.Contains(s, "actr_key_") {
+		s = accessKeyPattern.ReplaceAllString(s, "***")
+	}
 	if sm == nil || s == "" {
 		return s
 	}

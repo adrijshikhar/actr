@@ -534,3 +534,20 @@ func TestTermuxStop_GracefulWaitAndPolling(t *testing.T) {
 		t.Fatalf("expected at least 3 status polls, got %d", statusCalls)
 	}
 }
+
+func TestTermuxStartWaitsForRunit(t *testing.T) {
+	calls := 0
+	execFn := func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		calls++
+		if calls < 3 {
+			return exec.CommandContext(ctx, "sh", "-c", "echo 'warning: actr-web: unable to open supervise/ok: file does not exist'; exit 1")
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+	if err := termuxStartService(t.TempDir(), execFn, TermuxWebServiceName); err != nil {
+		t.Fatalf("expected start to wait for runit, got: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("expected 3 tries, got %d", calls)
+	}
+}

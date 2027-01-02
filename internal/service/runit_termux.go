@@ -22,7 +22,10 @@ const (
 	TermuxWebServiceName = "actr-web"
 )
 
-var termuxSVTimeout = 10 * time.Second
+var (
+	termuxSVTimeout  = 10 * time.Second
+	termuxStartRetry = 500 * time.Millisecond
+)
 
 type termuxExecFunc func(ctx context.Context, name string, args ...string) *exec.Cmd
 
@@ -174,6 +177,14 @@ func termuxStartService(svBase string, execFn termuxExecFunc, svcName string) er
 	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
 	defer cancel()
 	out, err := termuxSVCommand(ctx, svBase, execFn, "up", svcName)
+	// runsvdir needs some seconds to see a new service folder.
+	for ctx.Err() == nil && isRunitMissingSupervise(err, out) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(termuxStartRetry):
+			out, err = termuxSVCommand(ctx, svBase, execFn, "up", svcName)
+		}
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("sv up %s failed: %w", svcName, ctxErr)
 	}
