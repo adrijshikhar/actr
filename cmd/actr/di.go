@@ -172,6 +172,13 @@ func LimitsFromContext(ctx context.Context) *config.LimitsConfig {
 	return nil
 }
 
+// protectConfigDirs keeps the actr config folders out of job containers of a Docker driver.
+func protectConfigDirs(d driver.Driver, dirs ...string) {
+	if dd, ok := d.(*docker.Driver); ok {
+		dd.WithConfigDirs(dirs...)
+	}
+}
+
 // DetectDockerDriver returns a Docker driver from context or by connecting to the Docker daemon.
 // If Docker is unreachable or socket is not present, it returns nil and an error describing the issue.
 func DetectDockerDriver(ctx context.Context, socketOverride string, autoPull bool) (driver.Driver, error) {
