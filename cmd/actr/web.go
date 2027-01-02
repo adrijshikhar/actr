@@ -795,7 +795,14 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 	}
 	defer func() { _ = wLock.Release() }()
 
+	webCfg, err := config.LoadWebYAMLConfig(cfgDir)
+	if err != nil {
+		return err
+	}
 	serverCfg := web.ServerConfig{
+		Name:         webCfg.Name,
+		PublicURL:    opts.publicURL,
+		AllowHTTP:    opts.allowHTTP,
 		Port:         port,
 		Host:         host,
 		AuthToken:    token,
@@ -1160,6 +1167,7 @@ func (a *monitorClientAdapter) GetDaemonSnapshot(ctx context.Context) (*web.Daem
 	out := &web.DaemonSnapshot{
 		Metrics:       snap.Telemetry,
 		UptimeSeconds: snap.UptimeSeconds,
+		Version:       snap.Version,
 	}
 	if snap.SupervisorStatus != nil {
 		out.GlobalMaxJobs = snap.SupervisorStatus.GlobalMaxJobs

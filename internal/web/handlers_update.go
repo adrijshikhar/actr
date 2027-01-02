@@ -22,7 +22,7 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	if !s.hasUpdates(w) || !s.requireLocalOrigin(w, r) {
+	if !s.hasUpdates(w) {
 		return
 	}
 	status, err := s.cfg.Updates.Check(r.Context())
@@ -34,7 +34,7 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
-	if !s.hasUpdates(w) || !s.requireLocalOrigin(w, r) {
+	if !s.hasUpdates(w) {
 		return
 	}
 	var req struct {
@@ -55,7 +55,7 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateCancel(w http.ResponseWriter, r *http.Request) {
-	if !s.hasUpdates(w) || !s.requireLocalOrigin(w, r) {
+	if !s.hasUpdates(w) {
 		return
 	}
 	if err := s.cfg.Updates.Cancel(r.Context()); err != nil {
@@ -66,7 +66,7 @@ func (s *Server) handleUpdateCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
-	if !s.hasUpdates(w) || !s.requireLocalOrigin(w, r) {
+	if !s.hasUpdates(w) {
 		return
 	}
 	var req struct {
