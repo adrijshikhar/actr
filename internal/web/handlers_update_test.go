@@ -98,7 +98,7 @@ func TestUpdateHandlersNeedAManagerAndAToken(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, r)
 
 		rec = httptest.NewRecorder()
-		NewServer(ServerConfig{AuthToken: "t", Updates: &fakeUpdates{}}).ServeHTTP(rec, httptest.NewRequest(r[0], "http://localhost"+r[1], nil))
+		NewServer(ServerConfig{PublicURL: "https://a.example", Updates: &fakeUpdates{}}).ServeHTTP(rec, httptest.NewRequest(r[0], "http://localhost"+r[1], nil))
 		assert.Equal(t, http.StatusUnauthorized, rec.Code, r)
 	}
 }

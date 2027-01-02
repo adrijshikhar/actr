@@ -20,7 +20,7 @@ Checked against v0.5.0.
 - The default config dir is `~/.actr`. `ACTR_CONFIG_DIR` changes it, and so does a `config.yaml` in the current folder ([the order](what-and-why.md#the-folder-actr)). The service log path is the config dir given at install, with `daemon.log` inside it (`internal/service/service.go`).
 - The daemon writes step output to its stdout. launchd and systemd send stdout and stderr to `daemon.log`. Termux runs the daemon with `2>&1` under runit, so svlogd writes it.
 - `history.db` is SQLite. The path is `<config-dir>/history.db`, or `<dir>/history.db` with `--runs-dir <dir>`, or the file itself with `--runs-dir <file>.db` (`resolveHistoryDBPath` in `cmd/actr/run.go`).
-- The web dashboard listens on port 18490 by default (`service.DefaultWebPort`). `ACTR_WEB_PORT` overrides it.
+- The web dashboard listens on port 18490 by default (`service.DefaultWebPort`). `port` in `web.yaml` or `--port` changes it.
 - `<config-dir>/runs` is not used for new runs. Startup only removes legacy JSON run folders there (`purgeLegacyJSONRuns`). Current logs are not in `~/.actr/runs`.
 
 ## How to read logs

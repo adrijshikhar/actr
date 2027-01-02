@@ -455,7 +455,7 @@ If you want to manually purge cached actions or downloaded toolchains:
 rm -rf ~/.actr/_work/_actions/*     # Clear downloaded action cache
 rm -rf ~/.actr/_work/_tool/*        # Clear cached toolchains (Node/Go/Python)
 # Clear run history and logs. First stop every process that uses them:
-# run the two stop commands, and close any `actr run` or `actr monitor`.
+# run the two stop commands, and close any `actr run`, `actr web` or `actr monitor`.
 actr runner stop
 actr web stop
 rm -f ~/.actr/history.db ~/.actr/history.db-wal ~/.actr/history.db-shm

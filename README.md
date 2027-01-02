@@ -30,6 +30,11 @@ actr secrets list          # list credentials stored in runner-local secret vaul
 actr doctor                # check prerequisites, git, node, and toolchain dependencies
 ```
 
+| | Run here, until `Ctrl+C` | Run in the background (installed service) |
+|---|---|---|
+| Runner | `actr run` | `actr runner start` |
+| Dashboard | `actr web` | `actr web start` |
+
 ---
 
 ## ✨ Features
@@ -108,8 +113,6 @@ actr runner install     # install OS background service (launchd / systemd / run
 actr runner start       # start runner daemon
 actr runner status      # verify service is running
 ```
-
-`actr service` from older versions is now `actr runner`.
 
 `actr runner stop` stops the service, and `actr runner uninstall` removes it. Native OS services are supported on macOS (`launchd`), Linux (`systemd`), and Android/Termux (`runit`/`sv`).
 
@@ -207,7 +210,7 @@ If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in
 
 ### Web Dashboard & `web.yaml`
 
-The dashboard is separate from the runner. To run it as a native OS background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux):
+The dashboard is separate from the runner. `actr web` runs it in this terminal and opens the browser. To run it as a background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux), install it first:
 
 ```bash
 actr web install                                        # only for this computer
@@ -217,24 +220,9 @@ actr web start                                          # start it
 actr web uninstall                                      # remove the service
 ```
 
-If others can reach the dashboard, you log in with an access key. `actr web install` prints it the first time.
+Web settings are in `~/.actr/web.yaml`. `actr web install` writes it. An option of `actr web` wins over the file, for that run only. All fields are in [the web.yaml table](docs/wiki/remote.md#webyaml).
 
-Read [**use actr from another computer**](docs/wiki/remote.md) for the other ways to reach the server, keys and roles.
-
-Web settings are in `~/.actr/web.yaml`. `actr web install` writes it.
-
-```yaml
-host: "127.0.0.1"
-port: 19000
-secure_cookie: false
-no_open: false
-```
-
-While `web.yaml` does not exist, `global.web` in `~/.actr/config.yaml` counts. Once it exists, only `web.yaml` counts. All fields are listed in [the web.yaml table](docs/wiki/remote.md#webyaml).
-
-Configuration precedence is: CLI flag > `web.yaml` (or `global.web`) > `ACTR_WEB_*` environment variables > built-in defaults.
-
-When others can reach the dashboard, you log in with an **access key**, which has the role `admin` or `observer`. Manage keys with `actr keys`. An old `auth_token` or `ACTR_WEB_TOKEN` still works as an `admin` key. The token is never written into service files.
+If others can reach the dashboard, you log in with an **access key**, with the role `admin` or `observer`. `actr web install` prints the first one. Manage keys with `actr keys`. See [**use actr from another computer**](docs/wiki/remote.md).
 
 ---
 
@@ -360,7 +348,9 @@ When multiple providers are defined, `actr` cascades through them in priority or
 | `actr runner status` | Check service status (`running`, `installed/stopped`, `not installed`) |
 | `actr runner stop` | Stop the runner service |
 | `actr runner uninstall` | Remove the runner service definition |
+| `actr web` | Run the web dashboard in this terminal and open the browser |
 | `actr web install` | Install the native OS service for the web dashboard (`launchd`, `systemd`, `runit`/`sv`) |
+| `actr web start`, `stop`, `status` | Start, stop or check the dashboard service |
 | `actr web install --host 0.0.0.0` or `--public-url <url>` | Set up the dashboard for use from other machines ([guide](docs/wiki/remote.md)) |
 | `actr web uninstall` | Remove web dashboard OS background service definition |
 | `actr keys <create\|list\|rotate\|revoke>` | Manage access keys for the web dashboard |

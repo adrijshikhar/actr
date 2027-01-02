@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/history"
+	"github.com/adrijshikhar/actr/internal/webauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -112,14 +113,15 @@ func TestRunnerEventListFiltersAndValidation(t *testing.T) {
 }
 
 func TestRunnerEventAuthAndOrigin(t *testing.T) {
-	server := NewServer(ServerConfig{RunnerEvents: runnerEventTestStore(t), AuthToken: "test-access-token"})
+	server := NewServer(ServerConfig{RunnerEvents: runnerEventTestStore(t), PublicURL: "https://a.example"})
+	key := newKey(t, server, "boss", webauth.Admin)
 	for _, path := range []string{"", "/stream"} {
 		req := httptest.NewRequest(http.MethodGet, "http://localhost/api/runner-events"+path, nil)
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, req)
 		assert.Equal(t, http.StatusUnauthorized, response.Code)
 
-		req.Header.Set("Authorization", "Bearer test-access-token")
+		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Origin", "http://foreign.example")
 		response = httptest.NewRecorder()
 		server.ServeHTTP(response, req)

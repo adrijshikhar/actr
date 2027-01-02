@@ -19,14 +19,11 @@ const WebConfigFile = "web.yaml"
 // WebYAMLConfig holds optional web dashboard settings for headless or managed
 // deployments across macOS, Linux, and Android/Termux.
 type WebYAMLConfig struct {
-	Name         string `json:"name,omitempty" yaml:"name,omitempty"`
-	Host         string `json:"host,omitempty" yaml:"host,omitempty"`
-	Port         *int   `json:"port,omitempty" yaml:"port,omitempty"`
-	PublicURL    string `json:"public_url,omitempty" yaml:"public_url,omitempty"`
-	AllowHTTP    bool   `json:"allow_http,omitempty" yaml:"allow_http,omitempty"`
-	SecureCookie *bool  `json:"secure_cookie,omitempty" yaml:"secure_cookie,omitempty"`
-	NoOpen       *bool  `json:"no_open,omitempty" yaml:"no_open,omitempty"`
-	AuthToken    string `json:"auth_token,omitempty" yaml:"auth_token,omitempty"`
+	Name      string `json:"name,omitempty" yaml:"name,omitempty"`
+	Host      string `json:"host,omitempty" yaml:"host,omitempty"`
+	Port      *int   `json:"port,omitempty" yaml:"port,omitempty"`
+	PublicURL string `json:"public_url,omitempty" yaml:"public_url,omitempty"`
+	AllowHTTP bool   `json:"allow_http,omitempty" yaml:"allow_http,omitempty"`
 }
 
 func isNameRune(r rune) bool {
@@ -133,54 +130,29 @@ func (w WebYAMLConfig) Validate() error {
 	return nil
 }
 
-// LoadWebYAMLConfig reads web.yaml if present (validating it), or falls back
-// to global.web from config.yaml or config.yml inside dir. It returns a zero
-// WebYAMLConfig and nil error when none of those files exists.
+// LoadWebYAMLConfig reads and validates web.yaml inside dir. Without the file it
+// returns a zero WebYAMLConfig and nil error.
 func LoadWebYAMLConfig(dir string) (WebYAMLConfig, error) {
-	webPath := filepath.Join(dir, WebConfigFile)
-	if data, err := os.ReadFile(webPath); err == nil {
-		var cfg WebYAMLConfig
-		if err := yaml.Unmarshal(data, &cfg); err != nil {
-			return WebYAMLConfig{}, fmt.Errorf("parse %s: %w", webPath, err)
-		}
-		if err := cfg.Validate(); err != nil {
-			return WebYAMLConfig{}, fmt.Errorf("validate %s: %w", webPath, err)
-		}
-		return cfg, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return WebYAMLConfig{}, fmt.Errorf("read %s: %w", webPath, err)
+	path := filepath.Join(dir, WebConfigFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return WebYAMLConfig{}, nil
 	}
-
-	for _, name := range []string{"config.yaml", "config.yml"} {
-		path := filepath.Join(dir, name)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return WebYAMLConfig{}, fmt.Errorf("read %s: %w", path, err)
-		}
-		var raw struct {
-			Global struct {
-				Web WebYAMLConfig `yaml:"web"`
-			} `yaml:"global"`
-		}
-		if err := yaml.Unmarshal(data, &raw); err != nil {
-			return WebYAMLConfig{}, fmt.Errorf("parse %s: %w", path, err)
-		}
-		// The port is checked where it is used, because --port can replace it.
-		checked := raw.Global.Web
-		checked.Port = nil
-		if err := checked.Validate(); err != nil {
-			return WebYAMLConfig{}, fmt.Errorf("validate %s: global.web: %w", path, err)
-		}
-		return raw.Global.Web, nil
+	if err != nil {
+		return WebYAMLConfig{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	return WebYAMLConfig{}, nil
+	var cfg WebYAMLConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return WebYAMLConfig{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return WebYAMLConfig{}, fmt.Errorf("validate %s: %w", path, err)
+	}
+	return cfg, nil
 }
 
 // SaveWebConfig validates cfg, ensures dir exists with mode 0700, and writes
-// web.yaml atomically with mode 0600 without modifying config.yaml.
+// web.yaml atomically with mode 0600.
 func SaveWebConfig(dir string, cfg WebYAMLConfig) error {
 	if err := cfg.Validate(); err != nil {
 		return err

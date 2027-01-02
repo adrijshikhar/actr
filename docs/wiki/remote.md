@@ -38,7 +38,7 @@ See [three ways to reach the server](#three-ways-to-reach-the-server).
 
 ## `actr web install`
 
-The command saves the settings in `web.yaml` and installs the dashboard as a service. It does not start it: `actr web start` does. It never touches the runner or its jobs.
+The command saves the settings in `web.yaml` and installs the dashboard as a service. It does not start it: `actr web start` does. `actr web start`, `stop`, `status` and `uninstall` have no options and act only on this service. To run the dashboard in your terminal, use `actr web`. It never touches the runner or its jobs.
 
 ```sh
 actr web install                                        # only for this computer
@@ -46,7 +46,7 @@ actr web install --host 0.0.0.0                         # for your home network
 actr web install --public-url https://actr.example.com  # with an HTTPS address
 ```
 
-If others can reach the dashboard (the last two), you log in with an access key. The first time, the command makes the key `main`, with the role `admin`, and prints it. It makes no key if there is an `auth_token` or a key that still works.
+If others can reach the dashboard (the last two), you log in with an access key. The first time, the command makes the key `main`, with the role `admin`, and prints it. It makes no key if there is a key that still works.
 
 ```text
 Web service installed successfully
@@ -71,7 +71,6 @@ The dashboard works without a running runner, but then shows that the daemon is 
 | `--public-url <url>` | The HTTPS address that people use, such as `https://actr.example.com`. No path. `--public-url ""` removes the address. |
 | `--port <number>` | The port. Default `18490`. |
 | `--name <name>` | A name for this server: 1 to 40 characters from `a-z`, `0-9` and `-`. No `-` first or last. Default: taken from the computer's name. |
-| `--secure-cookie` | The browser sends the login cookie only over HTTPS. Set by itself with `--public-url`. |
 | `--bin <path>` | The actr program that the service runs. Default: the one you run now. |
 | `--config-dir <folder>` | The config folder. Default `~/.actr`. |
 
@@ -126,7 +125,7 @@ An observer key may **not** change anything: it cannot start or stop the runner,
 
 A login in the browser lasts up to 30 days. To end it: **Settings → General → Log out**.
 
-No key is needed when the dashboard can be reached only from the computer it runs on: no `public_url`, no network `host`, and no `auth_token`.
+No key is needed when the dashboard can be reached only from the computer it runs on: no `public_url` and no network `host`.
 
 ### `actr keys`
 
@@ -172,12 +171,6 @@ actr keys rotate <name>
 
 `list` shows the names. Or make a new key with `actr keys create <name> --role admin`.
 
-## The old token setting
-
-If you set `auth_token` or `ACTR_WEB_TOKEN` before, it still works as an `admin` key. `actr keys list` shows it as `(setting)`. `rotate` and `revoke` do not work on it: change or remove it where you set it. A browser that was open before the update asks for it once.
-
-A dashboard that runs as a service does not get `ACTR_WEB_TOKEN` from your shell. actr no longer makes up a token by itself. If you used such a token, make a key: `actr keys create main --role admin`.
-
 ## `web.yaml`
 
 The web settings are in `web.yaml` in the config folder (`~/.actr`).
@@ -196,12 +189,8 @@ port: 18490
 | `public_url` | The HTTPS address that people use: `https://host` or `https://host:port`. |
 | `allow_http` | `true`: "I trust this network". Hides the warning about plain HTTP in the terminal and in the page. |
 | `name` | Name of this server. |
-| `secure_cookie` | `true` makes the browser send the login cookie only over HTTPS. Set by itself with `public_url`. |
-| `no_open` | `true`: `actr web` does not open a browser at start. |
-| `auth_token` | The old token setting, see above. |
 
-- While `web.yaml` exists, only it counts. Until then, actr reads `global.web` in `config.yaml`. The two are not mixed.
-- `actr web install` writes `web.yaml`, and takes your `global.web` values with it. It does not change `config.yaml`. Comments that you wrote into `web.yaml` are lost when it writes the file again.
+- `actr web install` writes `web.yaml`. Comments that you wrote into it are lost when it writes the file again. It has no option for `allow_http`: edit the file by hand.
 - The keys are not in this file. Their fingerprints and the logins are in `auth.json`, next to it.
 
 ## Linux: keep it running after logout

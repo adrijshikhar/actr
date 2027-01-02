@@ -23,9 +23,7 @@ func setTerminal(t *testing.T, terminal bool) {
 }
 
 func TestPrintFirstKeyOnlyOnce(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
-	store, err := openKeyStore(t.TempDir())
-	require.NoError(t, err)
+	store := webauth.Open(t.TempDir())
 
 	var out bytes.Buffer
 	created, err := printFirstKey(&out, store)
@@ -38,38 +36,6 @@ func TestPrintFirstKeyOnlyOnce(t *testing.T) {
 
 	out.Reset()
 	created, err = printFirstKey(&out, store)
-	require.NoError(t, err)
-	assert.False(t, created)
-	assert.Empty(t, out.String())
-}
-
-func TestOpenKeyStoreTakesTheConfigTokenFirst(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "web.yaml"), []byte("auth_token: filetoken\n"), 0o600))
-	t.Setenv("ACTR_WEB_TOKEN", "envtoken")
-
-	store, err := openKeyStore(dir)
-	require.NoError(t, err)
-	_, ok := store.CheckKey("filetoken")
-	assert.True(t, ok)
-	_, ok = store.CheckKey("envtoken")
-	assert.False(t, ok)
-}
-
-func TestOldTokenSurvivesUpdate(t *testing.T) {
-	for _, entry := range restartEnv([]string{}, "oldtoken") {
-		name, value, _ := strings.Cut(entry, "=")
-		t.Setenv(name, value)
-	}
-	store, err := openKeyStore(t.TempDir())
-	require.NoError(t, err)
-
-	access, ok := store.CheckKey("oldtoken")
-	require.True(t, ok)
-	assert.Equal(t, webauth.Admin, access.Role)
-
-	var out bytes.Buffer
-	created, err := printFirstKey(&out, store)
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.Empty(t, out.String())
@@ -88,7 +54,7 @@ func TestStartPrintsNoKeyWithoutTerminal(t *testing.T) {
 
 func TestShowFirstKeyAtStart(t *testing.T) {
 	setTerminal(t, true)
-	run := func(opts webStartOptions) (string, string) {
+	run := func(opts webOptions) (string, string) {
 		var out, errOut bytes.Buffer
 		cmd := &cobra.Command{}
 		cmd.SetOut(&out)
@@ -98,27 +64,27 @@ func TestShowFirstKeyAtStart(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	out, _ := run(webStartOptions{host: "127.0.0.1", cfgDir: dir})
+	out, _ := run(webOptions{host: "127.0.0.1", cfgDir: dir})
 	assert.Empty(t, out)
-	out, _ = run(webStartOptions{host: "127.0.0.1", publicURL: "https://a.example", cfgDir: dir})
+	out, _ = run(webOptions{host: "127.0.0.1", publicURL: "https://a.example", cfgDir: dir})
 	assert.Contains(t, out, webauth.KeyPrefix)
-	out, _ = run(webStartOptions{host: "0.0.0.0", cfgDir: dir})
+	out, _ = run(webOptions{host: "0.0.0.0", cfgDir: dir})
 	assert.Empty(t, out, "a key exists already")
 
 	damaged := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(damaged, "auth.json"), []byte("{oops"), 0o600))
-	out, errOut := run(webStartOptions{host: "0.0.0.0", cfgDir: damaged})
+	out, errOut := run(webOptions{host: "0.0.0.0", cfgDir: damaged})
 	assert.Empty(t, out)
 	assert.Contains(t, errOut, "auth.json")
 }
 
 func TestWarnUnencrypted(t *testing.T) {
 	var out bytes.Buffer
-	warnUnencrypted(&out, webStartOptions{host: "127.0.0.1"})
-	warnUnencrypted(&out, webStartOptions{host: "0.0.0.0", allowHTTP: true})
-	warnUnencrypted(&out, webStartOptions{host: "0.0.0.0", publicURL: "https://a.example"})
+	warnUnencrypted(&out, webOptions{host: "127.0.0.1"})
+	warnUnencrypted(&out, webOptions{host: "0.0.0.0", allowHTTP: true})
+	warnUnencrypted(&out, webOptions{host: "0.0.0.0", publicURL: "https://a.example"})
 	assert.Empty(t, out.String())
-	warnUnencrypted(&out, webStartOptions{host: "0.0.0.0"})
+	warnUnencrypted(&out, webOptions{host: "0.0.0.0"})
 	assert.Equal(t, unencryptedWarning+"\n", out.String())
 }
 
@@ -127,7 +93,7 @@ func TestWebCmd_RefusesPublicURLWithoutHTTPS(t *testing.T) {
 		cmd := newWebCmd()
 		cmd.SetOut(new(bytes.Buffer))
 		cmd.SetErr(new(bytes.Buffer))
-		cmd.SetArgs([]string{"--foreground", "--port", "0", "--no-open", "--config-dir", t.TempDir(), "--public-url", address})
+		cmd.SetArgs([]string{"--port", "0", "--no-open", "--config-dir", t.TempDir(), "--public-url", address})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err := cmd.ExecuteContext(ctx)
 		cancel()

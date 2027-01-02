@@ -49,7 +49,7 @@ func readAuth(t *testing.T, dir string) string {
 
 func TestKeyIsShownOnceAndStoredAsHash(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "fresh")
-	s := Open(dir, "")
+	s := Open(dir)
 	key := newKey(t, s, "laptop", Observer, 0)
 	assert.Regexp(t, regexp.MustCompile(`^actr_key_[a-z2-7]{52}$`), key)
 
@@ -90,11 +90,11 @@ func TestKeyIsShownOnceAndStoredAsHash(t *testing.T) {
 }
 
 func TestCreateKeyRejectsBadInput(t *testing.T) {
-	s := Open("", "")
+	s := Open("")
 	newKey(t, s, "a", Admin, 0)
 	_, err := s.CreateKey("a", Admin, 0)
 	require.ErrorIs(t, err, ErrNameTaken)
-	for _, name := range []string{"", SettingName, "a b", "x\x1b[2J"} {
+	for _, name := range []string{"", "(setting)", "a b", "x\x1b[2J"} {
 		_, err := s.CreateKey(name, Admin, 0)
 		assert.Error(t, err, "name %q", name)
 	}
@@ -109,7 +109,7 @@ func TestCreateKeyRejectsBadInput(t *testing.T) {
 
 func TestMemoryOnlyStore(t *testing.T) {
 	t.Chdir(t.TempDir())
-	s := Open("", "")
+	s := Open("")
 	key := newKey(t, s, "a", Admin, 0)
 	l := logIn(t, s, key)
 	assert.True(t, live(s, l))
@@ -121,7 +121,7 @@ func TestMemoryOnlyStore(t *testing.T) {
 }
 
 func TestFirstKey(t *testing.T) {
-	s := Open(t.TempDir(), "")
+	s := Open(t.TempDir())
 	key, err := s.CreateFirstKey()
 	require.NoError(t, err)
 	access, ok := s.CheckKey(key)
@@ -130,23 +130,15 @@ func TestFirstKey(t *testing.T) {
 	again, err := s.CreateFirstKey()
 	require.NoError(t, err)
 	assert.Empty(t, again)
-
-	dir := t.TempDir()
-	none, err := Open(dir, "x").CreateFirstKey()
-	require.NoError(t, err)
-	assert.Empty(t, none)
-	assert.NoFileExists(t, filepath.Join(dir, "auth.json"))
 }
 
 func TestSessionEndsWithItsKey(t *testing.T) {
-	dir := t.TempDir()
-	s := Open(dir, "old")
+	s := Open(t.TempDir())
 	now := clock(s)
 	rotated := logIn(t, s, newKey(t, s, "rotated", Admin, 0))
 	revoked := logIn(t, s, newKey(t, s, "revoked", Admin, 0))
 	expired := logIn(t, s, newKey(t, s, "expired", Admin, time.Hour))
 	kept := logIn(t, s, newKey(t, s, "kept", Admin, 0))
-	setting := logIn(t, s, "old")
 
 	_, err := s.RotateKey("rotated")
 	require.NoError(t, err)
@@ -157,33 +149,22 @@ func TestSessionEndsWithItsKey(t *testing.T) {
 	assert.False(t, live(s, revoked))
 	assert.False(t, live(s, expired))
 	assert.True(t, live(s, kept))
-	assert.True(t, live(s, setting))
-
-	other := Open(dir, "new")
-	other.now = s.now
-	assert.False(t, live(other, setting))
-	assert.True(t, live(other, kept))
-	// A store without the setting must not drop its sessions when it writes.
-	cli := Open(dir, "")
-	cli.now = s.now
-	newKey(t, cli, "more", Observer, 0)
-	assert.True(t, live(s, setting))
 }
 
 func TestLogOutEndsOneSession(t *testing.T) {
 	dir := t.TempDir()
-	s := Open(dir, "")
+	s := Open(dir)
 	key := newKey(t, s, "a", Admin, 0)
 	first, second := logIn(t, s, key), logIn(t, s, key)
 	require.NoError(t, s.LogOut(first.SessionID))
 	require.NoError(t, s.LogOut("unknown"))
-	assert.False(t, live(Open(dir, ""), first))
-	assert.True(t, live(Open(dir, ""), second))
+	assert.False(t, live(Open(dir), first))
+	assert.True(t, live(Open(dir), second))
 }
 
 func TestRotateKeepsRoleAndLifetime(t *testing.T) {
 	const day = 24 * time.Hour
-	s := Open(t.TempDir(), "")
+	s := Open(t.TempDir())
 	now := clock(s)
 	old := newKey(t, s, "a", Observer, 90*day)
 	_, ok := s.CheckKey(old)
@@ -209,7 +190,7 @@ func TestRotateKeepsRoleAndLifetime(t *testing.T) {
 }
 
 func TestSessionExpiresAfter30Days(t *testing.T) {
-	s := Open(t.TempDir(), "")
+	s := Open(t.TempDir())
 	now := clock(s)
 	key := newKey(t, s, "a", Admin, 0)
 	l := logIn(t, s, key)
@@ -222,7 +203,7 @@ func TestSessionExpiresAfter30Days(t *testing.T) {
 
 func TestCodeWorksOnceFor60Seconds(t *testing.T) {
 	dir := t.TempDir()
-	s := Open(dir, "")
+	s := Open(dir)
 	now := clock(s)
 	key := newKey(t, s, "a", Observer, 0)
 
@@ -253,32 +234,16 @@ func TestCodeWorksOnceFor60Seconds(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestSettingKey(t *testing.T) {
+func TestFileOfAnOlderVersionStillOpens(t *testing.T) {
 	dir := t.TempDir()
-	s := Open(dir, "secret-setting")
-	newKey(t, s, "b", Observer, 0)
-	newKey(t, s, "a", Observer, 0)
-	keys, err := s.Keys()
-	require.NoError(t, err)
-	require.Len(t, keys, 3)
-	assert.Equal(t, Key{Name: SettingName, Role: Admin, Setting: true}, keys[0])
-	assert.Equal(t, []string{"a", "b"}, []string{keys[1].Name, keys[2].Name})
-
-	access, ok := s.CheckKey("secret-setting")
-	assert.True(t, ok)
-	assert.Equal(t, Access{KeyName: SettingName, Role: Admin}, access)
-	assert.True(t, live(s, logIn(t, s, "secret-setting")))
-	assert.NotContains(t, readAuth(t, dir), "secret-setting")
-	assert.NotContains(t, readAuth(t, dir), SettingName)
-
-	_, err = s.RotateKey(SettingName)
-	require.ErrorIs(t, err, ErrSettingKey)
-	require.ErrorIs(t, s.RevokeKey(SettingName), ErrSettingKey)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"setting_used":{"ab":"2027-01-01T00:00:00Z"}}`), 0o600))
+	s := Open(dir)
+	assert.True(t, live(s, logIn(t, s, newKey(t, s, "a", Admin, 0))))
 }
 
 func TestDamagedFile(t *testing.T) {
 	dir := t.TempDir()
-	s := Open(dir, "set")
+	s := Open(dir)
 	key := newKey(t, s, "a", Admin, 0)
 	before := logIn(t, s, key)
 	path := filepath.Join(dir, "auth.json")
@@ -300,31 +265,17 @@ func TestDamagedFile(t *testing.T) {
 	_, err = s.CreateFirstKey()
 	require.ErrorContains(t, err, "auth.json")
 	require.ErrorContains(t, s.LogOut(before.SessionID), "auth.json")
-
-	l := logIn(t, s, "set")
-	assert.True(t, live(s, l))
-	code, err := s.NewCode("set")
-	require.NoError(t, err)
-	fromCode, ok, err := s.UseCode(code)
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.True(t, live(s, fromCode))
-	_, ok, err = s.UseCode(code)
-	require.NoError(t, err)
-	assert.False(t, ok)
-	require.NoError(t, s.LogOut(l.SessionID))
-	assert.False(t, live(s, l))
 	assert.Equal(t, "{oops", readAuth(t, dir))
 
 	// Repaired by removing it: the store reads again without a restart.
 	require.NoError(t, os.Remove(path))
-	newKey(t, s, "c", Admin, 0)
-	assert.True(t, live(s, fromCode))
+	assert.True(t, live(s, logIn(t, s, newKey(t, s, "c", Admin, 0))))
 }
 
 func TestTwoStoresLoseNothing(t *testing.T) {
 	dir := t.TempDir()
-	cli, server := Open(dir, ""), Open(dir, "s")
+	cli, server := Open(dir), Open(dir)
+	key := newKey(t, cli, "s", Admin, 0)
 	logins := make([]Login, 20)
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -338,7 +289,7 @@ func TestTwoStoresLoseNothing(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := range logins {
-			l, ok, err := server.LogIn("s")
+			l, ok, err := server.LogIn(key)
 			assert.NoError(t, err)
 			assert.True(t, ok)
 			logins[i] = l
@@ -347,7 +298,7 @@ func TestTwoStoresLoseNothing(t *testing.T) {
 	wg.Wait()
 	keys, err := cli.Keys()
 	require.NoError(t, err)
-	assert.Len(t, keys, 20)
+	assert.Len(t, keys, 21)
 	for _, l := range logins {
 		assert.True(t, live(server, l))
 	}
@@ -355,7 +306,7 @@ func TestTwoStoresLoseNothing(t *testing.T) {
 
 func TestLastUsedWrittenEveryFiveMinutes(t *testing.T) {
 	dir := t.TempDir()
-	s := Open(dir, "")
+	s := Open(dir)
 	now := clock(s)
 	start := *now
 	key := newKey(t, s, "a", Admin, 0)
@@ -388,39 +339,8 @@ func TestLastUsedWrittenEveryFiveMinutes(t *testing.T) {
 	assert.True(t, live(s, l))
 }
 
-func TestSettingKeyLastUsed(t *testing.T) {
-	dir := t.TempDir()
-	// A file from before this field loads as it is.
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0o600))
-	s := Open(dir, "secret-setting")
-	now := clock(s)
-	start := *now
-	lastUsed := func() time.Time {
-		keys, err := Open(dir, "secret-setting").Keys()
-		require.NoError(t, err)
-		return keys[0].LastUsed
-	}
-	assert.True(t, lastUsed().IsZero())
-	s.CheckKey("secret-setting")
-	assert.True(t, lastUsed().Equal(start))
-	*now = start.Add(5*time.Minute - time.Second)
-	s.CheckKey("secret-setting")
-	assert.True(t, lastUsed().Equal(start))
-	*now = start.Add(5 * time.Minute)
-	l := logIn(t, s, "secret-setting")
-	assert.True(t, lastUsed().Equal(*now))
-	*now = start.Add(10 * time.Minute)
-	assert.True(t, live(s, l))
-	assert.True(t, lastUsed().Equal(*now))
-	assert.NotContains(t, readAuth(t, dir), "secret-setting")
-
-	other, err := Open(dir, "new-setting").Keys()
-	require.NoError(t, err)
-	assert.True(t, other[0].LastUsed.IsZero(), "another token was never used")
-}
-
 func TestFirstKeyWhenAllKeysExpired(t *testing.T) {
-	s := Open(t.TempDir(), "")
+	s := Open(t.TempDir())
 	now := clock(s)
 	old := logIn(t, s, newKey(t, s, "main", Admin, time.Hour))
 	newKey(t, s, "other", Observer, time.Hour)
@@ -439,7 +359,7 @@ func TestFirstKeyWhenAllKeysExpired(t *testing.T) {
 }
 
 func TestRotateReportsTheStoredKey(t *testing.T) {
-	s := Open(t.TempDir(), "")
+	s := Open(t.TempDir())
 	newKey(t, s, "a", Observer, 0)
 	_, rotated, err := s.Rotate("a")
 	require.NoError(t, err)
@@ -448,22 +368,17 @@ func TestRotateReportsTheStoredKey(t *testing.T) {
 }
 
 func TestRevokeKeepingOne(t *testing.T) {
-	s := Open(t.TempDir(), "")
+	s := Open(t.TempDir())
 	now := clock(s)
 	newKey(t, s, "old", Admin, time.Hour)
 	newKey(t, s, "a", Admin, 0)
 	newKey(t, s, "b", Admin, 0)
 	*now = now.Add(time.Hour)
 
-	require.NoError(t, s.RevokeKeyKeepingOne("a", true))
-	require.ErrorIs(t, s.RevokeKeyKeepingOne("b", true), ErrLastKey)
-	require.NoError(t, s.RevokeKeyKeepingOne("old", true), "an expired key is never the last one")
-	require.ErrorIs(t, s.RevokeKeyKeepingOne("none", true), ErrNoSuchKey)
-
-	withSetting := Open(t.TempDir(), "set")
-	newKey(t, withSetting, "a", Admin, 0)
-	require.ErrorIs(t, withSetting.RevokeKeyKeepingOne("a", false), ErrLastKey)
-	require.NoError(t, withSetting.RevokeKeyKeepingOne("a", true))
+	require.NoError(t, s.RevokeKeyKeepingOne("a"))
+	require.ErrorIs(t, s.RevokeKeyKeepingOne("b"), ErrLastKey)
+	require.NoError(t, s.RevokeKeyKeepingOne("old"), "an expired key is never the last one")
+	require.ErrorIs(t, s.RevokeKeyKeepingOne("none"), ErrNoSuchKey)
 }
 
 func TestLinkedFileIsLockedWhereItIs(t *testing.T) {
@@ -473,7 +388,7 @@ func TestLinkedFileIsLockedWhereItIs(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, "auth.json")); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
-	newKey(t, Open(dir, ""), "a", Admin, 0)
+	newKey(t, Open(dir), "a", Admin, 0)
 	assert.FileExists(t, filepath.Join(shared, "auth.lock"))
 	assert.NoFileExists(t, filepath.Join(dir, "auth.lock"))
 }

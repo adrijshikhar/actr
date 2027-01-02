@@ -299,13 +299,13 @@ func Uninstall() error {
 }
 
 // InstallWeb writes the systemd user unit file for the web dashboard and reloads systemd.
-func InstallWeb(binPath, configDir string, noOpen bool) error {
+func InstallWeb(binPath, configDir string) error {
 	resolvedBin, err := resolveBinPath(binPath)
 	if err != nil {
 		return err
 	}
 	workDir := resolveWorkDir(configDir)
-	content := GenerateLinuxWebUnit(resolvedBin, workDir, noOpen)
+	content := GenerateLinuxWebUnit(resolvedBin, workDir)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("create web working directory: %w", err)
 	}

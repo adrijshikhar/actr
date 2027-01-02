@@ -95,7 +95,7 @@ pgrep -fl <name-of-process>
 
 For Docker steps, run `docker ps`. If a container from a job is still there, remove it with `docker rm -f <container-id>`.
 
-**5. Dashboard.** `actr web stop` stops only the web dashboard (PID in `<config-dir>/web.pid`). It does not touch the runner or its jobs.
+**5. Dashboard.** `actr web stop` stops only the dashboard service, and `Ctrl+C` stops `actr web` in a terminal. Neither touches the runner or its jobs.
 
 ## Known limits
 

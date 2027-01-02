@@ -65,8 +65,8 @@ exec %s run --config-dir %s 2>&1
 }
 
 // GenerateTermuxWebRunScript returns the runit run script for actr-web on Termux.
-func GenerateTermuxWebRunScript(binPath, workDir string, noOpen bool) string {
-	args := WebCLIArgs(workDir, noOpen)
+func GenerateTermuxWebRunScript(binPath, workDir string) string {
+	args := WebCLIArgs(workDir)
 	quoted := make([]string, 0, len(args)+1)
 	quoted = append(quoted, ShellQuote(binPath))
 	for _, arg := range args {

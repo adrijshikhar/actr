@@ -78,12 +78,10 @@ func resolveWorkDir(configDirs ...string) string {
 
 // WebCLIArgs returns the CLI arguments used when launching the web
 // dashboard as a managed OS service.
-func WebCLIArgs(workDir string, noOpen bool) []string {
+func WebCLIArgs(workDir string) []string {
 	return []string{
 		"web",
-		"--foreground",
 		"--managed",
-		fmt.Sprintf("--no-open=%t", noOpen),
 		"--config-dir", workDir,
 	}
 }
@@ -210,13 +208,13 @@ func GenerateDarwinPlist(binPath, workDir string) string {
 }
 
 // GenerateDarwinWebPlist generates a launchd property list XML string for the macOS web service.
-func GenerateDarwinWebPlist(binPath, workDir string, noOpen bool) string {
+func GenerateDarwinWebPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr.web",
 		binPath,
 		workDir,
 		"web.log",
-		WebCLIArgs(workDir, noOpen),
+		WebCLIArgs(workDir),
 	)
 }
 
@@ -267,13 +265,13 @@ func GenerateLinuxUnit(binPath, workDir string) string {
 }
 
 // GenerateLinuxWebUnit generates a systemd service unit string for the Linux web dashboard service.
-func GenerateLinuxWebUnit(binPath, workDir string, noOpen bool) string {
+func GenerateLinuxWebUnit(binPath, workDir string) string {
 	return generateLinuxUnit(
 		"actr Web Dashboard",
 		binPath,
 		workDir,
 		"web.log",
-		WebCLIArgs(workDir, noOpen),
+		WebCLIArgs(workDir),
 	)
 }
 

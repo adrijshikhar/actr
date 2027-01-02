@@ -212,7 +212,6 @@ type GlobalConfig struct {
 	Retention         RetentionYAMLConfig `json:"retention" yaml:"retention"`
 	Cache             CacheYAMLConfig     `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Docker            DockerDriverConfig  `json:"docker,omitempty" yaml:"docker,omitempty"`
-	Web               WebYAMLConfig       `json:"web,omitempty" yaml:"web,omitempty"`
 }
 
 type SupervisorConfig struct {
@@ -256,12 +255,6 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 	}
 	if err := cfg.Global.Retention.Validate(); err != nil {
 		return nil, fmt.Errorf("global retention: %w", err)
-	}
-	// web.yaml replaces global.web, so an old value there must not stop the runner.
-	if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), WebConfigFile)); errors.Is(err, os.ErrNotExist) {
-		if err := cfg.Global.Web.Validate(); err != nil {
-			return nil, fmt.Errorf("validate %s: global.web: %w", configPath, err)
-		}
 	}
 	if cfg.Global.MaxConcurrentJobs <= 0 {
 		cfg.Global.MaxConcurrentJobs = 2

@@ -37,13 +37,12 @@ func (s *Store) LogIn(candidate string) (Login, bool, error) {
 	defer s.mu.Unlock()
 	_ = s.load()
 	key := hash(candidate)
-	access, _, ok := s.resolve(s.data.Keys, key)
-	if !ok {
+	if _, _, ok := s.resolve(s.data.Keys, key); !ok {
 		return Login{}, false, nil
 	}
 	var login Login
 	found := false
-	err := s.grant(access, func(st *state) error {
+	err := s.modify(func(st *state) error {
 		now, i, ok := s.resolve(st.Keys, key)
 		if !ok {
 			return errUnchanged
@@ -64,12 +63,11 @@ func (s *Store) NewCode(candidate string) (string, error) {
 	defer s.mu.Unlock()
 	_ = s.load()
 	key := hash(candidate)
-	access, _, ok := s.resolve(s.data.Keys, key)
-	if !ok {
+	if _, _, ok := s.resolve(s.data.Keys, key); !ok {
 		return "", ErrNoSuchKey
 	}
 	code := token()
-	err := s.grant(access, func(st *state) error {
+	err := s.modify(func(st *state) error {
 		if _, _, ok := s.resolve(st.Keys, key); !ok {
 			return ErrNoSuchKey
 		}
@@ -103,11 +101,6 @@ func (s *Store) UseCode(code string) (Login, bool, error) {
 		login, found = s.addSession(st, c.Key, access.Role), true
 		return nil
 	}
-	// Codes in memory first: they were made while the file was damaged.
-	_ = use(&s.mem)
-	if found {
-		return login, true, nil
-	}
 	_ = s.load()
 	if !slices.ContainsFunc(s.data.Codes, func(c loginCode) bool { return same(c.Code, h) }) {
 		return Login{}, false, nil
@@ -124,17 +117,15 @@ func (s *Store) CheckSession(id, proof string) (Access, bool) {
 	defer s.mu.Unlock()
 	_ = s.load()
 	idHash, proofHash := hash(id), hash(proof)
-	for _, sessions := range [][]session{s.data.Sessions, s.mem.Sessions} {
-		for _, se := range sessions {
-			if !same(se.ID, idHash) || !same(se.Proof, proofHash) || !s.now().Before(se.Expires) {
-				continue
-			}
-			access, i, ok := s.resolve(s.data.Keys, se.Key)
-			if ok {
-				s.touch(i)
-			}
-			return access, ok
+	for _, se := range s.data.Sessions {
+		if !same(se.ID, idHash) || !same(se.Proof, proofHash) || !s.now().Before(se.Expires) {
+			continue
 		}
+		access, i, ok := s.resolve(s.data.Keys, se.Key)
+		if ok {
+			s.touch(i)
+		}
+		return access, ok
 	}
 	return Access{}, false
 }
@@ -145,10 +136,6 @@ func (s *Store) LogOut(id string) error {
 	defer s.mu.Unlock()
 	h := hash(id)
 	match := func(se session) bool { return same(se.ID, h) }
-	if slices.ContainsFunc(s.mem.Sessions, match) {
-		s.mem.Sessions = slices.DeleteFunc(s.mem.Sessions, match)
-		return nil
-	}
 	if err := s.load(); err != nil {
 		return err
 	}
@@ -161,17 +148,6 @@ func (s *Store) LogOut(id string) error {
 	})
 }
 
-// grant adds a session or code to the file; for the setting, which has to keep
-// working, it goes to memory when the file is damaged.
-func (s *Store) grant(access Access, add func(*state) error) error {
-	err := s.modify(add)
-	if err != nil && s.broken != nil && access.KeyName == SettingName {
-		s.prune(&s.mem)
-		err = add(&s.mem)
-	}
-	return err
-}
-
 func (s *Store) addSession(st *state, key []byte, role Role) Login {
 	login := Login{SessionID: token(), Proof: token(), Role: role, Expires: s.now().Add(sessionLifetime)}
 	st.Sessions = append(st.Sessions, session{
@@ -180,8 +156,7 @@ func (s *Store) addSession(st *state, key []byte, role Role) Login {
 	return login
 }
 
-// prune drops what is over. A grant with an unknown key stays: another process
-// may know a setting that this one does not.
+// prune drops what is over.
 func (s *Store) prune(st *state) {
 	now := s.now()
 	st.Sessions = slices.DeleteFunc(st.Sessions, func(se session) bool { return !now.Before(se.Expires) })

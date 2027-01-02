@@ -118,12 +118,9 @@ type SnapshotProvider interface {
 type ServerConfig struct {
 	Port              int
 	Host              string
-	AuthToken         string
-	SecureCookie      bool
 	Name              string // own name of this server; empty: taken from the host name
 	PublicURL         string // HTTPS address that people use
 	AllowHTTP         bool   // plain HTTP on the network is accepted
-	DevMode           bool
 	DemoMode          bool
 	DevProxyURL       string
 	Version           string
@@ -223,6 +220,10 @@ func NewServer(cfg ServerConfig) *Server {
 		serviceStopFn:   service.Stop,
 	}
 
+	if s.cfg.DevProxyURL == "" {
+		s.cfg.DevProxyURL = os.Getenv("ACTR_DEV_PROXY_URL")
+	}
+
 	s.setupAuth()
 	s.routes()
 	return s
@@ -290,12 +291,6 @@ func (s *Server) routes() {
 
 	// Dev proxy vs Embedded SPA routing
 	proxyURL := s.cfg.DevProxyURL
-	if proxyURL == "" {
-		proxyURL = os.Getenv("ACTR_DEV_PROXY_URL")
-	}
-	if proxyURL == "" && s.cfg.DevMode {
-		proxyURL = "http://127.0.0.1:5174"
-	}
 
 	if proxyURL != "" {
 		if target, err := url.Parse(proxyURL); err == nil {

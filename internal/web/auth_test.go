@@ -190,13 +190,14 @@ func TestProxyThatRewritesHost(t *testing.T) {
 }
 
 func TestProxyWithoutPublicURL(t *testing.T) {
-	srv := authServer(t, ServerConfig{Host: "127.0.0.1", Port: 18490, AuthToken: "t"})
+	srv := authServer(t, ServerConfig{Host: "127.0.0.1", Port: 18490, PublicURL: "https://b.example"})
+	key := newKey(t, srv, "boss", webauth.Admin)
 	login := func(fetchSite string) int {
 		header := map[string]string{"Origin": "https://a.example"}
 		if fetchSite != "" {
 			header["Sec-Fetch-Site"] = fetchSite
 		}
-		return serve(t, srv, call{method: "POST", target: "/api/login", body: `{"key":"t"}`, header: header}).Code
+		return serve(t, srv, call{method: "POST", target: "/api/login", body: `{"key":"` + key + `"}`, header: header}).Code
 	}
 	assert.Equal(t, http.StatusOK, login("same-origin"))
 	assert.Equal(t, http.StatusForbidden, login(""))
@@ -292,7 +293,10 @@ func TestStartWithoutKeyLogsWhatToRun(t *testing.T) {
 	assert.Contains(t, out, noKey)
 	assert.Contains(t, out, open)
 
-	out = startLog(t, ServerConfig{Host: "0.0.0.0", AuthToken: "t", AllowHTTP: true})
+	dir := t.TempDir()
+	_, err := webauth.Open(dir).CreateKey("a", webauth.Admin, 0)
+	require.NoError(t, err)
+	out = startLog(t, ServerConfig{Host: "0.0.0.0", ConfigDir: dir, AllowHTTP: true})
 	assert.NotContains(t, out, noKey)
 	assert.NotContains(t, out, open)
 
@@ -336,23 +340,9 @@ func TestSessionCookieFollowsPublicURL(t *testing.T) {
 	assert.Equal(t, "actr_session_18490", name(ServerConfig{Port: 18490}))
 }
 
-func TestLoginLinkKeepsPathEscaped(t *testing.T) {
-	srv := authServer(t, ServerConfig{AuthToken: "t"})
-	for target, want := range map[string]string{
-		"/a%23b?token=t":      "/a%23b#login=",
-		"/a%3Fb?token=t&x=1":  "/a%3Fb?x=1#login=",
-		"/%2F%2Fhost?token=t": "/host#login=",
-		"/%5C%5Chost?token=t": "/#login=",
-		"/a%0Ab?token=t":      "/#login=",
-	} {
-		location := serve(t, srv, call{method: "GET", target: target}).Header().Get("Location")
-		assert.True(t, strings.HasPrefix(location, want), "%s: %s", target, location)
-	}
-}
-
 func TestStartWithOnlyExpiredKeysLogsWhatToRun(t *testing.T) {
 	dir := t.TempDir()
-	_, err := webauth.Open(dir, "").CreateKey("old", webauth.Admin, time.Nanosecond)
+	_, err := webauth.Open(dir).CreateKey("old", webauth.Admin, time.Nanosecond)
 	require.NoError(t, err)
 	assert.Contains(t, startLog(t, ServerConfig{Host: "0.0.0.0", ConfigDir: dir}), "actr keys create main --role admin")
 }

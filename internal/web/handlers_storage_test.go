@@ -117,7 +117,7 @@ func TestStorageCachesHandler(t *testing.T) {
 }
 
 func TestStorageAuth(t *testing.T) {
-	server := NewServer(ServerConfig{Storage: &fakeStorage{}, AuthToken: "test-access-token"})
+	server := NewServer(ServerConfig{Storage: &fakeStorage{}, PublicURL: "https://a.example"})
 	for method, path := range map[string]string{"GET": "/api/storage", "POST": "/api/storage/cleanup"} {
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, httptest.NewRequest(method, "http://localhost"+path, nil))

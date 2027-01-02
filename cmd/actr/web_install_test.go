@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/webauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,9 +27,6 @@ type webInstallFake struct {
 // newWebInstallFake replaces everything that reaches a real service, for the daemon and the web service.
 func newWebInstallFake(t *testing.T) *webInstallFake {
 	t.Helper()
-	for _, env := range []string{"ACTR_WEB_HOST", "ACTR_WEB_PORT", "ACTR_WEB_TOKEN", "ACTR_WEB_SECURE_COOKIE", "ACTR_WEB_NO_OPEN"} {
-		t.Setenv(env, "")
-	}
 	f := &webInstallFake{dir: t.TempDir(), webStatus: "not installed"}
 
 	origInstall, origStart, origStatus := serviceInstallFunc, serviceStartFunc, serviceStatusFunc
@@ -55,7 +53,7 @@ func newWebInstallFake(t *testing.T) *webInstallFake {
 	serviceStatusFunc = func() (string, error) { return "running", record("status") }
 	serviceStopFunc = func() error { return record("stop") }
 	serviceUninstallFunc = func() error { return record("uninstall") }
-	webInstallFunc = func(string, string, bool) error {
+	webInstallFunc = func(string, string) error {
 		_ = record("web install")
 		return f.webInstallErr
 	}
@@ -181,8 +179,7 @@ func TestWebInstallAgainKeepsKeys(t *testing.T) {
 	f := newWebInstallFake(t)
 	out, err := f.run("--host", "192.168.1.20", "--name", "box", "--port", "19500")
 	require.NoError(t, err, out)
-	store, err := openKeyStore(f.dir)
-	require.NoError(t, err)
+	store := webauth.Open(f.dir)
 	keys, err := store.Keys()
 	require.NoError(t, err)
 
@@ -202,24 +199,6 @@ func TestWebInstallAgainKeepsKeys(t *testing.T) {
 	assert.Equal(t, "192.168.1.20", cfg.Host)
 	require.NotNil(t, cfg.Port)
 	assert.Equal(t, 19500, *cfg.Port)
-}
-
-func TestWebInstallIgnoresTokenOfTheShell(t *testing.T) {
-	f := newWebInstallFake(t)
-	t.Setenv("ACTR_WEB_TOKEN", "x")
-	out, err := f.run("--public-url", "https://a.example")
-	require.NoError(t, err, out)
-	assert.Contains(t, out, "actr_key_")
-}
-
-func TestWebInstallKeepsPortOfOldService(t *testing.T) {
-	f := newWebInstallFake(t)
-	require.NoError(t, writeWebPIDInfo(f.dir, webPIDInfo{PID: os.Getpid(), Port: 19000, Managed: true}))
-	out, err := f.run("--public-url", "https://a.example")
-	require.NoError(t, err, out)
-	cfg := f.webConfig(t)
-	require.NotNil(t, cfg.Port)
-	assert.Equal(t, 19000, *cfg.Port)
 }
 
 func TestWebInstallFromHTTPSToPrivateNetwork(t *testing.T) {
@@ -254,19 +233,6 @@ func TestWebInstallLingerOffOnlyHints(t *testing.T) {
 	assert.NotContains(t, out, "enable-linger")
 }
 
-func TestWebInstallPlainHTTPTurnsSecureCookieOff(t *testing.T) {
-	f := newWebInstallFake(t)
-	on := true
-	require.NoError(t, config.SaveWebConfig(f.dir, config.WebYAMLConfig{PublicURL: "https://a.example", SecureCookie: &on}))
-	out, err := f.run()
-	require.NoError(t, err, out)
-	assert.True(t, *f.webConfig(t).SecureCookie, "kept while HTTPS stays")
-	out, err = f.run("--host", "192.168.1.20")
-	require.NoError(t, err, out)
-	require.NotNil(t, f.webConfig(t).SecureCookie)
-	assert.False(t, *f.webConfig(t).SecureCookie)
-}
-
 func TestWebInstallPutsWebConfigBackWhenInstallFails(t *testing.T) {
 	f := newWebInstallFake(t)
 	f.webInstallErr = errors.New("boom")
@@ -298,14 +264,6 @@ func TestWebInstallOSNotes(t *testing.T) {
 	out, err = f.run()
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Termux:Boot")
-}
-
-func TestWebInstallIgnoresBlankToken(t *testing.T) {
-	f := newWebInstallFake(t)
-	require.NoError(t, config.SaveWebConfig(f.dir, config.WebYAMLConfig{AuthToken: "  "}))
-	out, err := f.run("--public-url", "https://a.example")
-	require.NoError(t, err, out)
-	assert.Contains(t, out, "actr_key_")
 }
 
 func TestWebInstallPrintsKeyWhenInstallFails(t *testing.T) {

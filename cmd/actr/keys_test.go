@@ -37,7 +37,6 @@ func mustRunKeys(t *testing.T, dir, input string, args ...string) string {
 }
 
 func TestKeysCreateListRotateRevoke(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	dir := t.TempDir()
 
 	out := mustRunKeys(t, dir, "", "create", "my-agent")
@@ -70,19 +69,16 @@ func TestKeysCreateListRotateRevoke(t *testing.T) {
 	assert.NotEqual(t, old, fresh)
 
 	assert.Contains(t, mustRunKeys(t, dir, "", "revoke", "my-agent", "--yes"), `Access key "my-agent" revoked.`)
-	store, err := openKeyStore(dir)
-	require.NoError(t, err)
+	store := webauth.Open(dir)
 	_, ok := store.CheckKey(fresh)
 	assert.False(t, ok)
 }
 
 func TestKeysListEmptyAsJSON(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	assert.JSONEq(t, `{"keys":[]}`, mustRunKeys(t, t.TempDir(), "", "list", "--json"))
 }
 
 func TestKeysRejectBadInput(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"create", "a", "--role", "owner"},
@@ -99,7 +95,6 @@ func TestKeysRejectBadInput(t *testing.T) {
 }
 
 func TestKeysAskBeforeRotateAndRevoke(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	dir := t.TempDir()
 	key := accessKeyPattern.FindString(mustRunKeys(t, dir, "", "create", "one"))
 	mustRunKeys(t, dir, "", "create", "two")
@@ -120,8 +115,7 @@ func TestKeysAskBeforeRotateAndRevoke(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "add --yes to do this without a terminal")
 	}
-	store, err := openKeyStore(dir)
-	require.NoError(t, err)
+	store := webauth.Open(dir)
 	_, ok := store.CheckKey(key)
 	assert.True(t, ok)
 
@@ -132,26 +126,7 @@ func TestKeysAskBeforeRotateAndRevoke(t *testing.T) {
 	assert.Contains(t, out, `Access key "one" revoked.`)
 }
 
-func TestKeysSetting(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "web.yaml"), []byte("auth_token: filetoken\n"), 0o600))
-
-	assert.Regexp(t, `\(setting\) +admin +- +never +never`, mustRunKeys(t, dir, "", "list"))
-	setTerminal(t, false)
-	for _, verb := range []string{"rotate", "revoke"} {
-		_, err := runKeys(t, dir, "", verb, webauth.SettingName)
-		require.ErrorIs(t, err, webauth.ErrSettingKey)
-		assert.Contains(t, err.Error(), "ACTR_WEB_TOKEN")
-	}
-	// The setting can log in, so no other key is the last one.
-	mustRunKeys(t, dir, "", "create", "one")
-	setTerminal(t, true)
-	assert.NotContains(t, mustRunKeys(t, dir, "n\n", "revoke", "one"), "last key")
-}
-
 func TestKeysDoNotOverwriteDamagedFile(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth.json")
 	require.NoError(t, os.WriteFile(path, []byte("{oops"), 0o600))
@@ -191,31 +166,27 @@ func runKeysWhileAsked(t *testing.T, dir, input string, meanwhile func(), args .
 }
 
 func TestKeysRotateShowsTheRoleItKept(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	dir := t.TempDir()
 	mustRunKeys(t, dir, "", "create", "one")
 	setTerminal(t, true)
 
 	out := runKeysWhileAsked(t, dir, "y\n", func() {
-		store, err := openKeyStore(dir)
-		require.NoError(t, err)
+		store := webauth.Open(dir)
 		require.NoError(t, store.RevokeKey("one"))
-		_, err = store.CreateKey("one", webauth.Admin, 0)
+		_, err := store.CreateKey("one", webauth.Admin, 0)
 		require.NoError(t, err)
 	}, "rotate", "one")
 	assert.Contains(t, out, `Access key "one", admin (`)
 }
 
 func TestKeysRevokeAsksAgainWhenItBecameTheLast(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	for answers, left := range map[string]int{"y\nn\n": 1, "y\ny\n": 0} {
 		dir := t.TempDir()
 		mustRunKeys(t, dir, "", "create", "one")
 		mustRunKeys(t, dir, "", "create", "two")
 		setTerminal(t, true)
 
-		store, err := openKeyStore(dir)
-		require.NoError(t, err)
+		store := webauth.Open(dir)
 		out := runKeysWhileAsked(t, dir, answers, func() {
 			require.NoError(t, store.RevokeKey("two"))
 		}, "revoke", "one")
@@ -226,28 +197,11 @@ func TestKeysRevokeAsksAgainWhenItBecameTheLast(t *testing.T) {
 	}
 }
 
-func TestKeysShellTokenAndTheManagedDashboard(t *testing.T) {
-	newWebInstallFake(t)
-	dir := t.TempDir()
-	t.Setenv("ACTR_WEB_TOKEN", "envtoken")
-	mustRunKeys(t, dir, "", "create", "one")
-	setTerminal(t, true)
-
-	webStatusFunc = func() (string, error) { return "not installed", nil }
-	assert.NotContains(t, mustRunKeys(t, dir, "n\n", "revoke", "one"), "last key")
-	webStatusFunc = func() (string, error) { return "running", nil }
-	assert.Contains(t, mustRunKeys(t, dir, "n\n", "revoke", "one"), "last key")
-
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "web.yaml"), []byte("auth_token: filetoken\n"), 0o600))
-	assert.NotContains(t, mustRunKeys(t, dir, "n\n", "revoke", "one"), "last key")
-}
-
 type fullDisk struct{}
 
 func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
 
 func TestKeysFailWhenTheKeyCannotBeShown(t *testing.T) {
-	t.Setenv("ACTR_WEB_TOKEN", "")
 	dir := t.TempDir()
 	run := func(args ...string) error {
 		cmd := newRootCmd(fullDisk{}, io.Discard)
@@ -261,9 +215,7 @@ func TestKeysFailWhenTheKeyCannotBeShown(t *testing.T) {
 	assert.ErrorContains(t, err, "run this command again")
 	assert.NotContains(t, err.Error(), webauth.KeyPrefix)
 
-	store, err := openKeyStore(t.TempDir())
-	require.NoError(t, err)
-	_, err = printFirstKey(fullDisk{}, store)
+	_, err = printFirstKey(fullDisk{}, webauth.Open(t.TempDir()))
 	require.ErrorContains(t, err, "actr keys rotate main")
 }
 

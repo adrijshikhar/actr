@@ -15,6 +15,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/daemonlog"
 	"github.com/adrijshikhar/actr/internal/engine"
+	"github.com/adrijshikhar/actr/internal/webauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -46,14 +47,15 @@ func TestDaemonLogList(t *testing.T) {
 }
 
 func TestDaemonLogAuthAndOrigin(t *testing.T) {
-	server := NewServer(ServerConfig{ConfigDir: t.TempDir(), AuthToken: "test-access-token"})
+	server := NewServer(ServerConfig{ConfigDir: t.TempDir(), PublicURL: "https://a.example"})
+	key := newKey(t, server, "boss", webauth.Admin)
 	for _, path := range []string{"", "/stream"} {
 		req := httptest.NewRequest(http.MethodGet, "http://localhost/api/daemon-log"+path, nil)
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, req)
 		assert.Equal(t, http.StatusUnauthorized, response.Code)
 
-		req.Header.Set("Authorization", "Bearer test-access-token")
+		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Origin", "http://foreign.example")
 		response = httptest.NewRecorder()
 		server.ServeHTTP(response, req)

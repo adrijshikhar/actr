@@ -25,14 +25,12 @@ var (
 )
 
 type webInstallOptions struct {
-	binPath      string
-	configDir    string
-	name         string
-	host         string
-	port         int
-	publicURL    string
-	secureCookie bool
-	noOpen       bool
+	binPath   string
+	configDir string
+	name      string
+	host      string
+	port      int
+	publicURL string
 }
 
 func newWebInstallCmd() *cobra.Command {
@@ -50,11 +48,9 @@ func newWebInstallCmd() *cobra.Command {
 	f.StringVar(&o.binPath, "bin", "", "Path to actr binary (defaults to current executable)")
 	f.StringVar(&o.configDir, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
 	f.StringVar(&o.name, "name", "", "name of this server")
-	f.StringVar(&o.host, "host", resolveDefaultHost(), fmt.Sprintf("host/interface to bind on (default %s or ACTR_WEB_HOST)", service.DefaultWebHost))
-	f.IntVarP(&o.port, "port", "p", resolveDefaultPort(), fmt.Sprintf("port to listen on (default %d or ACTR_WEB_PORT)", service.DefaultWebPort))
+	f.StringVar(&o.host, "host", service.DefaultWebHost, "host/interface to bind on")
+	f.IntVarP(&o.port, "port", "p", service.DefaultWebPort, "port to listen on")
 	f.StringVar(&o.publicURL, "public-url", "", "HTTPS address that people use")
-	f.BoolVar(&o.secureCookie, "secure-cookie", resolveDefaultSecureCookie(), "set Secure flag on auth cookie (env ACTR_WEB_SECURE_COOKIE)")
-	f.BoolVar(&o.noOpen, "no-open", resolveDefaultNoOpen(), "no effect: the service never opens a browser")
 	_ = cmd.MarkFlagFilename("bin")
 	_ = cmd.MarkFlagDirname("config-dir")
 	return cmd
@@ -66,7 +62,7 @@ func webInstallConfig(cmd *cobra.Command, cfgDir string, o *webInstallOptions) (
 	if err != nil {
 		return cfg, err
 	}
-	if err := applyWebYAMLDefaults(cmd, cfgDir, &o.port, &o.host, nil, &o.secureCookie, nil); err != nil {
+	if err := applyWebYAMLDefaults(cmd, cfg, &o.port, &o.host); err != nil {
 		return cfg, err
 	}
 	changed := cmd.Flags().Changed
@@ -74,7 +70,6 @@ func webInstallConfig(cmd *cobra.Command, cfgDir string, o *webInstallOptions) (
 		cfg.Name = o.name
 	}
 	// --host and --public-url together say how the dashboard is reached: one alone resets the other.
-	savedURL := cfg.PublicURL
 	if changed("public-url") {
 		cfg.PublicURL = o.publicURL
 		if !changed("host") {
@@ -83,18 +78,8 @@ func webInstallConfig(cmd *cobra.Command, cfgDir string, o *webInstallOptions) (
 	} else if changed("host") {
 		cfg.PublicURL = ""
 	}
-	// A cookie that stays HTTPS only would let nobody log in over plain HTTP.
-	if savedURL != "" && cfg.PublicURL == "" && !changed("secure-cookie") {
-		o.secureCookie = false
-	}
-	// Older versions kept the port only in the service file.
-	if !changed("port") && cfg.Port == nil && o.port == service.DefaultWebPort {
-		if info, err := readWebPID(cfgDir); err == nil && info.Managed && isProcessAlive(info.PID) {
-			o.port = info.Port
-		}
-	}
-	port, secure := effectivePort(o.port, true), o.secureCookie
-	cfg.Host, cfg.Port, cfg.SecureCookie = o.host, &port, &secure
+	port := effectivePort(o.port, true)
+	cfg.Host, cfg.Port = o.host, &port
 	return cfg, cfg.Validate()
 }
 
@@ -135,8 +120,7 @@ func runWebInstall(cmd *cobra.Command, o *webInstallOptions) (retErr error) {
 	var key bytes.Buffer
 	created := false
 	if remote {
-		// Only the token from the config: the service does not get the environment of this shell.
-		created, err = printFirstKey(&key, webauth.Open(cfgDir, strings.TrimSpace(cfg.AuthToken)))
+		created, err = printFirstKey(&key, webauth.Open(cfgDir))
 		if err != nil {
 			return err
 		}
@@ -145,7 +129,7 @@ func runWebInstall(cmd *cobra.Command, o *webInstallOptions) (retErr error) {
 		}
 	}
 
-	if err := webInstallFunc(o.binPath, cfgDir, true); err != nil {
+	if err := webInstallFunc(o.binPath, cfgDir); err != nil {
 		// The key is shown one time, so it must not get lost here.
 		_, _ = out.Write(key.Bytes())
 		return fmt.Errorf("install web service: %w", err)
@@ -155,11 +139,11 @@ func runWebInstall(cmd *cobra.Command, o *webInstallOptions) (retErr error) {
 		return fmt.Errorf("show the access key, run \"actr keys rotate main%s\" to get another one: %w", dirFlag, err)
 	}
 	// Only the commands without --config-dir reach the OS service.
-	running, err := isManagedWebServiceRunning()
+	state, err := webServiceState()
 	if err != nil {
 		logger.Debug("could not check the web service", "error", err)
 	}
-	if running {
+	if state == "running" || state == "starting" || state == "stopping" {
 		fmt.Fprintln(out, "Restart it to use the new settings: actr web stop && actr web start")
 	} else {
 		fmt.Fprintln(out, "Start it:   actr web start")

@@ -33,7 +33,7 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 	binPath := "/data/data/com.termux/files/home/my 'bin'/actr"
 	workDir := "/data/data/com.termux/files/home/my 'work' dir/.actr"
 
-	script := GenerateTermuxWebRunScript(binPath, workDir, true)
+	script := GenerateTermuxWebRunScript(binPath, workDir)
 
 	if !strings.HasPrefix(script, "#!/bin/sh\n") {
 		t.Fatalf("expected #!/bin/sh header, got: %q", script)
@@ -41,9 +41,7 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 	for _, want := range []string{
 		`'/data/data/com.termux/files/home/my '\''bin'\''/actr'`,
 		`'web'`,
-		`'--foreground'`,
 		`'--managed'`,
-		`'--no-open=true'`,
 		`'--config-dir'`,
 		`'/data/data/com.termux/files/home/my '\''work'\'' dir/.actr'`,
 	} {
@@ -51,15 +49,10 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 			t.Errorf("expected %s in web run script, got:\n%s", want, script)
 		}
 	}
-	for _, forbidden := range []string{"--host", "--port", "auth_token", "auth-token", "ACTR_WEB_TOKEN"} {
+	for _, forbidden := range []string{"--host", "--port"} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("web run script must never contain %q, got:\n%s", forbidden, script)
 		}
-	}
-
-	falseScript := GenerateTermuxWebRunScript(binPath, workDir, false)
-	if !strings.Contains(falseScript, `'--no-open=false'`) {
-		t.Errorf("expected '--no-open=false' in web run script, got:\n%s", falseScript)
 	}
 }
 
@@ -132,7 +125,7 @@ func TestRunitHelperProcess(t *testing.T) {
 }
 
 func TestTermuxServiceLifecycle(t *testing.T) {
-	webScript := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg", true)
+	webScript := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg")
 
 	cases := []struct {
 		svcName string
