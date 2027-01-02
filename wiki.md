@@ -2,6 +2,8 @@
 
 Welcome to the **actr** Wiki and Adoption Guide. This reference documents how to install, register, adopt, and operate `actr` as a high-performance native self-hosted runner daemon for GitHub Actions workflows.
 
+For how actr works inside, what a runner's state means, and which workflow features are supported, see [docs/wiki](docs/wiki/README.md).
+
 ---
 
 ## Table of Contents
@@ -287,7 +289,7 @@ jobs:
 │                                                                             │
 │  ┌───────────────────────┐         ┌─────────────────────────────────────┐  │
 │  │   Broker Client       │         │   RunService Client                 │  │
-│  │ (Session Auto-Renew)  │         │ (Job Acquisition, Timeline, Logs)   │  │
+│  │ (Session Auto-Renew)  │         │ (Job Acquire, Renew, Complete)      │  │
 │  └───────────┬───────────┘         └──────────────────┬──────────────────┘  │
 │              ▼                                        ▼                     │
 │  ┌───────────────────────────────────────────────────────────────────────┐  │
@@ -302,7 +304,7 @@ jobs:
 │              ▼                                        ▼                     │
 │  ┌───────────────────────┐         ┌─────────────────────────────────────┐  │
 │  │ Shell Step Driver     │         │ Marketplace Action Engine (Node.js) │  │
-│  │ (Host bash / sh / zsh)│         │ (Tarball Resolver + Core Emulation) │  │
+│  │ (Host sh)             │         │ (Tarball Resolver + Core Emulation) │  │
 │  └───────────────────────┘         └─────────────────────────────────────┘  │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ Unix Domain Socket (~/.actr/daemon.sock)
@@ -313,7 +315,7 @@ jobs:
 │  • Workflow Tree Explorer (Workflow > Matrix > Job > Steps)                 │
 │  • Real-time Telemetry (Process CPU %, RSS Memory RAM, I/O rates)           │
 │  • Streaming ANSI Log Viewer with Single-Key Zoom ('z')                      │
-│  • Offline History Browser (Reads directly from ~/.actr/runs/)              │
+│  • Offline History Browser (Reads ~/.actr/history.db)                       │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -401,24 +403,14 @@ Actions frequently require cleanup or caching after the job completes (e.g. `act
 
 ## 7. Local Run & Log Persistence Layout
 
-`actr` stores past executions on disk under `~/.actr/runs/`:
-
-```text
-~/.actr/runs/
-├── index.json                  # Index catalog of all runs (IDs, status, duration, vitals)
-└── <job-id>/
-    ├── meta.json               # Full execution metadata (peak CPU, peak RSS, exit codes)
-    └── steps/
-        ├── <step-1>.log        # Raw stdout/stderr stream preserving ANSI colors
-        └── <step-2>.log
-```
+`actr` stores past executions in one SQLite file, `~/.actr/history.db`. Its tables are `runs`, `steps`, `step_logs` and `telemetry_samples`. See [docs/wiki/logs.md](docs/wiki/logs.md) for how to read them.
 
 ### Automatic LRU Retention
 Log retention is automatically pruned based on configurable limits in `~/.actr/config.yaml`:
 ```yaml
 retention:
   max_runs: 50         # Retain up to 50 workflow runs
-  max_disk_mb: 200     # Prune oldest runs when disk usage exceeds 200 MB
+  max_disk_mb: 200     # Prune oldest runs when logs exceed 200 MB (default 500 MB with several repositories)
 ```
 
 ### Offline History Browsing
@@ -437,7 +429,6 @@ The monitor boots in **Offline Mode** (`◉ OFFLINE (HISTORY)`). When the backgr
 actr service status     # Check background service status and active PID
 actr service stop       # Stop the background runner daemon
 actr service start      # Start the background runner daemon
-actr service restart    # Restart daemon (or run: kill <PID> to trigger launchd restart)
 actr service uninstall  # Remove launchd/systemd service definition
 ```
 
@@ -468,7 +459,7 @@ If you want to manually purge cached actions or downloaded toolchains:
 ```bash
 rm -rf ~/.actr/_work/_actions/*     # Clear downloaded action cache
 rm -rf ~/.actr/_work/_tool/*        # Clear cached toolchains (Node/Go/Python)
-rm -rf ~/.actr/runs/*               # Clear historical logs
+rm -f ~/.actr/history.db*           # Clear run history and logs (stop the service first)
 ```
 
 ---

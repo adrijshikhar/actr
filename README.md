@@ -40,7 +40,7 @@ actr doctor                # check prerequisites, git, node, and toolchain depen
 - **Interactive TUI dashboard** — unified explorer tree (`Workflow` → `Job` → `Steps` + `Historical Runs`), live CPU/RAM/Net/Disk telemetry with expandable 4-graph Braille wave profiles (`e`), streaming ANSI logs, and single-key zoom (`z`).
 - **Real-time host vitals HUD** — persistent status bar monitoring host CPU, RAM, disk headroom, and dynamic I/O rates (`net rx/tx`, `disk write`).
 - **OpenTelemetry & metrics export** — stream live runner and host metrics directly to any OTLP collector (InfluxDB v3, Prometheus, Datadog, Grafana) via `--otel-endpoint`.
-- **Local run & log persistence** — automatically preserves past job metadata, duration, peak vitals (CPU/RSS), and full ANSI-colored step logs under `~/.actr/runs/`.
+- **Local run & log persistence** — automatically preserves past job metadata, duration, peak vitals (CPU/RSS), and full ANSI-colored step logs in `~/.actr/history.db`.
 - **Offline history browsing** — inspect historical runs anytime with `actr monitor` even when the daemon is stopped, with seamless background auto-reconnect when the runner starts.
 - **Pluggable Runner Secret Vault** — zero-SDK credential management with native macOS Keychain out-of-the-box, authenticated Argon2id + AES-256-GCM file vaults, HashiCorp Vault KV v2, and AWS Secrets Manager.
 - **Fork Guard & Automatic Masking** — default-deny security policy preventing secret resolution on untrusted fork PRs, with guaranteed `***` redaction across step logs and stdout.
@@ -141,19 +141,18 @@ actr monitor --demo           # launch simulation showcasing live and historical
 
 ## 🗄️ Local Run & Log Persistence
 
-Every workflow execution processed by `actr` is automatically persisted on disk under `~/.actr/runs/` without requiring any external databases or background infrastructure.
+Every workflow execution processed by `actr` is automatically persisted in a local SQLite file, `~/.actr/history.db`. No external database or background infrastructure is needed.
 
 ### Storage Layout
 
-```
-~/.actr/runs/
-├── index.json                  # Catalog index of all runs (ID, status, duration, step counts)
-└── <job-id>/
-    ├── meta.json               # Full execution record (peak CPU, peak RSS, duration, driver, limits)
-    └── steps/
-        ├── <step-1>.log        # Raw step stdout/stderr preserving ANSI colors and escapes
-        └── <step-2>.log
-```
+| Table in `history.db` | Holds |
+|---|---|
+| `runs` | One row per run: status, duration, peak CPU and RSS, driver, limits |
+| `steps` | One row per step |
+| `step_logs` | Step output, line by line, with ANSI colors |
+| `telemetry_samples` | The samples behind the CPU, memory, network and disk graphs |
+
+Older versions kept JSON files under `~/.actr/runs/`. The daemon removes them when it starts.
 
 ### Offline History Browsing
 
@@ -165,7 +164,7 @@ When `daemon.sock` is unreachable, `actr monitor` automatically launches in **Of
 - Displays completed runs grouped by repository under `HISTORICAL RUNS` in the unified Explorer Tree.
 - Inspect peak vitals (peak CPU %, peak RSS RAM, total network I/O, disk writes) and duration in the HUD.
 - Press `e` to expand multi-phase historical Braille execution profiles (CPU, Memory, Network, Disk).
-- Step logs are retrieved directly from disk, preserving ANSI styling.
+- Step logs are read from `history.db`, preserving ANSI styling.
 - Seamless auto-reconnect: if the daemon starts in the background, the monitor connects automatically and transitions to live streaming.
 
 <p align="center">
@@ -184,14 +183,14 @@ Configure automatic log and run pruning via `~/.actr/config.yaml`:
 ```yaml
 retention:
   max_runs: 50         # Retain up to 50 runs (default: 50)
-  max_disk_mb: 200     # Prune oldest runs when total logs exceed 200 MB (default: 200 MB)
+  max_disk_mb: 200     # Prune oldest runs when total logs exceed 200 MB (default: 200 MB, or 500 MB with several repositories)
 ```
 
-When either limit is exceeded after a job finishes, `actr` safely deletes the oldest run directories and updates `index.json`.
+When either limit is exceeded after a job finishes, `actr` deletes the oldest finished runs from `history.db`.
 
 ### Crash Recovery
 
-If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in `running` status is automatically recovered and marked as `interrupted` upon the next daemon start or monitor boot.
+If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in `running` status is automatically recovered and marked as `interrupted` upon the next daemon start.
 
 ### Web Dashboard & `global.web` Config
 
@@ -400,6 +399,8 @@ actr completion powershell | Out-String | Invoke-Expression
 ---
 
 ## 📖 Architecture & Principles
+
+How actr works, and its known limits, in short pages for people and agents: [**docs/wiki**](docs/wiki/README.md).
 
 `actr` follows strict design axioms documented in [**PRINCIPLES.md**](PRINCIPLES.md):
 - Single static binary, zero bloat (sub-25 MB idle RAM vs. 350 MB for .NET CoreCLR).
