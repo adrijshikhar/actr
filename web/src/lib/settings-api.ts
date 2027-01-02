@@ -1,7 +1,7 @@
 // Endpoints of the Settings sections Updates and Storage. Types mirror internal/web/settings_types.go.
 import { request } from './api';
 
-export type StorageItemId = 'job_folders' | 'actions' | 'tools' | 'daemon_log';
+export type StorageItemId = 'job_folders' | 'actions' | 'tools' | 'build_caches' | 'daemon_log';
 
 export interface StorageItem {
   id: StorageItemId;
@@ -23,6 +23,8 @@ export interface StorageStatus {
   scanned_at: string | null;
   total_bytes: number;
   jobs_running: number;
+  /** null: the config file cannot be read. */
+  separate_caches: boolean | null;
   items: StorageItem[];
   clean_up: StorageCleanUp | null;
 }
@@ -31,6 +33,8 @@ export interface RetentionLimits {
   max_runs: number;
   max_log_mb: number;
   max_metric_days: number;
+  /** Left out: no limit, or do not change it. null: remove the limit. */
+  max_cache_gb?: number | null;
 }
 
 export interface SavedLimits extends RetentionLimits {
@@ -64,6 +68,8 @@ export const fetchStorage = (signal?: AbortSignal) => request<StorageStatus>('/a
 
 export const cleanUpStorage = (items: StorageItemId[]) =>
   send<StorageStatus>('POST', '/api/storage/cleanup', { items });
+
+export const saveCaches = (separate: boolean) => send<StorageStatus>('PUT', '/api/storage/caches', { separate });
 
 export const fetchLimits = (signal?: AbortSignal) => request<RetentionLimits>('/api/storage/limits', { signal });
 

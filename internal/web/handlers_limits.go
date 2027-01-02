@@ -56,17 +56,46 @@ func (s *Server) handleLimitsSave(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
-	var limits RetentionLimits
-	if err := decoder.Decode(&limits); err != nil || !errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF) {
+	var body struct {
+		RetentionLimits
+		// Raw, to tell a field that is left out from null. It hides the embedded one.
+		MaxCacheGB json.RawMessage `json:"max_cache_gb"`
+	}
+	if err := decoder.Decode(&body); err != nil || !errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF) {
 		writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	saved, err := s.cfg.Limits.Save(r.Context(), limits)
+	cacheGB, err := parseCacheGB(body.MaxCacheGB)
+	if err != nil {
+		writeLimitsError(w, err)
+		return
+	}
+	saved, err := s.cfg.Limits.Save(r.Context(), body.RetentionLimits, cacheGB)
 	if err != nil {
 		writeLimitsError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
+}
+
+const maxCacheGB = 10_000
+
+// parseCacheGB returns nil when the field is left out and 0 for null, which removes the limit.
+func parseCacheGB(raw json.RawMessage) (*int64, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var gb *int64
+	if err := json.Unmarshal(raw, &gb); err != nil {
+		return nil, ErrLimitsInvalid
+	}
+	if gb == nil {
+		return new(int64), nil
+	}
+	if *gb < 1 || *gb > maxCacheGB {
+		return nil, ErrLimitsInvalid
+	}
+	return gb, nil
 }
 
 func writeLimitsError(w http.ResponseWriter, err error) {

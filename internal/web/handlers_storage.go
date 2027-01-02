@@ -43,6 +43,30 @@ func (s *Server) handleStorageCleanUp(w http.ResponseWriter, r *http.Request) {
 	s.writeStorageStatus(w, r, http.StatusAccepted)
 }
 
+func (s *Server) handleStorageCaches(w http.ResponseWriter, r *http.Request) {
+	if !s.requireLocalOrigin(w, r) {
+		return
+	}
+	if s.cfg.Storage == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "not available")
+		return
+	}
+	var body struct {
+		Separate *bool `json:"separate"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStorageBody))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil || decoder.Decode(&struct{}{}) != io.EOF || body.Separate == nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.cfg.Storage.SetSeparateCaches(r.Context(), *body.Separate); err != nil {
+		writeStorageError(w, err)
+		return
+	}
+	s.writeStorageStatus(w, r, http.StatusOK)
+}
+
 func (s *Server) writeStorageStatus(w http.ResponseWriter, r *http.Request, code int) {
 	status, err := s.cfg.Storage.Status(r.Context())
 	if err != nil {

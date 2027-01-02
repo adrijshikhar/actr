@@ -3,33 +3,38 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/controls';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { LIMIT_FIELDS, type Limits } from './useLimits';
+import { CACHE_FIELD, LIMIT_FIELDS, type LimitField, type Limits } from './useLimits';
 
 function Fields({ limits, isPhone }: { limits: Limits; isPhone: boolean }) {
   const id = React.useId();
+  const fields: LimitField[] = limits.cacheShown ? [...LIMIT_FIELDS, CACHE_FIELD] : [...LIMIT_FIELDS];
   return (
-    <div className="flex flex-wrap items-start gap-2 py-3">
-      {LIMIT_FIELDS.map(({ key, label, unit, max }) => (
-        <div key={key} className="flex min-w-[128px] flex-1 flex-col gap-2">
-          <label htmlFor={`${id}-${key}`} className="label-13 text-gray-900">{label}</label>
-          {limits.draft ? (
-            <Input
-              id={`${id}-${key}`}
-              inputMode="numeric"
-              autoComplete="off"
-              sizeVariant={isPhone ? 'large' : 'small'}
-              className={cn('pr-12 tabular-nums', isPhone && 'min-h-11')}
-              value={limits.draft[key]}
-              readOnly={limits.saving}
-              error={limits.errorOf(key, max)}
-              trailingElement={<span className="label-14 pointer-events-none mr-1 text-gray-900">{unit}</span>}
-              onChange={(event) => limits.edit(key, event.target.value)}
-            />
-          ) : (
-            <Skeleton className={isPhone ? 'h-11' : 'h-8'} />
-          )}
-        </div>
-      ))}
+    <div className={cn('gap-x-2 gap-y-4 py-3', limits.cacheShown ? 'grid grid-cols-2 items-start lg:grid-cols-4' : 'flex flex-wrap items-start')}>
+      {fields.map((field) => {
+        const { key, label, unit } = field;
+        return (
+          <div key={key} className="flex min-w-[128px] flex-1 flex-col gap-2">
+            <label htmlFor={`${id}-${key}`} className="label-13 text-gray-900">{label}</label>
+            {limits.draft ? (
+              <Input
+                id={`${id}-${key}`}
+                inputMode="numeric"
+                autoComplete="off"
+                sizeVariant={isPhone ? 'large' : 'small'}
+                className={cn('pr-12 tabular-nums', isPhone && 'min-h-11')}
+                value={limits.draft[key]}
+                readOnly={limits.saving}
+                placeholder={key === 'max_cache_gb' ? 'No limit' : undefined}
+                error={limits.errorOf(field)}
+                trailingElement={<span className="label-14 pointer-events-none mr-1 text-gray-900">{unit}</span>}
+                onChange={(event) => limits.edit(key, event.target.value)}
+              />
+            ) : (
+              <Skeleton className={isPhone ? 'h-11' : 'h-8'} />
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -67,7 +72,9 @@ export function StorageLimits({ limits, isPhone }: { limits: Limits; isPhone: bo
     <div>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
         <h4 className="heading-14 text-gray-1000">Keep at most</h4>
-        <span className="copy-13 text-gray-900">Above a limit, the oldest runs are deleted.</span>
+        <span className="copy-13 text-gray-900">
+          {limits.cacheShown ? 'Above a limit, old runs or whole caches are deleted.' : 'Above a limit, the oldest runs are deleted.'}
+        </span>
       </div>
       <div className="divide-y divide-gray-400">
         <Fields limits={limits} isPhone={isPhone} />

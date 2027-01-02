@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -243,16 +244,28 @@ func (m *Manager) startScanLocked() {
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		targets := m.scan()
+		targets, cacheBytes := m.scan(), m.cacheSize()
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		m.targets, m.scanning = targets, false
+		m.targets, m.cacheBytes, m.scanning = targets, cacheBytes, false
 		m.scannedAt = time.Now()
 		if generation != m.generation && !m.cleaning {
 			m.scannedAt = time.Time{}
 			m.startScanLocked()
 		}
 	}()
+}
+
+// cacheSize is what a clean-up of the build caches would free. A part that fails is only logged.
+func (m *Manager) cacheSize() int64 {
+	if m.opts.CacheSize == nil {
+		return 0
+	}
+	size, err := m.opts.CacheSize(context.Background())
+	if err != nil {
+		logger.Warn("storage: cannot measure the build caches", "error", err)
+	}
+	return size
 }
 
 func (m *Manager) scan() []target {

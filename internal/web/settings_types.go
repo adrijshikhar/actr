@@ -12,15 +12,18 @@ type StorageManager interface {
 	Status(ctx context.Context) (StorageStatus, error)
 	// CleanUp starts deleting the given items in the background.
 	CleanUp(ctx context.Context, items []StorageItemID) error
+	// SetSeparateCaches switches the own build caches of jobs on or off.
+	SetSeparateCaches(ctx context.Context, on bool) error
 }
 
 type StorageItemID string
 
 const (
-	StorageJobFolders StorageItemID = "job_folders"
-	StorageActions    StorageItemID = "actions"
-	StorageTools      StorageItemID = "tools"
-	StorageDaemonLog  StorageItemID = "daemon_log"
+	StorageJobFolders  StorageItemID = "job_folders"
+	StorageActions     StorageItemID = "actions"
+	StorageTools       StorageItemID = "tools"
+	StorageBuildCaches StorageItemID = "build_caches"
+	StorageDaemonLog   StorageItemID = "daemon_log"
 )
 
 var (
@@ -51,8 +54,10 @@ type StorageStatus struct {
 	ScannedAt   *time.Time      `json:"scanned_at"`
 	TotalBytes  int64           `json:"total_bytes"` // everything found, also what cannot be cleaned up now
 	JobsRunning int             `json:"jobs_running"`
-	Items       []StorageItem   `json:"items"` // always the four items, in the order of the constants
+	Items       []StorageItem   `json:"items"` // always the five items, in the order of the constants
 	CleanUp     *StorageCleanUp `json:"clean_up"`
+	// SeparateCaches is null when the config file cannot be read.
+	SeparateCaches *bool `json:"separate_caches"`
 }
 
 // LimitsManager reads and writes how much history actr keeps.
@@ -61,7 +66,8 @@ type LimitsManager interface {
 	// Preview counts the finished runs that the limits would delete. It changes nothing.
 	Preview(ctx context.Context, limits RetentionLimits) (int, error)
 	// Save writes the limits, applies them to the running daemon and deletes what is above them.
-	Save(ctx context.Context, limits RetentionLimits) (SavedLimits, error)
+	// cacheGB is the limit of the build caches: nil leaves it as it is, 0 removes it.
+	Save(ctx context.Context, limits RetentionLimits, cacheGB *int64) (SavedLimits, error)
 }
 
 var ErrLimitsInvalid = errors.New("invalid limit")
@@ -70,6 +76,8 @@ type RetentionLimits struct {
 	MaxRuns       int   `json:"max_runs"`
 	MaxLogMB      int64 `json:"max_log_mb"`
 	MaxMetricDays int   `json:"max_metric_days"`
+	// MaxCacheGB is the limit of the build caches; 0 means none.
+	MaxCacheGB int64 `json:"max_cache_gb,omitempty"`
 }
 
 type SavedLimits struct {
