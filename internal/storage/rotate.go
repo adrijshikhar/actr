@@ -10,6 +10,14 @@ import (
 	"strings"
 )
 
+// backupLog is the name of the one old log; without a log there is none.
+func backupLog(logPath string) string {
+	if logPath == "" {
+		return ""
+	}
+	return logPath + ".1"
+}
+
 // RotateLogIfExceeds rotates logPath when its regular file size exceeds maxBytes.
 // Under launchd, StandardOutPath/StandardErrorPath holds an open fd to logPath, so
 // logPath is copied atomically to "<logPath>.1" (single backup, overwriting any
@@ -35,7 +43,7 @@ func RotateLogIfExceeds(logPath string, maxBytes int64) (rotated bool, freedByte
 		return false, 0, nil
 	}
 
-	backupPath := logPath + ".1"
+	backupPath := backupLog(logPath)
 	if bInfo, bErr := os.Lstat(backupPath); bErr == nil {
 		if bInfo.Mode()&os.ModeSymlink != 0 {
 			return false, 0, fmt.Errorf("refusing symlink backup target %q", backupPath)

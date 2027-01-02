@@ -60,13 +60,13 @@ func workFolder(repoDir string) (string, error) {
 	return folder, nil
 }
 
-// workFolders returns the work folders that are safe to look into, links resolved, each once.
-func (m *Manager) workFolders() ([]string, error) {
-	repos, err := repoFolders(m.opts.ConfigDir)
+// safeWorkFolders returns the work folders that are safe to look into, links resolved, each once.
+func safeWorkFolders(configDir, homeDir string) ([]string, error) {
+	repos, err := repoFolders(configDir)
 	if err != nil {
 		return nil, err
 	}
-	keep := append([]string{m.opts.HomeDir, m.opts.ConfigDir}, repos...)
+	keep := append([]string{homeDir, configDir}, repos...)
 	var folders []string
 	var seen []fs.FileInfo
 	for _, repo := range repos {

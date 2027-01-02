@@ -156,45 +156,6 @@ func MeasureFile(path string) (int64, error) {
 	return bytes, nil
 }
 
-// CountStaleWorkDirs counts non-running job workspaces and measures their disk usage across configured repos.
-func CountStaleWorkDirs(configDir string, runningJobs []*monitor.JobInfo) (count int, bytes int64, err error) {
-	repos, err := repoFolders(configDir)
-	if err != nil {
-		return 0, 0, err
-	}
-	busy := protect(runningJobs)
-	sizes := newSizer()
-	var seen []fs.FileInfo
-
-	for _, repo := range repos {
-		folder, err := workFolder(repo)
-		if err != nil {
-			continue
-		}
-		info, err := os.Lstat(folder)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		if containsFile(seen, info) {
-			continue
-		}
-		seen = append(seen, info)
-
-		for _, entry := range readDir(folder) {
-			name := entry.Name()
-			if entry.IsDir() && jobFolderName.MatchString(name) && !busy.has(name) {
-				count++
-			}
-		}
-		for _, t := range listFolder(folder) {
-			if t.item == web.StorageJobFolders && !busy.has(t.name()) {
-				bytes += sizes.size(t.path())
-			}
-		}
-	}
-	return count, bytes, nil
-}
-
 // StaleWorkDir describes one completed job workspace (and optional _temp directory)
 // that does not match any active or queued job.
 type StaleWorkDir struct {
@@ -205,76 +166,72 @@ type StaleWorkDir struct {
 	ModTime    time.Time
 }
 
+// CountStaleWorkDirs counts what ListStaleWorkDirs lists and adds up its sizes.
+func CountStaleWorkDirs(configDir string, runningJobs []*monitor.JobInfo) (count int, bytes int64, err error) {
+	stale, err := ListStaleWorkDirs(configDir, runningJobs)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, dir := range stale {
+		bytes += dir.Bytes
+	}
+	return len(stale), bytes, nil
+}
+
 // ListStaleWorkDirs discovers non-running job workspaces across configured repos.
 func ListStaleWorkDirs(configDir string, runningJobs []*monitor.JobInfo) ([]StaleWorkDir, error) {
-	repos, err := repoFolders(configDir)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("home folder: %w", err)
+	}
+	folders, err := safeWorkFolders(configDir, home)
 	if err != nil {
 		return nil, err
 	}
 	busy := protect(runningJobs)
 	sizes := newSizer()
-	var seen []fs.FileInfo
 	var out []StaleWorkDir
-
-	for _, repo := range repos {
-		folder, err := workFolder(repo)
-		if err != nil {
-			continue
-		}
-		info, err := os.Lstat(folder)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		if containsFile(seen, info) {
-			continue
-		}
-		seen = append(seen, info)
-
-		targets := listFolder(folder)
-		tempBySuffix := make(map[string]target)
-		for _, t := range targets {
-			if t.item == web.StorageJobFolders && t.rel != t.name() && !busy.has(t.name()) {
-				tempBySuffix[jobSuffix(t.name())] = t
-			}
-		}
-		for _, t := range targets {
-			if t.item != web.StorageJobFolders || t.rel != t.name() || busy.has(t.name()) {
-				continue
-			}
-			suffix := t.name()[len(t.name())-9:]
-			totalBytes := sizes.size(t.path())
-			var tempRel string
-			if tt, ok := tempBySuffix[suffix]; ok {
-				tempRel = tt.rel
-				totalBytes += sizes.size(tt.path())
-				delete(tempBySuffix, suffix)
-			}
-			var modTime time.Time
-			if fi, err := os.Lstat(t.path()); err == nil {
-				modTime = fi.ModTime()
-			}
-			out = append(out, StaleWorkDir{
-				WorkFolder: folder,
-				Rel:        t.rel,
-				TempRel:    tempRel,
-				Bytes:      totalBytes,
-				ModTime:    modTime,
-			})
-		}
-		for _, tt := range tempBySuffix {
-			var modTime time.Time
-			if fi, err := os.Lstat(tt.path()); err == nil {
-				modTime = fi.ModTime()
-			}
-			out = append(out, StaleWorkDir{
-				WorkFolder: folder,
-				Rel:        tt.rel,
-				Bytes:      sizes.size(tt.path()),
-				ModTime:    modTime,
-			})
-		}
+	for _, folder := range folders {
+		out = append(out, staleInFolder(folder, busy, sizes)...)
 	}
 	return out, nil
+}
+
+func staleInFolder(folder string, busy running, sizes *sizer) []StaleWorkDir {
+	var out []StaleWorkDir
+	targets := listFolder(folder)
+	tempBySuffix := make(map[string]target)
+	for _, t := range targets {
+		if t.item == web.StorageJobFolders && t.rel != t.name() && !busy.has(t.name()) {
+			tempBySuffix[jobSuffix(t.name())] = t
+		}
+	}
+	for _, t := range targets {
+		if t.item != web.StorageJobFolders || t.rel != t.name() || busy.has(t.name()) {
+			continue
+		}
+		suffix := t.name()[len(t.name())-9:]
+		dir := StaleWorkDir{WorkFolder: folder, Rel: t.rel, Bytes: sizes.size(t.path()), ModTime: modTime(t.path())}
+		if tt, ok := tempBySuffix[suffix]; ok {
+			dir.TempRel = tt.rel
+			dir.Bytes += sizes.size(tt.path())
+			delete(tempBySuffix, suffix)
+		}
+		out = append(out, dir)
+	}
+	for _, tt := range tempBySuffix {
+		out = append(out, StaleWorkDir{WorkFolder: folder, Rel: tt.rel, Bytes: sizes.size(tt.path()), ModTime: modTime(tt.path())})
+	}
+	return out
+}
+
+// modTime is zero when the entry cannot be read.
+func modTime(path string) time.Time {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 func (m *Manager) startScanLocked() {
@@ -299,7 +256,7 @@ func (m *Manager) startScanLocked() {
 }
 
 func (m *Manager) scan() []target {
-	folders, err := m.workFolders()
+	folders, err := safeWorkFolders(m.opts.ConfigDir, m.opts.HomeDir)
 	if err != nil {
 		logger.Warn("storage: cannot find the work folders", "error", err)
 	}
@@ -307,8 +264,10 @@ func (m *Manager) scan() []target {
 	for _, folder := range folders {
 		targets = append(targets, listFolder(folder)...)
 	}
-	if info, err := os.Lstat(m.opts.LogPath); err == nil && info.Mode().IsRegular() {
-		targets = append(targets, target{item: web.StorageDaemonLog, rel: m.opts.LogPath})
+	for _, path := range []string{m.opts.LogPath, backupLog(m.opts.LogPath)} {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			targets = append(targets, target{item: web.StorageDaemonLog, rel: path})
+		}
 	}
 
 	sizes := newSizer()

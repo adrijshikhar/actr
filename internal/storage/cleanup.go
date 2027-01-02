@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,6 +18,9 @@ import (
 
 const deleteMark = ".delete-"
 
+// setAsideName is what setAside makes: a dot, the old name, the mark and 8 random bytes.
+var setAsideName = regexp.MustCompile(`^\..+` + regexp.QuoteMeta(deleteMark) + `[0-9a-f]{16}$`)
+
 func (m *Manager) runCleanUp(ctx context.Context, items []web.StorageItemID) web.StorageCleanUp {
 	result := web.StorageCleanUp{State: "done", Items: items}
 	if slices.Contains(items, web.StorageDaemonLog) {
@@ -25,7 +29,7 @@ func (m *Manager) runCleanUp(ctx context.Context, items []web.StorageItemID) web
 	if !slices.ContainsFunc(items, func(id web.StorageItemID) bool { return id != web.StorageDaemonLog }) {
 		return result
 	}
-	folders, err := m.workFolders()
+	folders, err := safeWorkFolders(m.opts.ConfigDir, m.opts.HomeDir)
 	if err != nil {
 		logger.Error("storage: cannot find the work folders", "error", err)
 		result.State, result.Error = "failed", "The configuration could not be read."
@@ -78,11 +82,13 @@ func (m *Manager) cleanFolder(ctx context.Context, folder string, items []web.St
 			result.State, result.Error = "failed", "A job started, so shared downloads were kept."
 			break
 		}
-		rel, err := setAside(root, t.rel)
-		if err != nil {
-			logger.Error("storage: cannot set a folder aside", "error", err)
-			result.Failed++
-			continue
+		rel := t.rel
+		if !strings.Contains(rel, deleteMark) { // else left over from a clean-up that crashed
+			if rel, err = setAside(root, rel); err != nil {
+				logger.Error("storage: cannot set a folder aside", "error", err)
+				result.Failed++
+				continue
+			}
 		}
 		shared = append(shared, rel)
 	}
@@ -111,16 +117,58 @@ func hasFolderWith(folder, suffix string) bool {
 	})
 }
 
-// setAside renames a shared folder, so that a job that starts now sees a clean state.
-func setAside(root *os.Root, name string) (string, error) {
-	if strings.Contains(name, deleteMark) { // left over from a clean-up that crashed
-		return name, nil
+// SetAside renames folder/name, so that a job that starts now gets a clean one. It returns the new name.
+func SetAside(folder, name string) (string, error) {
+	if name == "" || name == "." || name == ".." || name != filepath.Base(name) {
+		return "", fmt.Errorf("set aside: invalid name %q", name)
 	}
+	info, err := os.Lstat(folder)
+	if err != nil {
+		return "", fmt.Errorf("set aside: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("set aside: %q is not a folder", folder)
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return "", fmt.Errorf("set aside: %w", err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			logger.Warn("storage: cannot close folder", "error", err)
+		}
+	}()
+	if info, err = root.Lstat(name); err != nil {
+		return "", fmt.Errorf("set aside: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("set aside: %q is not a folder", name)
+	}
+	return setAside(root, name)
+}
+
+// SetAsideLeftovers returns the names in folder that SetAside made and nobody deleted.
+func SetAsideLeftovers(folder string) []string {
+	var names []string
+	for _, entry := range readDir(folder) {
+		if entry.IsDir() && setAsideName.MatchString(entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+// setAside renames an entry of root to a new name that carries the delete mark.
+func setAside(root *os.Root, name string) (string, error) {
 	random := make([]byte, 8)
 	if _, err := rand.Read(random); err != nil {
 		return "", fmt.Errorf("random name: %w", err)
 	}
-	aside := fmt.Sprintf(".%s%s%x", name, deleteMark, random)
+	base, _, marked := strings.Cut(name, deleteMark)
+	if marked { // one dot and one mark, or the name grows each time
+		base = strings.TrimPrefix(base, ".")
+	}
+	aside := fmt.Sprintf(".%s%s%x", base, deleteMark, random)
 	if err := root.Rename(name, aside); err != nil {
 		return "", fmt.Errorf("rename: %w", err)
 	}
@@ -240,18 +288,24 @@ func SafeRemoveAll(rootDir, rel string) (int64, error) {
 	return before, nil
 }
 
-// emptyLog truncates the daemon log: the service holds the file open, so it must stay.
+// emptyLog truncates the daemon log, which the service holds open, and deletes the old one.
 func (m *Manager) emptyLog(result *web.StorageCleanUp) {
-	info, err := os.Lstat(m.opts.LogPath)
+	dropLog(m.opts.LogPath, func(path string) error { return os.Truncate(path, 0) }, result)
+	dropLog(backupLog(m.opts.LogPath), os.Remove, result)
+}
+
+// dropLog frees one log file and touches nothing but a regular file.
+func dropLog(path string, drop func(string) error, result *web.StorageCleanUp) {
+	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
 		return
 	}
-	size := newSizer().size(m.opts.LogPath)
+	size := newSizer().size(path)
 	if err == nil {
-		err = os.Truncate(m.opts.LogPath, 0)
+		err = drop(path)
 	}
 	if err != nil {
-		logger.Error("storage: cannot empty the daemon log", "error", err)
+		logger.Error("storage: cannot clean up the daemon log", "error", err)
 		result.Failed++
 		return
 	}
