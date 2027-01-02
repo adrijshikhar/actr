@@ -270,7 +270,7 @@ Desktop:
 
 Status bar states: **Stopped**: red dot `Daemon stopped`, no uptime, no job count. **Stopping**: `amber-700` dot `Daemon stopping`. **Loading**: skeletons. **No access**: only `lock` `Not authorized`.
 
-The dot and word come from `GET /api/service`. `Help` opens Settings at Help; `Settings` opens it at General.
+The dot and word come from `GET /api/service`. When the bar is too narrow, `Refreshed` goes first (under about 752 px), then `Up`; it never makes the page wider than the window. `Help` opens Settings at Help; `Settings` opens it at General.
 
 **Reload** is a Secondary icon button (`refresh-cw`, accessible name `Reload`) on the card that it reloads: Recent runs, Runner log, History filters, run log, Secrets, and the Daemon log view. Host vitals has no reload.
 
@@ -294,7 +294,7 @@ Frames `Dashboard` (1440×900, 13 runs) and `Dashboard, small laptop` (1280×720
 | `Host memory`, `memory-stick` | `15.4` `GB of 24 GB` / `In use now` | `green-700` | `64% used`, `Live graph` [arrow] |
 
 2. Four count tiles, gap 16, 48 high, one line, padding 0 16: icon 16, 8, title `label-13` `gray-900`, figure `heading-16` at the right. `Active jobs` (`activity`), `Failed in 24 hours` (`circle-x`), `Runners` (`server`), `Runs in history` (`history`). Failed above 0: figure and icon `red-900`. It counts runs with status failed that ended in the last 24 hours; a click opens History with that filter.
-3. Card `Recent runs`. Head right: `View all` [arrow] (History), then reload (gap 12). As many rows as fit, up to 20; the card takes the height that is left and always ends 16 above the status bar, with whole rows. Rows open the run.
+3. Card `Recent runs`. Head right: `View all` [arrow] (History), then reload (gap 12). As many rows as fit, up to 20; the card takes the height that is left and always ends 16 above the status bar, with whole rows. Rows open the run. A narrow card drops columns, here and in History, and never scrolls sideways: under 860 px `Run ID`, under 700 `Driver`, under 560 `Repository`.
 
 Run table columns (Dashboard and History): `Status` 56, `Run ID` 96 (`label-13-mono`, `gray-900`), `Workflow` 2fr (weight 500), `Repository` 1fr, `Driver` 88 with info icon, `Duration` 88, `Started` 88, `chevron-right` 16 with no header.
 
@@ -385,7 +385,7 @@ Accessibility: the list is `role="log"` with `aria-live="off"` and can take the 
 
 Frames `History` and `History, no results`.
 
-1. Filter row, gap 8, no card, 12 above the table card: search (fills; `Search by workflow or run ID`), status select (180; `All statuses`), repository select (220; `All repositories`, filled from the known repositories, sends the exact name), reload.
+1. Filter row, gap 8, no card, 12 above the table card: search (fills; `Search by workflow or run ID`), status select (180; `All statuses`), repository select (220; `All repositories`, filled from the known repositories, sends the exact name), reload. When there is no room for one line (windows 768 to 1279), the row wraps; the search keeps at least 200.
 2. Table card to 16 px above the status bar, columns as on the Dashboard (18 runs in view at 1440×900). Rows scroll inside it.
 3. Pager at the bottom of the card. Page size 25.
 4. No results: `boxes`, `No runs found`, `No runs match these filters.`, Secondary button `Clear filters`, centred in the card. No pager.
@@ -403,7 +403,7 @@ Frames `Run detail, running`, `Run detail, failed`, `Run detail, metrics`.
 Left, in both tabs:
 
 - Details card, padding 7 16, rows 24 high, label left (`label-13` `gray-900`), value right (`label-13`): `Duration`, `Started`, `Repository`, `Driver`, `Run ID` (mono).
-- Steps card: head 40, `Steps` (`heading-14`) left, `3 steps` (`label-13` `gray-900`) right. List padding 8, gap 2. Rows 32 high, padding 0 8, radius 6, gap 8: status icon (`layers` for `All steps`), name `label-13`, duration `label-13` `gray-900` at the right (`--` if none). `All steps` shows the line count (`1,204 lines`) once no step runs. Chosen row `gray-200`. The card ends after its last step; when it reaches the bottom, the list scrolls (15 steps in view at 1440×900).
+- Steps card: head 40, `Steps` (`heading-14`) left, `3 steps` (`label-13` `gray-900`) right. List padding 8, gap 2. Rows 32 high, padding 0 8, radius 6, gap 8: status icon (`layers` for `All steps`), name `label-13`, duration `label-13` `gray-900` at the right (`--` if none). `All steps` shows the line count (`1,204 lines`) once no step runs. Chosen row `gray-200`. The card ends after its last step; when it reaches the bottom, the list scrolls (15 steps in view at 1440×900) and a fade of 24 px at its lower edge, in the card's colour, shows that more steps follow. At the end of the list the fade is gone.
 
 Right, `Logs`:
 
@@ -518,7 +518,7 @@ Frames `Toasts, on open`; `Toast, run failed`; `Toast, clean-up done`; `Toast, a
 
 Never show the same thing as a banner and a toast.
 
-**Place:** 16 from the right, 16 above the status bar, 420 wide, 12 between toasts, above dialogs and their backdrop. Phone (not drawn): 16 from both sides, 16 above the bottom bar, one at a time. Newest at the bottom. At most 3 (phone 1); the rest wait in line. Connection lost first, then errors, progress, the rest. An error never waits behind a success. A toast never covers an open dialog: if it would, hold it until the dialog closes and show the result of the dialog's own action as one line inside the dialog.
+**Place:** 16 from the right, 16 above the status bar, 420 wide, 12 between toasts, above dialogs and their backdrop. Phone (not drawn): 16 from both sides, 16 above the bottom bar, one at a time. Newest at the bottom. At most 3 (phone 1); the rest wait in line. Connection lost first, then errors, progress, the rest. An error never waits behind a success. On the phone it also waits while a drawer is open. A toast never covers an open dialog: if it would, hold it until the dialog closes and show the result of the dialog's own action as one line inside the dialog.
 
 **Look:** `background-100`, border `gray-500`, radius 12, padding 16, gap 12. Icon 16. Title `copy-14` weight 500, text `copy-14` `gray-900`, 2 below. At most one action link, 8 below; the retry toast has two small Secondary buttons instead. Plain `x` at the top right.
 
