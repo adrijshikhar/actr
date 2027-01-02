@@ -17,7 +17,7 @@ import {
 
 function ActiveView() {
   const ctx = useAppContext();
-  const { status, runs, runners, secrets, activeTab, setActiveTab, activeRunId, openRunDetail } = ctx;
+  const { status, runs, runners, secrets, activeTab, setActiveTab, activeRunId, openRunDetail, goBackTo } = ctx;
   const activeJobs = Math.max(
     status?.active_jobs ?? 0,
     runs.filter((r) => isRunningStatus(r.status)).length
@@ -57,7 +57,7 @@ function ActiveView() {
     case 'secrets':
       return <SecretsView secrets={secrets} onRefresh={ctx.refreshSecrets} />;
     case 'run-detail':
-      return <RunDetailView runId={activeRunId} onBack={() => setActiveTab('history')} />;
+      return <RunDetailView runId={activeRunId} onBack={() => goBackTo('history')} />;
   }
 }
 

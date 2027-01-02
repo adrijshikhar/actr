@@ -54,6 +54,15 @@ describe('log rows fade in once', () => {
     expect(screen.getByTestId('row-1')).not.toHaveClass('row-new');
   });
 
+  it('does not fade a row again when the list is drawn anew, as in full screen', () => {
+    const entries = [{ id: 1 }];
+    const { unmount } = render(windowed(entries, [1]));
+    expect(screen.getByTestId('row-1')).toHaveClass('row-new');
+    unmount();
+    render(windowed(entries, [1]));
+    expect(screen.getByTestId('row-1')).not.toHaveClass('row-new');
+  });
+
   it('never fades loaded older rows', () => {
     render(<FlowRows state={makeState([{ id: 1 }, { id: 2 }, { id: 3 }], [3])} renderRow={renderRow} />);
     expect(screen.getByTestId('row-1')).not.toHaveClass('row-new');

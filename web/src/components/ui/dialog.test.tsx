@@ -58,9 +58,9 @@ describe('dialog focus when it leaves', () => {
     view.rerender(<Harness open onCloseAutoFocus={onCloseAutoFocus} />);
     presence.present = false;
     view.rerender(<Harness open onCloseAutoFocus={onCloseAutoFocus} />);
-    presence.present = true;
     view.rerender(<Harness open={false} onCloseAutoFocus={onCloseAutoFocus} />);
     await tick();
+    presence.present = true;
     expect(focus).toHaveBeenCalledTimes(1);
     expect(onCloseAutoFocus).toHaveBeenCalledTimes(1);
   });

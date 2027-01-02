@@ -54,6 +54,7 @@ export interface AppContextValue {
   setActiveTab: (tab: NavTab) => void;
   activeRunId: string | null;
   openRunDetail: (runId: string) => void;
+  goBackTo: (tab: NavTab) => void;
   historyInitialStatus: string | null;
   historyInitialEndedSince: string | null;
   openHistoryWithStatus: (statusFilter: string | null, endedSince?: string) => void;
@@ -183,7 +184,7 @@ function useThemeState() {
   return { theme, setTheme, logTimes, setLogTimes };
 }
 
-function useNavigationState() {
+function useNavigationState(stopping: React.RefObject<boolean>) {
   const [historyInitialStatus, setHistoryInitialStatus] = React.useState<string | null>(null);
   const [historyInitialEndedSince, setHistoryInitialEndedSince] = React.useState<string | null>(null);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection | null>(null);
@@ -196,9 +197,9 @@ function useNavigationState() {
   const closeOverlays = React.useCallback(() => {
     setSettingsSection(null);
     setDaemonLogOpen(false);
-    setStopModalOpen(false);
-  }, []);
-  const { activeTab, activeRunId, setActiveTab, openRunDetail } = usePlace(closeOverlays);
+    if (!stopping.current) setStopModalOpen(false);
+  }, [stopping]);
+  const { activeTab, activeRunId, setActiveTab, openRunDetail, goBackTo } = usePlace(closeOverlays);
 
   const openHistoryWithStatus = React.useCallback((statusFilter: string | null, endedSince?: string) => {
     setHistoryInitialStatus(statusFilter);
@@ -215,7 +216,7 @@ function useNavigationState() {
   }, []);
 
   return {
-    activeTab, setActiveTab, activeRunId, openRunDetail,
+    activeTab, setActiveTab, activeRunId, openRunDetail, goBackTo,
     historyInitialStatus, historyInitialEndedSince, openHistoryWithStatus,
     settingsSection, openSettings, closeSettings,
     daemonLogOpen, openDaemonLog, closeDaemonLog,
@@ -224,7 +225,8 @@ function useNavigationState() {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const nav = useNavigationState();
+  const serviceBusy = React.useRef(false);
+  const nav = useNavigationState(serviceBusy);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const refreshHandlerRef = React.useRef<(() => void | Promise<void>) | null>(null);
   const isPhone = useIsPhone();
@@ -243,6 +245,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, [setStopModalOpen, openSettings]);
   const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast, nav.openDaemonLog, askAgain);
+  serviceBusy.current = service.serviceActionPending;
   const prefs = useThemeState();
 
   const { refreshRunners, refreshRuns, refreshSecrets, pollGlobal } = data;

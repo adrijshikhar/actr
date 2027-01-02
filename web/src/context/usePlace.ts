@@ -15,8 +15,11 @@ interface Place {
   runId: string | null;
 }
 
+const currentPath = () => window.location.pathname.replace(/\/+$/, '') || '/';
+const pathOf = (tab: NavTab) => (tab === 'run-detail' ? PATHS.history : PATHS[tab]);
+
 function readPlace(): Place {
-  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  const path = currentPath();
   const run = /^\/runs\/([^/]+)$/.exec(path);
   if (run) {
     try {
@@ -43,11 +46,21 @@ export function usePlace(onBrowserMove: () => void) {
   }, [onBrowserMove]);
 
   const go = React.useCallback((path: string) => {
-    if (path !== window.location.pathname) window.history.pushState(null, '', path);
+    const from = currentPath();
+    if (path !== from) window.history.pushState({ from }, '', path);
     setPlace(readPlace());
   }, []);
-  const setActiveTab = React.useCallback((tab: NavTab) => go(tab === 'run-detail' ? PATHS.history : PATHS[tab]), [go]);
+  const setActiveTab = React.useCallback((tab: NavTab) => go(pathOf(tab)), [go]);
   const openRunDetail = React.useCallback((runId: string) => go(`/runs/${encodeURIComponent(runId)}`), [go]);
+  /** The back arrow of a page. It adds no step, or the browser's own back would reopen the page that was just left. */
+  const goBackTo = React.useCallback((tab: NavTab) => {
+    if (window.history.state?.from === pathOf(tab)) {
+      window.history.back();
+      return;
+    }
+    window.history.replaceState(null, '', pathOf(tab));
+    setPlace(readPlace());
+  }, []);
 
-  return { activeTab: place.tab, activeRunId: place.runId, setActiveTab, openRunDetail };
+  return { activeTab: place.tab, activeRunId: place.runId, setActiveTab, openRunDetail, goBackTo };
 }

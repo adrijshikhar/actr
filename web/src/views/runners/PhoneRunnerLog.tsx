@@ -14,7 +14,8 @@ interface PhoneRunnerLogProps extends RunnerLogProps {
 export function PhoneRunnerLog(props: PhoneRunnerLogProps) {
   const { runners, timeMode, onBack, onReload } = props;
   const titleId = React.useId();
-  const panel = useRunnerLogPanel(props);
+  const [node, setNode] = React.useState<HTMLDivElement | null>(null);
+  const panel = useRunnerLogPanel(props, node);
   const { log, filters, changeFilters } = panel;
   const { state } = log;
   useTopBar({ onBack, onReload });
@@ -29,7 +30,7 @@ export function PhoneRunnerLog(props: PhoneRunnerLogProps) {
         title="Filter entries" showLabel={state.loading ? 'Show entries' : `Show ${count} ${state.entries.length === 1 ? 'entry' : 'entries'}`}
         onClear={() => changeFilters({ level: '', runner: '' })} />
       <div className="flex min-h-0 flex-1 flex-col bg-background-100">
-        <LogBody log={log} node={panel.node} setNode={panel.setNode} texts={RUNNER_TEXTS} labelledBy={titleId} phone
+        <LogBody log={log} node={node} setNode={setNode} texts={RUNNER_TEXTS} labelledBy={titleId} phone
           renderRow={(event) => phoneRunnerRow(event, timeMode, panel.dated)} filtered={panel.filtered}
           onClearFilters={panel.clearFilters} />
       </div>
