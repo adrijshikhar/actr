@@ -129,7 +129,11 @@ func ExecuteNodeAction(ctx context.Context, nodePath string, scriptPath string, 
 	}
 	platform.ApplyCommandEnv(cmd, SanitizeHostEnvironment(os.Environ()), actionEnv)
 
-	return cmd.Run()
+	output, err := platform.StartCommand(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	return output.Wait()
 }
 
 // SanitizeHostEnvironment filters sensitive environment variables (such as host tokens,

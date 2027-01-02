@@ -27,3 +27,14 @@ func KillProcessGroup(pid int) error {
 	}
 	return err
 }
+
+// killLeftoverGroup kills what remains of the group whose leader has exited.
+func killLeftoverGroup(pgid int) {
+	if pgid <= 1 || pgid == syscall.Getpgrp() {
+		return
+	}
+	if err := syscall.Kill(pgid, 0); !errors.Is(err, syscall.ESRCH) {
+		return // a process has the leader's pid again: the number was reused
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+}

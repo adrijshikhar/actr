@@ -1098,6 +1098,10 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 		_ = d.CleanupJob(cleanupCtx)
 	}()
 
+	// Deferred here so it runs after the post hooks, which may still need the programs.
+	ctx, background := platform.WithBackground(ctx)
+	defer background.Close()
+
 	ws, err := c.prepareJobWorkspace(ctx, d, job, meta, runServiceURL, cfg.defaultRepo, cfg.runnerName, cfg.limits)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {

@@ -174,7 +174,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 	// Environment layering
 	platform.ApplyCommandEnv(cmd, platform.SanitizeHostEnv(os.Environ()), step.Environment)
 
-	err = cmd.Start()
+	output, err := platform.StartCommand(ctx, cmd)
 	if err != nil {
 		return &driver.StepResult{
 			ExitCode: 1,
@@ -190,6 +190,7 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 	var (
 		cleanupLimits func()
 		cleanupOnce   sync.Once
+		atJobEnd      bool
 	)
 	if limiter != nil && limits != nil && cmd.Process != nil {
 		rawCleanup, applyErr := limiter.Apply(ctx, cmd.Process.Pid, limits)
@@ -204,7 +205,11 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 			cleanupLimits = func() {
 				cleanupOnce.Do(rawCleanup)
 			}
-			defer cleanupLimits()
+			defer func() {
+				if !atJobEnd {
+					cleanupLimits()
+				}
+			}()
 		}
 	}
 
@@ -212,9 +217,12 @@ func (d *Driver) ExecuteStep(ctx context.Context, step *driver.StepSpec, stdout,
 		step.OnProcessStart(cmd.Process.Pid, cmd.Process.Pid)
 	}
 
-	err = cmd.Wait()
+	err = output.Wait()
 	if cleanupLimits != nil {
-		cleanupLimits()
+		// The cgroup clean-up kills the group, so a program left running keeps its limits until the job ends.
+		if atJobEnd = output.AtJobEnd(cleanupLimits); !atJobEnd {
+			cleanupLimits()
+		}
 	}
 
 	exitCode := 0
