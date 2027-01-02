@@ -353,7 +353,7 @@ When multiple providers are defined, `actr` cascades through them in priority or
 | `actr secrets list` | List all keys and provider names stored in the vault |
 | `actr secrets delete <KEY>` | Remove a secret key from the vault |
 | `actr service install` | Install native OS background daemon (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux) |
-| `actr service install --headless` | Set up the runner and the web dashboard for use from other machines ([headless mode](docs/wiki/headless.md)) |
+| `actr service install --headless --public-url <url>` | Set up the runner and the web dashboard for use from other machines ([headless mode](docs/wiki/headless.md)) |
 | `actr service start` | Start the background daemon service |
 | `actr service status` | Check service status (`running`, `installed/stopped`, `not installed`) |
 | `actr service stop` | Stop the background daemon service |

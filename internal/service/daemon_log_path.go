@@ -8,3 +8,8 @@ import "path/filepath"
 func DaemonLogPath(configDir string) string {
 	return filepath.Join(configDir, daemonLogFile)
 }
+
+// WebLogPath is the file that receives the output of the managed dashboard.
+func WebLogPath(configDir string) string {
+	return filepath.Join(configDir, "web.log")
+}

@@ -252,6 +252,11 @@ export interface NameInfo {
   unencrypted: boolean;
 }
 
+/** Public: answers before the login, which is always one on the machine that served the page. */
+export async function fetchHealth(signal?: AbortSignal): Promise<{ unencrypted?: boolean }> {
+  return requestLocal('/api/health', { signal });
+}
+
 export async function fetchName(signal?: AbortSignal): Promise<NameInfo> {
   return request<NameInfo>('/api/name', { signal });
 }

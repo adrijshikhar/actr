@@ -1,24 +1,36 @@
 import * as React from 'react';
+import { UnencryptedNote } from '@/components/shell/UnencryptedNote';
 import { ActrLogo } from '@/components/ui/ActrLogo';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { SecretEyeButton } from '@/components/ui/textarea';
 import { useIsPhone } from '@/context/useToastController';
-import { ApiError } from '@/lib/api';
+import { ApiError, fetchHealth } from '@/lib/api';
 import { logIn } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
-function reloadPage() {
-  window.location.reload();
+/** True when the server says that a key typed here would travel unencrypted. */
+function useUnencryptedHealth(): boolean {
+  const [unencrypted, setUnencrypted] = React.useState(false);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    fetchHealth(controller.signal).then(
+      (health) => setUnencrypted(health.unencrypted === true),
+      () => {} // No answer, no note.
+    );
+    return () => controller.abort();
+  }, []);
+  return unencrypted;
 }
 
-export function LoginPage({ onDone = reloadPage }: { onDone?: () => void }) {
+export function LoginPage({ onDone }: { onDone: () => void }) {
   const size = useIsPhone() ? 'large' : 'medium';
   const [key, setKey] = React.useState('');
   const [masked, setMasked] = React.useState(true);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string>();
+  const unencrypted = useUnencryptedHealth();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,11 +42,8 @@ export function LoginPage({ onDone = reloadPage }: { onDone?: () => void }) {
       onDone();
     } catch (err) {
       setPending(false);
-      setError(
-        err instanceof ApiError && err.code === 'wrong_key'
-          ? 'This key does not work here.'
-          : 'No answer. Is the server switched on?'
-      );
+      if (!(err instanceof ApiError)) setError('No answer. Is the server switched on?');
+      else setError(err.code === 'wrong_key' ? 'This key does not work here.' : err.message);
     }
   };
 
@@ -52,10 +61,10 @@ export function LoginPage({ onDone = reloadPage }: { onDone?: () => void }) {
             <h1 className="heading-16 text-gray-1000">Log in to actr</h1>
             <p className="label-13-mono mt-1 break-all text-gray-900">{window.location.host}</p>
           </div>
+          {unencrypted && <UnencryptedNote />}
           <div>
             <label htmlFor="access-key" className="label-13 mb-2 block text-gray-900">Access key</label>
             <Input
-              autoFocus
               id="access-key"
               type={masked ? 'password' : 'text'}
               autoComplete="current-password"
@@ -77,8 +86,8 @@ export function LoginPage({ onDone = reloadPage }: { onDone?: () => void }) {
               }
             />
             <p className={cn('label-13 text-gray-900', error ? 'mt-1' : 'mt-2')}>
-              Lost it? Run <code className="label-13-mono">actr keys rotate main</code>
-              <span className="block">on that computer.</span>
+              Lost it? Run <code className="label-13-mono whitespace-nowrap">actr keys list</code>, then{' '}
+              <code className="label-13-mono whitespace-nowrap">actr keys rotate &lt;name&gt;</code> on that computer.
             </p>
           </div>
           <Button type="submit" size={size} className="w-full" pending={pending} pendingLabel="Logging in…">

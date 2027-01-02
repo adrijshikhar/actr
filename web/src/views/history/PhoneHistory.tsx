@@ -66,7 +66,7 @@ export function PhoneHistory(props: PhoneHistoryProps) {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [opening, setOpening] = React.useState(0); // the drawer's key: each opening starts a fresh draft
   const list = useHistoryList(props.filters, Boolean(ctx?.isUnauthorized));
-  const reload = useHistorySync(ctx, list.refresh, props.onRefresh);
+  const reload = useHistorySync(ctx, list.refresh, props.onRefresh, list.error === 'unauthorized');
   useTopBar({ onReload: reload });
   const repositories = useKnownRepositories(ctx?.runners ?? [], list.runs);
 

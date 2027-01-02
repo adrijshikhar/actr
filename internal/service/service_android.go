@@ -5,6 +5,7 @@ package service
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/adrijshikhar/actr/internal/platform"
 )
@@ -36,6 +37,12 @@ func Status() (string, error) {
 		return "", err
 	}
 	return termuxStatusService(svBase, termuxExec, TermuxRunnerServiceName)
+}
+
+// RunnerConfigDir is the config folder of the installed runner service, "" when unknown.
+func RunnerConfigDir() string {
+	svBase, err := currentTermuxSVBase()
+	return configDirFromFile(filepath.Join(svBase, TermuxRunnerServiceName, "run"), err, termuxRunConfigDir)
 }
 
 // Start brings up actr-runner via runit sv.

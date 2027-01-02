@@ -232,7 +232,7 @@ func NewServer(cfg ServerConfig) *Server {
 func (s *Server) routes() {
 	// Minimal unauthenticated liveness probe (no sensitive data)
 	s.handle("GET /api/health", "", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeJSON(w, http.StatusOK, healthResponse{OK: true, Unencrypted: s.unencrypted()})
 	})
 
 	// Login; logout and name are for every key

@@ -528,3 +528,39 @@ func TestDarwinStop_GracefulWaitTimeoutAndPolling(t *testing.T) {
 		}
 	})
 }
+
+func TestDarwinStatus_ActiveWithoutPlist(t *testing.T) {
+	origFunc, origExec := plistPathFunc, execCommand
+	defer func() { plistPathFunc, execCommand = origFunc, origExec }()
+	missing := filepath.Join(t.TempDir(), "gone.plist")
+	plistPathFunc = func() (string, error) { return missing, nil }
+	execCommand = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "echo", "{\n\t\"PID\" = 12345;\n\t\"Label\" = \"com.github.actr\";\n}")
+	}
+	if status, err := Status(); err != nil || status != "running" {
+		t.Fatalf("got %q, %v; want running", status, err)
+	}
+}
+
+func TestDarwinStop_ActiveWithoutPlist(t *testing.T) {
+	origFunc, origExec := plistPathFunc, execCommand
+	defer func() { plistPathFunc, execCommand = origFunc, origExec }()
+	missing := filepath.Join(t.TempDir(), "gone.plist")
+	plistPathFunc = func() (string, error) { return missing, nil }
+	loaded := true
+	execCommand = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+		if !loaded {
+			return exec.CommandContext(ctx, "false")
+		}
+		if args[0] == "remove" {
+			loaded = args[1] != ServiceLabel
+		}
+		return exec.CommandContext(ctx, "echo", "\"PID\" = 12345;")
+	}
+	if err := Stop(); err != nil || loaded {
+		t.Fatalf("got %v, still loaded %v; want the agent removed", err, loaded)
+	}
+	if err := Stop(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("got %v; want the missing plist when nothing is loaded", err)
+	}
+}

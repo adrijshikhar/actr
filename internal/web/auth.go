@@ -77,7 +77,7 @@ func (s *Server) hostAllowed(r *http.Request) bool {
 		host = h
 	}
 	host = strings.Trim(host, "[]")
-	if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+	if host == "127.0.0.1" || host == "localhost" || host == "::1" || (host != "" && host == strings.Trim(s.cfg.Host, "[]")) {
 		return true
 	}
 	public, err := url.Parse(s.cfg.PublicURL)
@@ -146,6 +146,14 @@ func (s *Server) requireLocalOrigin(w http.ResponseWriter, r *http.Request) bool
 }
 
 func (s *Server) sessionCookieName() string {
+	// Behind a proxy the browser knows the public port; the listener port may change.
+	if public, err := url.Parse(s.cfg.PublicURL); err == nil && s.cfg.PublicURL != "" {
+		port := public.Port()
+		if port == "" {
+			port = "443"
+		}
+		return "actr_session_" + port
+	}
 	port := s.cfg.Port
 	s.mu.Lock()
 	if s.listener != nil {
@@ -302,7 +310,7 @@ func (s *Server) redirectWithCode(w http.ResponseWriter, r *http.Request) bool {
 	if !containsBackslashOrControl(r.URL.Path) {
 		cleaned := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
 		if strings.HasPrefix(cleaned, "/") && !strings.HasPrefix(cleaned, "//") && !containsBackslashOrControl(cleaned) {
-			target = cleaned
+			target = (&url.URL{Path: cleaned}).EscapedPath()
 		}
 	}
 	if encoded := q.Encode(); encoded != "" {

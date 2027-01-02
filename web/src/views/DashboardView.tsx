@@ -2,6 +2,7 @@ import * as React from 'react';
 import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
+import { UnencryptedNote } from '@/components/shell/UnencryptedNote';
 import { fetchName, type RunnerInfo, type RunRecord, type ServiceStatusResponse, type StatusResponse } from '@/lib/api';
 import { useAppContext, type SettingsSection } from '@/context/AppContext';
 import { FadeIn } from '@/components/ui/motion';
@@ -145,14 +146,6 @@ function useUnencrypted(enabled: boolean): boolean {
     return () => controller.abort();
   }, [enabled]);
   return unencrypted;
-}
-
-function UnencryptedNote() {
-  return (
-    <Note tone="amber" title="This connection is not encrypted">
-      Others in this network can read your access key. Use an HTTPS address, or set allow_http in web.yaml if you trust the network.
-    </Note>
-  );
 }
 
 export function DashboardView(props: DashboardViewProps) {

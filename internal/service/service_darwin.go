@@ -65,6 +65,11 @@ func statusLaunchdContext(ctx context.Context, label string, pathFn func() (stri
 		return "", err
 	}
 	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
+		// An agent stays loaded and running when its plist is removed.
+		out, err := execCommand(ctx, "launchctl", "list", label).CombinedOutput()
+		if err == nil && strings.Contains(string(out), `"PID" =`) {
+			return "running", nil
+		}
 		return "not installed", nil
 	} else if err != nil {
 		return "", fmt.Errorf("stat plist %s: %w", plistPath, err)
@@ -216,7 +221,12 @@ func stopLaunchdContext(ctx context.Context, pathFn func() (string, error)) (str
 func stopLaunchd(label string, pathFn func() (string, error)) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
-	if _, err := stopLaunchdContext(ctx, pathFn); err != nil {
+	if _, err := stopLaunchdContext(ctx, pathFn); errors.Is(err, os.ErrNotExist) {
+		// Without its plist a loaded agent can be removed only by its label.
+		if execCommand(ctx, "launchctl", "remove", label).Run() != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	return waitForServiceStop(ctx, func(pollCtx context.Context) (string, error) {
@@ -266,6 +276,12 @@ func Install(binPath string, configDirs ...string) error {
 // Status checks the status of the runner launchd service.
 func Status() (string, error) {
 	return statusLaunchd(ServiceLabel, plistPathFunc)
+}
+
+// RunnerConfigDir is the config folder of the installed runner service, "" when unknown.
+func RunnerConfigDir() string {
+	path, err := plistPathFunc()
+	return configDirFromFile(path, err, darwinPlistConfigDir)
 }
 
 // Start unloads any stale definition and loads the runner launchd agent.

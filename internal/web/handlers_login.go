@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
@@ -22,6 +23,12 @@ type nameResponse struct {
 	WebVersion    string       `json:"web_version"`
 	Role          webauth.Role `json:"role"`
 	Unencrypted   bool         `json:"unencrypted"`
+}
+
+// healthResponse is public: nothing about the server may be added to it.
+type healthResponse struct {
+	OK          bool `json:"ok"`
+	Unencrypted bool `json:"unencrypted,omitempty"` // the login page warns before a key is sent
 }
 
 // handleLogin exchanges an access key or a one-time code for a session.
@@ -107,7 +114,8 @@ func (s *Server) warnAtStart() {
 		return
 	}
 	// A damaged auth.json is logged by the store.
-	if keys, err := s.auth.Keys(); err == nil && len(keys) == 0 {
+	usable := func(k webauth.Key) bool { return k.Usable(s.now()) }
+	if keys, err := s.auth.Keys(); err == nil && !slices.ContainsFunc(keys, usable) {
 		logger.Warn(`no access key yet: run "actr keys create main --role admin" on this computer`)
 	}
 	if s.unencrypted() {

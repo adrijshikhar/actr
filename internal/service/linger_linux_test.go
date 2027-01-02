@@ -21,8 +21,8 @@ func TestLinger(t *testing.T) {
 	}{
 		{"echo yes", true, false},
 		{"echo no", false, false},
-		{"echo 'Failed to get user: User ID 1000 is not logged in or lingering'; exit 1", false, false},
-		{"echo 'Failed to connect to bus'; exit 1", false, true},
+		{"echo 'Failed to get user: User ID 1000 is not logged in or lingering' >&2; exit 1", false, false},
+		{"echo 'Failed to connect to bus' >&2; exit 1", false, true},
 	}
 	for _, tc := range cases {
 		execCommand = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
@@ -38,6 +38,6 @@ func TestLinger(t *testing.T) {
 		return exec.CommandContext(ctx, "actr-test-no-such-loginctl")
 	}
 	_, enabled, err := Linger(context.Background())
-	assert.NoError(t, err)
-	assert.True(t, enabled)
+	assert.Error(t, err)
+	assert.False(t, enabled)
 }

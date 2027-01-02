@@ -3,7 +3,6 @@ package web
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
@@ -116,22 +115,12 @@ func (s *Server) handleKeyCreate(w http.ResponseWriter, r *http.Request, _ webau
 
 func (s *Server) handleKeyRotate(w http.ResponseWriter, r *http.Request, _ webauth.Access) {
 	name := r.PathValue("name")
-	// The role is read first: after the rotation a failure would lose the new key.
-	keys, err := s.auth.Keys()
+	key, rotated, err := s.auth.Rotate(name)
 	if err != nil {
 		writeKeyError(w, err)
 		return
 	}
-	var role webauth.Role
-	if i := slices.IndexFunc(keys, func(k webauth.Key) bool { return k.Name == name }); i >= 0 {
-		role = keys[i].Role
-	}
-	key, err := s.auth.RotateKey(name)
-	if err != nil {
-		writeKeyError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, newKeyResponse{Name: name, Role: role, Key: key})
+	writeJSON(w, http.StatusOK, newKeyResponse{Name: rotated.Name, Role: rotated.Role, Key: key})
 }
 
 func (s *Server) handleKeyRevoke(w http.ResponseWriter, r *http.Request, access webauth.Access) {

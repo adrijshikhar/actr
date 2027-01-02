@@ -15,3 +15,8 @@ func DaemonLogPath(string) string {
 	}
 	return filepath.Join(dir, "current")
 }
+
+// WebLogPath is the svlogd folder of the managed dashboard.
+func WebLogPath(configDir string) string {
+	return termuxWebLogPath(os.Getenv("PREFIX"), configDir)
+}

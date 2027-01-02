@@ -50,9 +50,7 @@ func (s *Store) LogIn(candidate string) (Login, bool, error) {
 		if !ok {
 			return errUnchanged
 		}
-		if i >= 0 && s.stale(st.Keys[i].Key) {
-			st.Keys[i].LastUsed = s.now()
-		}
+		s.markUsed(st, i)
 		login, found = s.addSession(st, key, now.Role), true
 		return nil
 	})

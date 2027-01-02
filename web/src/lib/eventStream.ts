@@ -33,7 +33,8 @@ export function openEventStream(path: string, handlers: EventStreamHandlers): ()
         signal: controller.signal,
       });
       if (closed) return;
-      if (!response.ok || !response.body) {
+      const mediaType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+      if (!response.ok || !response.body || mediaType !== 'text/event-stream') {
         void response.body?.cancel().catch(() => {});
         fail();
         return;
@@ -78,24 +79,22 @@ export function openEventStream(path: string, handlers: EventStreamHandlers): ()
         }
       };
 
-      const drainLines = (eof: boolean) => {
-        while (!closed) {
-          let sepIdx = -1;
-          for (let i = 0; i < buffer.length; i++) {
-            const ch = buffer[i];
-            if (ch === '\n' || ch === '\r') {
-              sepIdx = i;
-              break;
-            }
-          }
-          if (sepIdx === -1) break;
-          // Hold a trailing \r until the next chunk arrives so \r\n split across chunks stays one break.
-          if (!eof && buffer[sepIdx] === '\r' && sepIdx === buffer.length - 1) break;
+      let scanned = 0; // how far the buffer holds no line break
+      let skipLineFeed = false; // the \n of a \r\n, which may come with the next chunk
 
-          const line = buffer.slice(0, sepIdx);
-          const nextStart =
-            buffer[sepIdx] === '\r' && buffer[sepIdx + 1] === '\n' ? sepIdx + 2 : sepIdx + 1;
-          buffer = buffer.slice(nextStart);
+      const drainLines = () => {
+        while (!closed) {
+          if (skipLineFeed && buffer) {
+            if (buffer[0] === '\n') buffer = buffer.slice(1);
+            skipLineFeed = false;
+          }
+          while (scanned < buffer.length && buffer[scanned] !== '\n' && buffer[scanned] !== '\r') scanned++;
+          if (scanned === buffer.length) break;
+
+          const line = buffer.slice(0, scanned);
+          skipLineFeed = buffer[scanned] === '\r';
+          buffer = buffer.slice(scanned + 1);
+          scanned = 0;
           processLine(line);
         }
       };
@@ -105,12 +104,12 @@ export function openEventStream(path: string, handlers: EventStreamHandlers): ()
         if (closed) return;
         if (done) {
           buffer += decoder.decode();
-          drainLines(true);
+          drainLines();
           fail();
           return;
         }
         buffer += decoder.decode(value, { stream: true });
-        drainLines(false);
+        drainLines();
       }
     } catch {
       fail();

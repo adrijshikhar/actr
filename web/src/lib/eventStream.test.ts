@@ -80,6 +80,40 @@ describe('openEventStream', () => {
     ]);
   });
 
+  it('refuses an answer that is not an event stream', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })));
+    const { handlers } = makeHandlers();
+    openEventStream('/api/metrics/stream', handlers);
+    await vi.waitFor(() => expect(handlers.error).toHaveBeenCalledTimes(1));
+    expect(handlers.open).not.toHaveBeenCalled();
+  });
+
+  it('reads a long line that comes in many small chunks', async () => {
+    const text = 'x'.repeat(5000);
+    const chunks = `data: ${text}\n\ndata: next\n\n`.match(/[\s\S]{1,7}/g)!;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(chunks)));
+    const { handlers, events } = makeHandlers();
+    openEventStream('/api/metrics/stream', handlers);
+    await vi.waitFor(() => expect(handlers.error).toHaveBeenCalledTimes(1));
+    expect(events.map((e) => e.data)).toEqual([text, 'next']);
+  });
+
+  it('takes \\r\\n cut between two chunks as one break', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(['data: a\r', '\ndata: b\r', '\n\r', '\n'])));
+    const { handlers, events } = makeHandlers();
+    openEventStream('/api/metrics/stream', handlers);
+    await vi.waitFor(() => expect(handlers.error).toHaveBeenCalledTimes(1));
+    expect(events.map((e) => e.data)).toEqual(['a\nb']);
+  });
+
+  it('delivers an event of a CR-only stream that goes quiet', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(['data: quiet\r\r'], { hang: true })));
+    const { handlers, events } = makeHandlers();
+    const close = openEventStream('/api/metrics/stream', handlers);
+    await vi.waitFor(() => expect(events.map((e) => e.data)).toEqual(['quiet']));
+    close();
+  });
+
   it('calls error once on status 401, on a broken stream and at the end', async () => {
     // 1) Status 401
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('unauthorized', { status: 401 })));
