@@ -551,3 +551,12 @@ func TestTermuxStartWaitsForRunit(t *testing.T) {
 		t.Fatalf("expected 3 tries, got %d", calls)
 	}
 }
+
+func TestTermuxWebLogPath(t *testing.T) {
+	if got, want := termuxWebLogPath("/p", "/cfg"), filepath.Join("/p", "var", "log", "sv", "actr-web"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := termuxWebLogPath("", "/cfg"), filepath.Join("/cfg", "web.log"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

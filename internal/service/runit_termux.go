@@ -46,6 +46,14 @@ func resolveTermuxLogDir(prefix, svcName string) string {
 	return ""
 }
 
+// termuxWebLogPath is the svlogd folder of the dashboard; without PREFIX there is none.
+func termuxWebLogPath(prefix, configDir string) string {
+	if dir := resolveTermuxLogDir(prefix, TermuxWebServiceName); dir != "" {
+		return dir
+	}
+	return filepath.Join(configDir, "web.log")
+}
+
 // GenerateTermuxRunnerRunScript returns the runit run script for actr-runner on Termux.
 func GenerateTermuxRunnerRunScript(binPath, workDir string) string {
 	return fmt.Sprintf(`#!/bin/sh
@@ -53,16 +61,16 @@ if command -v termux-wake-lock >/dev/null 2>&1; then
   termux-wake-lock || true
 fi
 exec %s run --config-dir %s 2>&1
-`, shellSingleQuote(binPath), shellSingleQuote(workDir))
+`, ShellQuote(binPath), ShellQuote(workDir))
 }
 
 // GenerateTermuxWebRunScript returns the runit run script for actr-web on Termux.
 func GenerateTermuxWebRunScript(binPath, workDir string, noOpen bool) string {
 	args := WebCLIArgs(workDir, noOpen)
 	quoted := make([]string, 0, len(args)+1)
-	quoted = append(quoted, shellSingleQuote(binPath))
+	quoted = append(quoted, ShellQuote(binPath))
 	for _, arg := range args {
-		quoted = append(quoted, shellSingleQuote(arg))
+		quoted = append(quoted, ShellQuote(arg))
 	}
 	return fmt.Sprintf("#!/bin/sh\nexec %s 2>&1\n", strings.Join(quoted, " "))
 }
@@ -72,7 +80,7 @@ func GenerateTermuxLogRunScript(logDir string) string {
 	return fmt.Sprintf(`#!/bin/sh
 mkdir -p %s
 exec svlogd -tt %s
-`, shellSingleQuote(logDir), shellSingleQuote(logDir))
+`, ShellQuote(logDir), ShellQuote(logDir))
 }
 
 func writeExecutableScript(path, content string) error {

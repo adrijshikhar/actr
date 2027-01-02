@@ -6,8 +6,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -109,7 +111,8 @@ func escapeSystemdPath(p string) string {
 	return strings.ReplaceAll(p, " ", `\x20`)
 }
 
-func shellSingleQuote(s string) string {
+// ShellQuote quotes s as one word of a POSIX shell.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
@@ -286,4 +289,46 @@ func resolveBinPath(binPath string) (string, error) {
 		return "", fmt.Errorf("resolve executable path: %w", err)
 	}
 	return filepath.Abs(execPath)
+}
+
+var (
+	plistConfigDirArg = regexp.MustCompile(`<string>--config-dir</string>\s*<string>([^<]*)</string>`)
+	unitConfigDirArg  = regexp.MustCompile(`"--config-dir" "((?:[^"\\]|\\.)*)"`)
+)
+
+// The three functions read --config-dir back from a service file that actr wrote; "" means unknown.
+func darwinPlistConfigDir(content string) string {
+	m := plistConfigDirArg.FindStringSubmatch(content)
+	if m == nil {
+		return ""
+	}
+	return html.UnescapeString(m[1])
+}
+
+func linuxUnitConfigDir(content string) string {
+	m := unitConfigDirArg.FindStringSubmatch(content)
+	if m == nil {
+		return ""
+	}
+	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `$$`, `$`, "%%", "%").Replace(m[1])
+}
+
+func termuxRunConfigDir(content string) string {
+	_, rest, _ := strings.Cut(content, " run --config-dir '")
+	dir, _, found := strings.Cut(rest, "' 2>&1")
+	if !found {
+		return ""
+	}
+	return strings.ReplaceAll(dir, `'\''`, "'")
+}
+
+func configDirFromFile(path string, pathErr error, parse func(string) string) string {
+	if pathErr != nil {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return parse(string(data))
 }

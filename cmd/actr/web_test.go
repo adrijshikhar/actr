@@ -1658,3 +1658,69 @@ func TestWebCmd_SettingsAskTheDaemonOfTheConfigFolder(t *testing.T) {
 	_ = saved.Body.Close()
 	assert.True(t, told.Load())
 }
+
+func TestWebBrowserOpensPublicURL(t *testing.T) {
+	origBrowser := openBrowserFunc
+	defer func() { openBrowserFunc = origBrowser }()
+	opened := make(chan string, 1)
+	openBrowserFunc = func(url string) error {
+		opened <- url
+		return nil
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().(*net.TCPAddr)
+	dir := t.TempDir()
+	require.NoError(t, writeWebPID(dir, os.Getpid(), addr.Port))
+	cmd := newWebCmd()
+	cmd.SetOut(new(bytes.Buffer))
+	require.NoError(t, startWebBackground(cmd, webStartOptions{cfgDir: dir, host: "127.0.0.1", publicURL: "https://a.example"}))
+	assert.Equal(t, "https://a.example", <-opened, "already running")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd = newWebCmd()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetArgs([]string{"--foreground", "--port", "0", "--no-open=false", "--public-url", "https://a.example", "--config-dir", t.TempDir()})
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	select {
+	case url := <-opened:
+		assert.Equal(t, "https://a.example", url, "foreground")
+	case err := <-done:
+		t.Fatalf("web exited early: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no browser opened")
+	}
+	cancel()
+	require.NoError(t, <-done)
+}
+
+func TestWebInstallPutsConfigBackWhenInstallFails(t *testing.T) {
+	origInstall := webInstallFunc
+	defer func() { webInstallFunc = origInstall }()
+	webInstallFunc = func(string, string, bool) error { return errors.New("boom") }
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "web.yaml")
+	run := func() {
+		cmd := newWebCmd()
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		cmd.SetArgs([]string{"install", "--config-dir", dir, "--port", "19555"})
+		require.ErrorContains(t, cmd.Execute(), "boom")
+	}
+	run()
+	assert.NoFileExists(t, path)
+
+	old := []byte("# mine\nname: box\n")
+	require.NoError(t, os.WriteFile(path, old, 0o600))
+	run()
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, old, got)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}

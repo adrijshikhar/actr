@@ -4,10 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +27,7 @@ type headlessFake struct {
 	webStatus     string
 	webInstallErr error
 	lingerOff     bool
+	runnerDir     string
 }
 
 // newHeadlessFake replaces everything that reaches a real service, for the daemon and the web service.
@@ -33,12 +40,14 @@ func newHeadlessFake(t *testing.T) *headlessFake {
 	origWebInstall, origWebStart, origWebStatus := webInstallFunc, webStartFunc, webStatusFunc
 	origWebStop, origWebUninstall := webStopFunc, webUninstallFunc
 	origLinger, origAddresses, origHealth, origTerminal := lingerFunc, addressesFunc, healthWaitFunc, isTerminalFunc
+	origRunnerDir, origOS := serviceConfigDirFunc, headlessOS
 	t.Cleanup(func() {
 		serviceInstallFunc, serviceStartFunc, serviceStatusFunc = origInstall, origStart, origStatus
 		serviceStopFunc, serviceUninstallFunc = origStop, origUninstall
 		webInstallFunc, webStartFunc, webStatusFunc = origWebInstall, origWebStart, origWebStatus
 		webStopFunc, webUninstallFunc = origWebStop, origWebUninstall
 		lingerFunc, addressesFunc, healthWaitFunc, isTerminalFunc = origLinger, origAddresses, origHealth, origTerminal
+		serviceConfigDirFunc, headlessOS = origRunnerDir, origOS
 	})
 
 	record := func(name string) error {
@@ -60,7 +69,9 @@ func newHeadlessFake(t *testing.T) *headlessFake {
 	webUninstallFunc = func() error { return record("web uninstall") }
 	lingerFunc = func(context.Context) (string, bool, error) { return "someone", !f.lingerOff, nil }
 	addressesFunc = func() []string { return []string{"192.168.1.20"} }
-	healthWaitFunc = func(context.Context, string, int) bool { return true }
+	healthWaitFunc = func(context.Context, string, string, int) error { return nil }
+	serviceConfigDirFunc = func() string { return f.runnerDir }
+	headlessOS = "linux"
 	isTerminalFunc = func(uintptr) bool { return false }
 	return f
 }
@@ -89,6 +100,9 @@ func (f *headlessFake) assertNothingWritten(t *testing.T) {
 	assert.Empty(t, f.calls)
 }
 
+// flag is how printed commands name the config folder of the test.
+func (f *headlessFake) flag() string { return " --config-dir '" + f.dir + "'" }
+
 func TestHeadlessNeedsSafeWay(t *testing.T) {
 	for _, args := range [][]string{
 		{"--headless", "--host", "192.168.1.20"},
@@ -98,8 +112,8 @@ func TestHeadlessNeedsSafeWay(t *testing.T) {
 		f := newHeadlessFake(t)
 		out, err := f.run(args...)
 		require.Error(t, err, args)
-		assert.Contains(t, out, "actr service install --headless --host 192.168.1.20 --allow-http\n")
-		assert.Contains(t, out, "actr service install --headless --public-url https://<your-domain>\n")
+		assert.Contains(t, out, "actr service install --headless --host 192.168.1.20 --allow-http"+f.flag()+"\n")
+		assert.Contains(t, out, "actr service install --headless --public-url https://<your-domain>"+f.flag()+"\n")
 		f.assertNothingWritten(t)
 	}
 
@@ -107,7 +121,7 @@ func TestHeadlessNeedsSafeWay(t *testing.T) {
 	addressesFunc = func() []string { return nil }
 	out, err := f.run("--headless", "--name", "box")
 	require.Error(t, err)
-	assert.Contains(t, out, "--host <address of this computer> --allow-http --name box\n")
+	assert.Contains(t, out, "--host <address of this computer> --allow-http --name box"+f.flag()+"\n")
 }
 
 func TestHeadlessOptionsNeedFlag(t *testing.T) {
@@ -134,14 +148,14 @@ func TestHeadlessPublicURL(t *testing.T) {
 	assert.Equal(t, []string{"install", "start", "web install", "web start"}, f.calls)
 	assert.Regexp(t, `(?s)^Runner service installed and started\.\nServer running at https://a\.example\n`+
 		`Access key "main" \(shown one time, save it now\):\n  actr_key_[a-z2-7]{52}\n`+
-		`Browser:    open the address and enter the access key\nMore keys:  actr keys create <name>\n`, out)
+		`Browser:    open the address and enter the access key\nMore keys:  actr keys create <name>`+regexp.QuoteMeta(f.flag())+`\n`, out)
 }
 
 func TestHeadlessPrintsFirstAddressForWildcardHost(t *testing.T) {
 	f := newHeadlessFake(t)
 	out, err := f.run("--headless", "--host", "0.0.0.0", "--allow-http", "--port", "19500")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "Register the runner: actr register\n")
+	assert.Contains(t, out, "Register the runner: actr register"+f.flag()+"\n")
 	assert.Contains(t, out, "Server running at http://192.168.1.20:19500\n")
 	assert.False(t, slices.Contains(f.calls, "start"), "an unregistered runner is not started")
 }
@@ -156,7 +170,7 @@ func TestHeadlessAgainWhileJobsRun(t *testing.T) {
 	keys, err := store.Keys()
 	require.NoError(t, err)
 
-	for _, status := range []string{"running", "starting", "stopping"} {
+	for _, status := range []string{"running", "starting"} {
 		f.calls, f.runnerStatus, f.webStatus = nil, status, "running"
 		out, err = f.run("--headless")
 		require.NoError(t, err, out)
@@ -227,7 +241,7 @@ func TestHeadlessStopsOnForeignDashboard(t *testing.T) {
 	f := newHeadlessFake(t)
 	require.NoError(t, writeWebPIDInfo(f.dir, webPIDInfo{PID: os.Getpid(), Port: 19000}))
 	_, err := f.run("--headless", "--public-url", "https://a.example")
-	require.ErrorContains(t, err, `Run "actr web stop" first.`)
+	require.ErrorContains(t, err, `Run "actr web stop`+f.flag()+`" first.`)
 	f.assertNothingWritten(t)
 }
 
@@ -239,8 +253,133 @@ func TestHeadlessPrintsKeyWhenWebFails(t *testing.T) {
 	assert.Contains(t, out, "actr_key_")
 
 	f = newHeadlessFake(t)
-	healthWaitFunc = func(context.Context, string, int) bool { return false }
+	healthWaitFunc = func(context.Context, string, string, int) error { return errors.New("no answer") }
 	out, err = f.run("--headless", "--public-url", "https://a.example")
-	require.ErrorContains(t, err, "did not answer within 4 seconds; check "+filepath.Join(f.dir, "web.log"))
+	require.ErrorContains(t, err, "no answer")
 	assert.Contains(t, out, "actr_key_")
+}
+
+func TestHeadlessPlainHTTPTurnsSecureCookieOff(t *testing.T) {
+	f := newHeadlessFake(t)
+	on := true
+	require.NoError(t, config.SaveWebConfig(f.dir, config.WebYAMLConfig{PublicURL: "https://a.example", SecureCookie: &on}))
+	out, err := f.run("--headless")
+	require.NoError(t, err, out)
+	assert.True(t, *f.webConfig(t).SecureCookie, "kept while HTTPS stays")
+	out, err = f.run("--headless", "--host", "192.168.1.20", "--allow-http")
+	require.NoError(t, err, out)
+	require.NotNil(t, f.webConfig(t).SecureCookie)
+	assert.False(t, *f.webConfig(t).SecureCookie)
+}
+
+func TestHeadlessRefusesRunnerOfOtherFolder(t *testing.T) {
+	f := newHeadlessFake(t)
+	f.runnerStatus, f.runnerDir = "running", t.TempDir()
+	_, err := f.run("--headless", "--public-url", "https://a.example")
+	require.ErrorContains(t, err, f.runnerDir)
+	require.ErrorContains(t, err, f.dir)
+	f.assertNothingWritten(t)
+
+	for _, same := range []string{"", f.dir, f.dir + string(filepath.Separator)} {
+		f.runnerDir = same
+		out, err := f.run("--headless", "--public-url", "https://a.example")
+		require.NoError(t, err, out)
+	}
+}
+
+func TestHeadlessTermuxInstallsOnlyARegisteredRunner(t *testing.T) {
+	f := newHeadlessFake(t)
+	headlessOS = "android"
+	out, err := f.run("--headless", "--public-url", "https://a.example")
+	require.NoError(t, err, out)
+	assert.Equal(t, []string{"web install", "web start"}, f.calls)
+	assert.Contains(t, out, "Register the runner: actr register"+f.flag()+"\nThen run: actr service install --headless"+f.flag()+"\n")
+
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, ".runner"), []byte("{}"), 0o600))
+	f.calls = nil
+	out, err = f.run("--headless")
+	require.NoError(t, err, out)
+	assert.Contains(t, f.calls, "install")
+	assert.Contains(t, f.calls, "start")
+}
+
+func TestHeadlessPutsWebConfigBackWhenInstallFails(t *testing.T) {
+	f := newHeadlessFake(t)
+	f.webInstallErr = errors.New("boom")
+	_, err := f.run("--headless", "--public-url", "https://a.example")
+	require.ErrorContains(t, err, "boom")
+	assert.NoFileExists(t, filepath.Join(f.dir, config.WebConfigFile))
+
+	path := filepath.Join(f.dir, config.WebConfigFile)
+	old := []byte("# mine\nname: box\n")
+	require.NoError(t, os.WriteFile(path, old, 0o600))
+	for _, fail := range []func(){
+		func() {},
+		func() { serviceInstallFunc = func(string, ...string) error { return errors.New("boom") } },
+	} {
+		fail()
+		_, err = f.run("--headless", "--public-url", "https://a.example")
+		require.ErrorContains(t, err, "boom")
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, old, got)
+	}
+}
+
+func TestHeadlessMacNote(t *testing.T) {
+	f := newHeadlessFake(t)
+	headlessOS = "darwin"
+	out, err := f.run("--headless", "--public-url", "https://a.example")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "only while you are logged in")
+	headlessOS = "linux"
+	out, err = f.run("--headless")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "only while you are logged in")
+}
+
+func TestHeadlessStopsWhileRunnerStops(t *testing.T) {
+	f := newHeadlessFake(t)
+	f.runnerStatus = "stopping"
+	_, err := f.run("--headless", "--public-url", "https://a.example")
+	require.ErrorContains(t, err, "runner service is stopping")
+	assert.Empty(t, f.calls)
+}
+
+func TestHeadlessIgnoresBlankToken(t *testing.T) {
+	f := newHeadlessFake(t)
+	require.NoError(t, config.SaveWebConfig(f.dir, config.WebYAMLConfig{AuthToken: "  "}))
+	out, err := f.run("--headless", "--public-url", "https://a.example")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "actr_key_")
+}
+
+func TestWaitForHealthNeedsOwnDashboard(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	host, portText, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portText)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	wait := func(port int) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		return waitForHealth(ctx, dir, host, port)
+	}
+
+	require.ErrorContains(t, wait(port), "not the dashboard of this config folder")
+	for _, other := range []webPIDInfo{
+		{PID: os.Getpid(), Port: port + 1, Host: host, Managed: true},
+		{PID: os.Getpid(), Port: port, Host: "192.0.2.7", Managed: true},
+		{PID: os.Getpid(), Port: port, Host: host},
+	} {
+		require.NoError(t, writeWebPIDInfo(dir, other))
+		require.Error(t, wait(port), other)
+	}
+	require.NoError(t, writeWebPIDInfo(dir, webPIDInfo{PID: os.Getpid(), Port: port, Host: host, Managed: true}))
+	require.NoError(t, wait(port))
+
+	srv.Close()
+	require.ErrorContains(t, wait(port), "did not answer within 4 seconds; check "+filepath.Join(dir, "web.log"))
 }

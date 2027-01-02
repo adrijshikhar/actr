@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -22,6 +25,9 @@ var (
 	lingerFunc     = service.Linger
 	addressesFunc  = localAddresses
 	healthWaitFunc = waitForHealth
+
+	serviceConfigDirFunc = service.RunnerConfigDir
+	headlessOS           = runtime.GOOS
 )
 
 type headlessOptions struct {
@@ -79,6 +85,9 @@ func headlessWebConfig(cmd *cobra.Command, cfgDir string, o *headlessOptions) (c
 		// A kept public_url would leave the cookie HTTPS only, so nobody could log in.
 		cfg.PublicURL = ""
 	}
+	if cfg.PublicURL == "" && changed("host") && changed("allow-http") && o.allowHTTP {
+		cfg.SecureCookie = new(bool)
+	}
 
 	port := 0
 	if cfg.Port != nil {
@@ -97,10 +106,10 @@ func headlessWebConfig(cmd *cobra.Command, cfgDir string, o *headlessOptions) (c
 	return cfg, cfg.Validate()
 }
 
-func printSafeWays(w io.Writer, name string) {
-	suffix := ""
+func printSafeWays(w io.Writer, name, dirFlag string) {
+	suffix := dirFlag
 	if name != "" {
-		suffix = " --name " + name
+		suffix = " --name " + name + dirFlag
 	}
 	addresses := addressesFunc()
 	if len(addresses) == 0 {
@@ -113,22 +122,59 @@ func printSafeWays(w io.Writer, name string) {
 	}
 }
 
+// checkRunnerFolder refuses a dashboard that could not see the runner which is running.
+func checkRunnerFolder(cfgDir string) error {
+	status, err := serviceStatusFunc()
+	if err != nil || (status != "running" && status != "starting" && status != "stopping") {
+		return nil //nolint:nilerr // installHeadlessRunner reports a status error
+	}
+	other := serviceConfigDirFunc()
+	if other == "" || sameFolder(other, cfgDir) {
+		return nil
+	}
+	wanted, err := filepath.Abs(cfgDir)
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("The runner service runs with the config folder %s, not %s. Run this command again with --config-dir %s, or stop the runner with \"actr service stop\" when it has no jobs and then run it again.", //nolint:staticcheck // shown to the user as it is
+		other, wanted, service.ShellQuote(other))
+}
+
+func sameFolder(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA == nil && errB == nil && absA == absB {
+		return true
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
 // installHeadlessRunner never stops or restarts a runner, which may have jobs.
-func installHeadlessRunner(w io.Writer, cfgDir, binPath string) error {
+func installHeadlessRunner(w io.Writer, cfgDir, binPath, dirFlag string) error {
 	status, err := serviceStatusFunc()
 	if err != nil {
 		return fmt.Errorf("get service status: %w", err)
 	}
 	switch status {
-	case "running", "starting", "stopping":
+	case "stopping":
+		return errors.New("runner service is stopping, retry installation after it stops")
+	case "running", "starting":
 		fmt.Fprintln(w, "Runner service was running already and was left as it is.")
+		return nil
+	}
+	registered := runnerConfigured(cfgDir)
+	// runit starts a new service folder at once, and an unregistered runner only fails.
+	if !registered && headlessOS == "android" {
+		fmt.Fprintf(w, "Register the runner: actr register%s\nThen run: actr service install --headless%s\n", dirFlag, dirFlag)
 		return nil
 	}
 	if err := serviceInstallFunc(binPath, cfgDir); err != nil {
 		return fmt.Errorf("install service: %w", err)
 	}
-	if !runnerConfigured(cfgDir) {
-		fmt.Fprintln(w, "Register the runner: actr register")
+	if !registered {
+		fmt.Fprintf(w, "Register the runner: actr register%s\n", dirFlag)
 		return nil
 	}
 	if err := serviceStartFunc(); err != nil {
@@ -138,10 +184,7 @@ func installHeadlessRunner(w io.Writer, cfgDir, binPath string) error {
 	return nil
 }
 
-func startHeadlessWeb(ctx context.Context, cfgDir, binPath, host string, port int) error {
-	if err := webInstallFunc(binPath, cfgDir, true); err != nil {
-		return fmt.Errorf("install web service: %w", err)
-	}
+func startHeadlessWeb(ctx context.Context, cfgDir, host string, port int) error {
 	running, err := isManagedWebServiceRunning()
 	if err != nil {
 		return err
@@ -154,10 +197,7 @@ func startHeadlessWeb(ctx context.Context, cfgDir, binPath, host string, port in
 	if err := webStartFunc(); err != nil {
 		return fmt.Errorf("start web service: %w", err)
 	}
-	if !healthWaitFunc(ctx, host, port) {
-		return fmt.Errorf("the server did not answer within 4 seconds; check %s", webLogPath(cfgDir))
-	}
-	return nil
+	return healthWaitFunc(ctx, cfgDir, host, port)
 }
 
 func headlessURL(cfg config.WebYAMLConfig) string {
@@ -174,7 +214,7 @@ func headlessURL(cfg config.WebYAMLConfig) string {
 	return "http://" + net.JoinHostPort(host, strconv.Itoa(*cfg.Port))
 }
 
-func runHeadlessInstall(cmd *cobra.Command, cfgDir, binPath string, o *headlessOptions) error {
+func runHeadlessInstall(cmd *cobra.Command, cfgDir, binPath string, o *headlessOptions) (retErr error) {
 	// The flag list would push the key and the reason off the screen.
 	cmd.SilenceUsage = true
 	out := cmd.OutOrStdout()
@@ -182,8 +222,17 @@ func runHeadlessInstall(cmd *cobra.Command, cfgDir, binPath string, o *headlessO
 	if err != nil {
 		return err
 	}
+	// Printed commands must reach the same config folder as this one.
+	dirFlag := ""
+	if cmd.Flags().Changed("config-dir") {
+		abs, err := filepath.Abs(cfgDir)
+		if err != nil {
+			return err
+		}
+		dirFlag = " --config-dir " + service.ShellQuote(abs)
+	}
 	if cfg.PublicURL == "" && (isLoopbackHost(cfg.Host) || !cfg.AllowHTTP) {
-		printSafeWays(out, o.name)
+		printSafeWays(out, o.name, dirFlag)
 		return errors.New("no safe way for other machines to reach this server")
 	}
 
@@ -194,36 +243,62 @@ func runHeadlessInstall(cmd *cobra.Command, cfgDir, binPath string, o *headlessO
 		return fmt.Errorf("Services of %s stop when you log out. Run \"sudo loginctl enable-linger %s\", then run this command again.", username, username) //nolint:staticcheck // shown to the user as it is
 	}
 	if info, err := readWebPID(cfgDir); err == nil && !info.Managed && isProcessAlive(info.PID) {
-		return fmt.Errorf("A dashboard is already running (PID %d). Run \"actr web stop\" first.", info.PID) //nolint:staticcheck // shown to the user as it is
+		return fmt.Errorf("A dashboard is already running (PID %d). Run \"actr web stop%s\" first.", info.PID, dirFlag) //nolint:staticcheck // shown to the user as it is
 	}
 
+	if err := checkRunnerFolder(cfgDir); err != nil {
+		return err
+	}
+
+	restore, err := keepWebConfig(cfgDir)
+	if err != nil {
+		return fmt.Errorf("read web config: %w", err)
+	}
+	// A failed install must not change what the next start of a dashboard reads.
+	webInstalled := false
+	defer func() {
+		if retErr != nil && !webInstalled {
+			retErr = errors.Join(retErr, restore())
+		}
+	}()
 	if err := config.SaveWebConfig(cfgDir, cfg); err != nil {
 		return fmt.Errorf("save web config: %w", err)
 	}
-	if err := installHeadlessRunner(out, cfgDir, binPath); err != nil {
+	if err := installHeadlessRunner(out, cfgDir, binPath, dirFlag); err != nil {
 		return err
 	}
 
 	// Only the token from the config: the service does not get the environment of this shell.
 	var key bytes.Buffer
-	created, err := printFirstKey(&key, webauth.Open(cfgDir, cfg.AuthToken))
+	created, err := printFirstKey(&key, webauth.Open(cfgDir, strings.TrimSpace(cfg.AuthToken)))
 	if err != nil {
 		return err
 	}
 	if !created {
-		fmt.Fprintln(&key, `Access keys stay as they are. Lost one? Run "actr keys list", then "actr keys rotate <name>".`)
+		fmt.Fprintf(&key, "Access keys stay as they are. Lost one? Run \"actr keys list%s\", then \"actr keys rotate <name>%s\".\n", dirFlag, dirFlag)
 	}
 
-	if err := startHeadlessWeb(cmd.Context(), cfgDir, binPath, cfg.Host, *cfg.Port); err != nil {
+	if err = webInstallFunc(binPath, cfgDir, true); err != nil {
+		err = fmt.Errorf("install web service: %w", err)
+	} else {
+		webInstalled = true
+		err = startHeadlessWeb(cmd.Context(), cfgDir, cfg.Host, *cfg.Port)
+	}
+	if err != nil {
 		// The key is shown one time, so it must not get lost here.
 		_, _ = out.Write(key.Bytes())
 		return err
 	}
-	fmt.Fprintf(out, "Server running at %s\n%s", headlessURL(cfg), key.String())
+	if _, err := fmt.Fprintf(out, "Server running at %s\n%s", headlessURL(cfg), key.String()); err != nil {
+		return fmt.Errorf("show the access key, run \"actr keys rotate main%s\" to get another one: %w", dirFlag, err)
+	}
 	fmt.Fprintln(out, "Browser:    open the address and enter the access key")
-	fmt.Fprintln(out, "More keys:  actr keys create <name>")
-	if runtime.GOOS == "android" {
+	fmt.Fprintf(out, "More keys:  actr keys create <name>%s\n", dirFlag)
+	switch headlessOS {
+	case "android":
 		fmt.Fprintln(out, "A start after a reboot needs the Termux:Boot app.")
+	case "darwin":
+		fmt.Fprintln(out, "The runner and the web server run only while you are logged in.")
 	}
 	return nil
 }
@@ -261,19 +336,34 @@ func localAddresses() []string {
 	return out
 }
 
-func waitForHealth(ctx context.Context, host string, port int) bool {
+// waitForHealth waits for the dashboard of this config folder, not for any server on the port.
+func waitForHealth(ctx context.Context, cfgDir, host string, port int) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	answered := false
 	for {
 		if checkServerHealthWithAuth(host, port, "") {
-			return true
+			answered = true
+			if isManagedDashboard(cfgDir, host, port) {
+				return nil
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			if answered {
+				return fmt.Errorf("port %d answers, but it is not the dashboard of this config folder; another program may use the port; check %s", port, service.WebLogPath(cfgDir))
+			}
+			return fmt.Errorf("the server did not answer within 4 seconds; check %s", service.WebLogPath(cfgDir))
 		case <-ticker.C:
 		}
 	}
+}
+
+// isManagedDashboard reports whether the PID record names a living service process on this address.
+func isManagedDashboard(cfgDir, host string, port int) bool {
+	address := func(h string) string { return cmp.Or(strings.Trim(strings.TrimSpace(h), "[]"), service.DefaultWebHost) }
+	info, err := readWebPID(cfgDir)
+	return err == nil && info.Managed && info.Port == port && address(info.Host) == address(host) && isProcessAlive(info.PID)
 }

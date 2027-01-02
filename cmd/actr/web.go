@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -399,11 +400,15 @@ func newWebInstallCmd() *cobra.Command {
 			cfg.Host = host
 			cfg.Port = &p
 			cfg.SecureCookie = &sc
+			restore, err := keepWebConfig(cfgDir)
+			if err != nil {
+				return fmt.Errorf("read web config: %w", err)
+			}
 			if err := config.SaveWebConfig(cfgDir, cfg); err != nil {
 				return fmt.Errorf("save web config: %w", err)
 			}
 			if err := webInstallFunc(binPath, cfgDir, noOpen); err != nil {
-				return fmt.Errorf("install web service: %w", err)
+				return errors.Join(fmt.Errorf("install web service: %w", err), restore())
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "Web service installed successfully")
 			return nil
@@ -509,7 +514,7 @@ func newWebStopCmd() *cobra.Command {
 
 func maybePrintHeadlessWebTip(cmd *cobra.Command, host string) {
 	if isHeadlessFunc() && isTerminalFunc(os.Stdout.Fd()) && isLoopbackHost(host) {
-		fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr service install --headless".`)
+		fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr service install --headless --public-url https://<your-domain>".`)
 	}
 }
 
@@ -636,7 +641,7 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 				serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(info.Port)))
 				fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard is already running at %s (PID %d)\n", serverURL, info.PID)
 				if !noOpen {
-					_ = openBrowserFunc(serverURL)
+					_ = openBrowserFunc(cmp.Or(opts.publicURL, serverURL))
 				}
 				return nil
 			}
@@ -726,7 +731,7 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	fmt.Fprintln(cmd.OutOrStdout(), "To stop: actr web stop | Status: actr web status")
 
 	if !noOpen {
-		_ = openBrowserFunc(serverURL)
+		_ = openBrowserFunc(cmp.Or(opts.publicURL, serverURL))
 	}
 
 	return nil
@@ -881,7 +886,7 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 		go func() {
 			select {
 			case <-time.After(100 * time.Millisecond):
-				_ = openBrowserFunc(serverURL)
+				_ = openBrowserFunc(cmp.Or(opts.publicURL, serverURL))
 			case <-ctx.Done():
 			}
 		}()
