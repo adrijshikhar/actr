@@ -51,11 +51,19 @@ func newServiceLifecycleCmd(use, short string) *cobra.Command {
 	})
 
 	var binPath string
+	var headless *headlessOptions
 	installCmd := &cobra.Command{
 		Use:   "install",
 		Short: "Install actr as a native OS service daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if headless.headless {
+				cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
+				return runHeadlessInstall(cmd, cfgDir, binPath, headless)
+			}
+			if err := checkHeadlessFlags(cmd); err != nil {
+				return err
+			}
 			if err := serviceInstallFunc(binPath, configDirFlag); err != nil {
 				return fmt.Errorf("install service: %w", err)
 			}
@@ -65,6 +73,7 @@ func newServiceLifecycleCmd(use, short string) *cobra.Command {
 	}
 	installCmd.Flags().StringVar(&binPath, "bin", "", "Path to actr binary (defaults to current executable)")
 	_ = installCmd.MarkFlagFilename("bin")
+	headless = addHeadlessFlags(installCmd)
 	cmd.AddCommand(installCmd)
 
 	cmd.AddCommand(&cobra.Command{
@@ -76,17 +85,7 @@ func newServiceLifecycleCmd(use, short string) *cobra.Command {
 			if configDirFlag != "" {
 				cfgDir = configDirFlag
 			}
-			runnerPath := filepath.Join(cfgDir, ".runner")
-			multiRepoCfgYAML := filepath.Join(cfgDir, "config.yaml")
-			multiRepoCfgYML := filepath.Join(cfgDir, "config.yml")
-			isConfigured := false
-			if _, err := os.Stat(runnerPath); err == nil {
-				isConfigured = true
-			} else if config.IsMultiRepoConfig(multiRepoCfgYAML) || config.IsMultiRepoConfig(multiRepoCfgYML) {
-				isConfigured = true
-			}
-
-			if !isConfigured {
+			if !runnerConfigured(cfgDir) {
 				if isTerminalFunc(os.Stdin.Fd()) {
 					reader := bufio.NewReader(cmd.InOrStdin())
 					registerNow, promptErr := registration.PromptConfirm(
@@ -155,4 +154,12 @@ func newServiceLifecycleCmd(use, short string) *cobra.Command {
 	})
 
 	return cmd
+}
+
+func runnerConfigured(cfgDir string) bool {
+	if _, err := os.Stat(filepath.Join(cfgDir, ".runner")); err == nil {
+		return true
+	}
+	return config.IsMultiRepoConfig(filepath.Join(cfgDir, "config.yaml")) ||
+		config.IsMultiRepoConfig(filepath.Join(cfgDir, "config.yml"))
 }
