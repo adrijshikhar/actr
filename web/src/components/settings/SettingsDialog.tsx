@@ -158,7 +158,7 @@ function DesktopLayout({ b }: { b: Bindings }) {
             <TabsTrigger
               key={id}
               value={id}
-              className="h-9 w-full justify-start gap-3 rounded-md border-b-0 px-3 md:h-9 data-[state=active]:bg-gray-200"
+              className="h-9 w-full justify-start gap-3 rounded-md border-b-0 px-3 hover:bg-gray-100 md:h-9 data-[state=active]:bg-gray-200"
             >
               <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
               <span className="truncate">{label}</span>

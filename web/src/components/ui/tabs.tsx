@@ -28,7 +28,7 @@ const TabsTrigger = React.forwardRef<
     ref={ref}
     className={cn(
       'label-14 inline-flex h-11 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-0.5 text-gray-900 transition-colors duration-150 md:h-12',
-      'hover:bg-gray-100 disabled:pointer-events-none disabled:opacity-50',
+      'hover:text-gray-1000 disabled:pointer-events-none disabled:opacity-50',
       'data-[state=active]:text-gray-1000',
       className
     )}

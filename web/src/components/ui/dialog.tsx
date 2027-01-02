@@ -77,7 +77,9 @@ const DialogContent = React.forwardRef<React.ComponentRef<typeof DialogPrimitive
         ref={ref}
         data-form="dialog"
         className={cn(
-          // Centred without translate: motion owns the transform.
+          // Centred without translate: motion owns the transform. The library opens a dialog with a tilt,
+          // a zoom and a blur that no prop turns off; only the fade is wanted. Drawers still slide.
+          'not-data-[side]:transform-none! not-data-[side]:filter-none!',
           'fixed inset-0 z-50 m-auto flex h-fit max-h-[calc(100dvh-32px)] w-[calc(100%-32px)] max-w-[540px] flex-col gap-5 overflow-y-auto rounded-xl border bg-background-100 p-5 text-gray-1000 focus:outline-hidden [&.h-dvh]:max-h-none',
           className
         )}
