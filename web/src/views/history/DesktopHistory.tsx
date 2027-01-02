@@ -1,4 +1,3 @@
-import { AccessTokenBanner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Note } from '@/components/ui/note';
@@ -42,7 +41,7 @@ export function DesktopHistory(props: DesktopHistoryProps) {
   const reload = useHistorySync(ctx, buffer.refreshVisiblePage, props.onRefresh);
   const repositories = useKnownRepositories(ctx?.runners ?? [], buffer.runs);
 
-  if (buffer.error === 'unauthorized') return <AccessTokenBanner />;
+  if (buffer.error === 'unauthorized') return null;
   return (
     <div className="flex flex-1 flex-col gap-6">
       <HistoryFiltersBar

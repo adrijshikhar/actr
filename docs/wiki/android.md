@@ -59,6 +59,7 @@ Files that a step starts by name (for example `./tool.js`) are children of `sh`,
 - `actr service install` writes `run` into `$SVDIR/actr-runner`, or `$PREFIX/var/service/actr-runner` (`service/service_android.go` `Install`, `runit_termux.go` `termuxInstallService`). It needs `SVDIR` or `PREFIX`, or it fails.
 - The run script calls `termux-wake-lock` if that command exists, then runs `exec actr run --config-dir <dir> 2>&1` (`GenerateTermuxRunnerRunScript`).
 - `actr web install` does the same for `actr-web` (`InstallWeb`).
+- `actr service install --headless` sets up both, see [headless.md](headless.md). A start after a reboot needs the Termux:Boot app.
 - `start`, `stop` and `status` run `sv up`, `sv down` and `sv status` with `SVDIR` set (`termuxSVCommand`).
 - `install.sh` does not restart services. It prints the `sv restart` command for each service it finds.
 - Not checked on a device: that the runit services start and stay up.

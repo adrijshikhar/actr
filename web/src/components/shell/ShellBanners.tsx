@@ -1,5 +1,4 @@
 import { Play } from '@/components/animate-ui/icons/play';
-import { AccessTokenBanner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
 import { useAppContext } from '@/context/AppContext';
@@ -56,7 +55,7 @@ export function ShellBanners() {
   const { isUnauthorized, requestError } = useAppContext();
   const showStopped = useShowStopped();
 
-  if (isUnauthorized) return <AccessTokenBanner />;
+  if (isUnauthorized) return null;
   return (
     <>
       {showStopped && <StoppedNote />}
