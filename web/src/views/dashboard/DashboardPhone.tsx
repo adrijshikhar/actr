@@ -32,15 +32,19 @@ export interface DashboardPhoneProps {
 
 const LIST_CARD = 'shrink-0 overflow-hidden p-0 md:p-0';
 
+function runnersCaption(runnerCount: number) {
+  return <>on <RollingCount value={runnerCount} /> {runnerCount === 1 ? 'runner' : 'runners'}</>;
+}
+
 function slotsText({ status, slotSummary, runnerCount, daemonRunning }: DashboardPhoneProps) {
   if (!status) return { head: '--', sub: '--' };
   if (!runnerCount) return { head: '--', sub: 'No runners' };
-  const on = `on ${runnerCount} ${runnerCount === 1 ? 'runner' : 'runners'}`;
+  const on = runnersCaption(runnerCount);
   if (!daemonRunning) return { head: 'Not running', sub: on };
   if (!slotSummary.hasRunners) return { head: '--', sub: on };
   return {
     head: <><RollingCount value={slotSummary.freeSlots} /> free</>,
-    sub: `${on} · ${slotSummary.busyRunners} busy`,
+    sub: <>{on} · <RollingCount value={slotSummary.busyRunners} /> busy</>,
   };
 }
 

@@ -1,6 +1,7 @@
 import { ChevronLeft } from '@/components/animate-ui/icons/chevron-left';
 import { ChevronRight } from '@/components/animate-ui/icons/chevron-right';
 import { IconButton } from './button';
+import { RollingCount } from './rolling-count';
 import { cn } from '@/lib/utils';
 
 export interface PagerProps {
@@ -17,7 +18,7 @@ export function Pager({ page, pageSize, total, itemLabel = 'runs', onPageChange,
   const safePage = Math.max(1, Math.min(page, totalPages));
   const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
   const end = Math.min(safePage * pageSize, total);
-  const summary = total === 0 ? `0 of 0 ${itemLabel}` : `${start} to ${end} of ${total} ${itemLabel}`;
+  const range = total === 0 ? '0 of ' : `${start} to ${end} of `;
 
   return (
     <div
@@ -26,7 +27,7 @@ export function Pager({ page, pageSize, total, itemLabel = 'runs', onPageChange,
         className
       )}
     >
-      <span>{summary}</span>
+      <span>{range}<RollingCount value={total} /> {itemLabel}</span>
       <div className="flex items-center gap-4">
         <span>Page {safePage} of {totalPages}</span>
         <div className="flex items-center gap-2">

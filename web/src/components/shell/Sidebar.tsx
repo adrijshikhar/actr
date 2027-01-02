@@ -5,6 +5,7 @@ import { Settings } from '@/components/animate-ui/icons/settings';
 import { ActrLogo } from '@/components/ui/ActrLogo';
 import type { ButtonIcon } from '@/components/ui/button';
 import { Dot, Skeleton } from '@/components/ui/controls';
+import { RollingCount } from '@/components/ui/rolling-count';
 import { Highlight, HighlightItem } from '@/components/ui/motion';
 import { useAppContext } from '@/context/AppContext';
 import { formatAppVersion } from '@/lib/format';
@@ -68,7 +69,7 @@ function SidebarNav() {
   const section = activeSection(activeTab);
   const marks: Partial<Record<string, React.ReactNode>> = {
     runners: showMarks && status && (
-      <span className="label-12 tabular-nums text-gray-900">{runners.length || status.total_runners || 0}</span>
+      <span className="label-12 tabular-nums text-gray-900"><RollingCount value={runners.length || status.total_runners || 0} /></span>
     ),
     history: jobsRunning && <DotMark label={`${activeJobs} active`} />,
   };

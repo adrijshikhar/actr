@@ -5,6 +5,7 @@ import { Info } from '@/components/animate-ui/icons/info';
 import { cn } from '@/lib/utils';
 import { Card } from './card';
 import { Skeleton } from './controls';
+import { RollingCount } from './rolling-count';
 import { SlotsRing } from './SlotGauge';
 import { StatusIcon } from './status-icon';
 
@@ -86,7 +87,7 @@ function PhoneRunnerCard({ name, usedSlots, maxSlots, freeSlots, status, classNa
       <div className="min-w-0 flex-1">
         <div className="label-16 truncate font-medium text-gray-1000" title={name}>{name}</div>
         <div className="label-14 mt-1 tabular-nums text-gray-900">
-          {known ? `${freeSlots} free of ${maxSlots} ${slotWord(maxSlots)}` : '--'}
+          {known ? <><RollingCount value={freeSlots} /> free of {maxSlots} {slotWord(maxSlots)}</> : '--'}
         </div>
       </div>
       <StatusIcon status={status} size={20} />

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import * as DialogPrimitive from '@animate-ui/react/primitives/radix-ui/dialog';
+import { useIsPresent } from 'motion/react';
 import { cn } from '@/lib/utils';
 
 const Dialog = DialogPrimitive.Root;
@@ -31,15 +32,36 @@ const FocusReturningContent = React.forwardRef<
   ContentProps
 >(({ onCloseAutoFocus, ...props }, ref) => {
   const [opener] = React.useState(() => document.activeElement);
+  // False once the library's AnimatePresence starts to remove the dialog, while it still fades.
+  const isPresent = useIsPresent();
+  const returnedRef = React.useRef(false);
+
+  const returnFocus = (event: Event) => {
+    onCloseAutoFocus?.(event);
+    if (event.defaultPrevented || !(opener instanceof HTMLElement) || !opener.isConnected) return;
+    if (opener === document.body) return;
+    event.preventDefault();
+    opener.focus();
+  };
+
+  // Leaving: the focus goes back now, not when the fade ends. The content is inert from this render on.
+  React.useLayoutEffect(() => {
+    if (isPresent) return;
+    returnedRef.current = true;
+    returnFocus(new Event('closeautofocus', { cancelable: true }));
+  }, [isPresent]);
+
   return (
     <DialogPrimitive.Content
       ref={ref}
+      inert={!isPresent || undefined}
       onCloseAutoFocus={(event) => {
-        onCloseAutoFocus?.(event);
-        if (event.defaultPrevented || !(opener instanceof HTMLElement) || !opener.isConnected) return;
-        if (opener === document.body) return;
-        event.preventDefault();
-        opener.focus();
+        // Already done when the dialog started to leave: Radix must not move the focus again.
+        if (returnedRef.current) {
+          event.preventDefault();
+          return;
+        }
+        returnFocus(event);
       }}
       {...props}
     />

@@ -1,5 +1,7 @@
+import type { ReactNode } from 'react';
 import { Clock, Cpu, Lock, MemoryStick, type LucideIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/controls';
+import { RollingCount } from '@/components/ui/rolling-count';
 import { useAppContext } from '@/context/AppContext';
 import { formatClockTime, formatDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -21,9 +23,9 @@ function memoryText(used?: number, total?: number): string {
   return `${(used / GIB).toFixed(1)} of ${Math.round(total / GIB)} GB`;
 }
 
-function jobsText(count: number): string {
+function jobsText(count: number): ReactNode {
   if (count === 0) return 'No active jobs';
-  return `${count} active ${count === 1 ? 'job' : 'jobs'}`;
+  return <><RollingCount value={count} /> active {count === 1 ? 'job' : 'jobs'}</>;
 }
 
 function Item({ icon: Icon, text }: { icon: LucideIcon; text: string }) {

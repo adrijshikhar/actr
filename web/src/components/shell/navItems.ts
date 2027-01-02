@@ -1,5 +1,4 @@
-import { History, Server } from 'lucide-react';
-import { Activity } from '@/components/animate-ui/icons/activity';
+import { Activity, History, Server } from 'lucide-react';
 import { KeyRound } from '@/components/animate-ui/icons/key-round';
 import { LayoutDashboard } from '@/components/animate-ui/icons/layout-dashboard';
 import type { NavTab } from '@/context/AppContext';
