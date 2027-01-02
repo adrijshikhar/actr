@@ -29,9 +29,9 @@ Checked against v0.5.0. Polling and cancel were checked against the code after i
    - Multi-repo: `Supervisor.Start` (`internal/supervisor/supervisor.go`) stops polling, gives running jobs 10 s to finish, then cancels the job context and waits up to 11 s for workers to wind down.
 
 6. **What is not killed.**
-   - Processes left behind by a step that has already ended, until the job ends. The kill in item 3 applies only to the step whose context was cancelled. At the end of the job, actr kills the group of each earlier step whose output is still open (`Background.Close` in `internal/platform/background.go`; not on Windows). A program with its output in a file is not killed.
+   - Processes left behind by a step that has already ended, until the job ends. The kill in item 3 applies only to the step whose context was cancelled. At the end of the job, actr kills the group of each earlier step whose output is still open (`Background.Close` in `internal/platform/background.go`; not on Windows). A program with its output in a file is not killed, unless another program of the same step keeps the output open.
    - Processes in another group whose parent ended before the cancel, so that they are no longer children of the step (for example a daemon that forks twice), and processes that start while actr is killing.
-   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when the step ends, or at the end of the job if the step's output is still open then. That kills the processes left in it, including these (`internal/driver/host/limits_linux.go`). Not checked on a machine.
+   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when the step ends, or at the end of the job if the step's output is still open then. That kills the processes left in it, including these (`internal/driver/host/limits_linux.go`). Checked in a Linux container with cgroup v2.
    - Docker steps: `CleanupJob` in `internal/driver/docker/docker.go` force-removes the container at job end. How fast is not checked.
 
 ## Certain, and only reported
