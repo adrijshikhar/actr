@@ -15,7 +15,7 @@ The sizes here are the approved compact design of January 2027. The released das
 
 ## Design concepts
 
-1. **Space goes to content.** Runs, steps, log lines and charts get the height; padding, heads and fixed heights give it up. At 1440×900 the Dashboard shows 13 runs, History 18, a runner log 23 entries, a run 15 steps, and the Host vitals charts are 310 high; at 390×844 the whole Dashboard with 5 runs, all four host charts and 11 runs of History (and part of the 12th) are in view.
+1. **Space goes to content.** Runs, steps, log lines and charts get the height; padding, heads and fixed heights give it up. At 1440×900 the Dashboard shows 13 runs, History 18, a runner log 24 entries, a run 15 steps, and the Host vitals charts are 310 high; at 390×844 the whole Dashboard with 5 runs, all four host charts and 11 runs of History (and part of the 12th) are in view.
 2. **Roomy where you press or recognise.** The sidebar menu (rows 40, 4 apart), the phone bottom bar, the drawer options and the logo are not tightened. A tap target on the phone stays 44 px when the row or button gets smaller.
 3. **A page answers its question on the first screen.** Dashboard: is it running, is anything failing. Runners: who is free, what happened last. Host vitals: all four graphs.
 4. **One fact, one place.** A page does not repeat a value (the status bar, which is on every page, is the exception): the facts of a run are one compact card on desktop and the second line of the top bar on the phone. The slots ring holds only used/total.
@@ -247,9 +247,9 @@ In the design file, components are on the pages `Components` and `Components, ph
 
 ### Slots ring
 
-Geist Gauge. Only size 64 is used.
+Geist Gauge. Size 64 on the Dashboard; size 40 without the number on runner cards, where the text beside it says `2 free of 4 slots`.
 
-- Inside only `used/max` (`3/8`), `label-18` weight 500. No percent, no words.
+- Inside size 64 only `used/max` (`3/8`), `label-18` weight 500. No percent, no words.
 - Stroke 10 % of the size, round ends. Arc `green-700` from 12 o'clock, clockwise; the rest of the track is `gray-400`, with a gap of 18° on both sides of the arc.
 - Nothing in use: full `gray-400` track. Full: whole ring `amber-700`. Unknown: full `gray-400` track with `--`.
 - The free count is beside the ring, never inside.
@@ -333,10 +333,10 @@ On open, fill the charts from `GET /api/metrics/history`; do not start empty.
 Frame `Runners`, and `Runners, older log entries` (filtered and scrolled up).
 
 1. Top bar: beside the title, on its baseline, gap 16, `label-13` `gray-900`: `3 of 8 slots in use` and `2 busy · 2 idle`. There is no summary card.
-2. Runner cards, four columns, gap 16, 126 high. Name `heading-14` and the state icon (16) at the right, in one row of 20. 8 below: ring 64, then, 16 to its right, `2 free` (`heading-16`), `of 4 slots` (`label-13`) and the repository (`label-13`, its name without the owner; the tooltip has both). No label chips.
+2. Runner cards, four columns, gap 16, 102 high. Name `heading-14` and the state icon (16) at the right, in one row of 20. 8 below: ring 40, then, 16 to its right, `2 free` (`heading-16`) and `of 4 slots` (`label-13`) in one line, gap 6, and under it the repository (`label-13`, its name without the owner; the tooltip has both). No label chips.
 3. `Runner log` card to 16 above the status bar. At least 240 high; when it does not fit, the page scrolls.
 
-With the daemon stopped (not drawn): the `Offline` icon, ring and free count `--`, and the top bar says `Daemon is stopped`.
+With the daemon stopped (not drawn): the `Offline` icon, an empty ring, free count `--`, and the top bar says `Daemon is stopped`.
 
 ### 3  Runners: Runner log
 
@@ -627,7 +627,7 @@ Frames `Phone, run` (failed), `Phone, run steps`, `Phone, run running`, `Phone, 
 
 ### Phone: Runners and logs
 
-- `Phone, runners`: `3 of 8 slots in use`; one card per runner, 90 high, padding 12 16: ring 64; beside it the name (`label-14` weight 500), `2 free of 4 slots` and the repository (`label-13`), gap 2; state icon 20 at the right. Then a card `Runner log` with `View all` [arrow] and the newest 4 entries, oldest first, as in the log but with the text in one line with an ellipsis. Only the Runner log is reached from here. All runners and the newest entries are in view.
+- `Phone, runners`: `3 of 8 slots in use`; one card per runner, 66 high, padding 12 16: ring 40; beside it the name (`label-14` weight 500) and `2 free of 4 slots · actr` (`label-13`), gap 2; state icon 20 at the right. Then a card `Runner log` with `View all` [arrow] and the newest 4 entries, oldest first, as in the log but with the text in one line with an ellipsis. Only the Runner log is reached from here. All runners and the newest entries are in view.
 - `Phone, runner log`: detail bar `Runner log`, second line `Times in UTC` (or `Local times`); search `Search entries` and filter button. Entries, padding 8 16, gap 2, line between (52 plus the line): time (`label-12-mono`), level icon, runner, count at the right, in a line 16 high; text `copy-13` under it, wrapping. Newest at the bottom.
 - `Phone, runner log filters`: drawer `Filter entries`: `Level` (`All levels`, `Info`, `Warning`, `Error`), `Runner` (`All runners`, each runner, `daemon`); `Clear`, `Show 15 entries`.
 - `Phone, daemon log`: opened from Settings > Daemon; the back arrow goes back there; no bottom bar section is active. Detail bar `Daemon log`, second line `Times in UTC`; search `Search lines` and filter button (level only, drawer not drawn). Entries spaced as in the runner log: time and level icon; message `copy-13-mono`; fields under it in `gray-900`. Lines wrap.
