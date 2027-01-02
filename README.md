@@ -131,11 +131,13 @@ actr monitor --demo           # launch simulation showcasing live and historical
 | `e` | Expand / collapse 4-graph telemetry HUD (CPU, RAM, Net I/O, Disk Write) |
 | `s` | Filter & search Explorer Tree |
 | `Ctrl+F` / `/` | Search within active step logs |
-| `c` | Copy highlighted / active step logs to the clipboard (over SSH and on Termux through your terminal) |
+| `c` | Copy highlighted / active step logs to the clipboard |
 | `z` | Toggle 100% full-screen log zoom |
 | `f` | Toggle auto-follow (tail) active step logs |
 | `Tab` | Switch focus between Tree and Log Viewport |
 | `q` / `Ctrl+C` | Detach monitor (daemon keeps running) |
+
+Over SSH and on Termux, `c` sends the text through your terminal, which must support OSC 52. In tmux, turn on `set -s set-clipboard on`.
 
 ---
 

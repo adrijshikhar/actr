@@ -3643,9 +3643,9 @@ func (m *DashboardModel) formatLogGutter(lineIdx, totalLines int, isActive bool)
 	}
 	numStr := fmt.Sprintf("%*d ", digits, lineIdx+1)
 	if isActive {
-		return logGutterActiveStyle.Render(numStr) + logGutterSep.Render("│ ")
+		return logGutterActiveStyle.Render(numStr)
 	}
-	return logGutterStyle.Render(numStr) + logGutterSep.Render("│ ")
+	return logGutterStyle.Render(numStr)
 }
 
 var (
@@ -3700,9 +3700,10 @@ func (m *DashboardModel) renderHighlightedLines(lines []string) string {
 
 	totalLines := len(lines)
 	renderedLines := make([]string, totalLines)
+	separator := logGutterSep.Render("│ ")
 	for i, rawLine := range lines {
 		line := sanitizeLogLine(rawLine)
-		gutter := m.formatLogGutter(i, totalLines, activeLine == i)
+		gutter := m.formatLogGutter(i, totalLines, activeLine == i) + separator
 		gutterWidth := ansi.StringWidth(gutter)
 
 		var content string
