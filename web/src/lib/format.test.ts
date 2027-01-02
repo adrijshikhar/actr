@@ -65,6 +65,7 @@ describe('formatBytes & formatRate', () => {
 
   it('formats byte rates and handles missing or negative values', () => {
     expect(formatRate(null)).toBe('--');
+    expect(formatRate(0.5)).toBe('0.5 B/s');
     expect(formatRate(undefined)).toBe('--');
     expect(formatRate(-5)).toBe('--');
     expect(formatRate(0)).toBe('0 B/s');

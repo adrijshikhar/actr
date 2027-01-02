@@ -76,7 +76,7 @@ export function formatBytes(bytes: number | null | undefined, decimals = 1): str
   const k = 1024;
   const dm = Math.max(0, decimals);
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
+  const idx = Math.max(0, Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1));
   return `${parseFloat((bytes / Math.pow(k, idx)).toFixed(dm))} ${sizes[idx]}`;
 }
 
@@ -88,7 +88,7 @@ export function formatRate(bytesPerSec: number | null | undefined, decimals = 1)
   const k = 1024;
   const dm = Math.max(0, decimals);
   const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
-  const idx = Math.min(Math.floor(Math.log(bytesPerSec) / Math.log(k)), sizes.length - 1);
+  const idx = Math.max(0, Math.min(Math.floor(Math.log(bytesPerSec) / Math.log(k)), sizes.length - 1));
   return `${parseFloat((bytesPerSec / Math.pow(k, idx)).toFixed(dm))} ${sizes[idx]}`;
 }
 

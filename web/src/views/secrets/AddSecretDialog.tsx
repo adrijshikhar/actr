@@ -39,8 +39,8 @@ function useAddSecretState(open: boolean, existingKeys: Set<string>) {
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [discoveredKey, setDiscoveredKey] = React.useState<string | null>(null);
 
+  // Also on close, so that the value does not stay in memory.
   React.useEffect(() => {
-    if (!open) return;
     setKeyName('');
     setSecretValue('');
     setMasked(true);
