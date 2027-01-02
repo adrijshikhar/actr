@@ -1162,7 +1162,12 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	// Defer post-hooks teardown (LIFO) so that action cleanups run even on step setup failure or cancel
 	defer func() {
-		if len(state.postHooks) > 0 && !IsDaemonShutdown(ctx) {
+		if len(state.postHooks) > 0 && IsDaemonShutdown(ctx) {
+			// Skipped hooks must not leave the job green.
+			if conclusion == "success" {
+				conclusion = "cancelled"
+			}
+		} else if len(state.postHooks) > 0 {
 			jobFailed := conclusion != "success"
 			if postErr := c.executePostHooks(ctx, meta.jobID, state.postHooks, stepLogger, jobMasker, jobFailed); postErr != nil && conclusion == "success" {
 				conclusion = "failure"
@@ -2825,7 +2830,8 @@ func (c *Coordinator) startLeaseRenewal(
 	if c.runClient == nil || strings.TrimSpace(runServiceURL) == "" || strings.TrimSpace(job.PlanID) == "" || strings.TrimSpace(job.JobID) == "" {
 		return func() {}
 	}
-	renewCtx, cancelRenew := context.WithCancel(ctx)
+	// Cleanup steps and post hooks run after a cancel, and GitHub must keep the job open for them.
+	renewCtx, cancelRenew := context.WithCancel(context.WithoutCancel(ctx))
 	var renewWg sync.WaitGroup
 	renewWg.Add(1)
 	go func() {

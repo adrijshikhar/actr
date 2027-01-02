@@ -30,7 +30,7 @@ type (
 // BrokerClient defines the interface required by the runner daemon for broker communication.
 type BrokerClient interface {
 	CreateSession(ctx context.Context, agentName string, agentID int64, poolID int64) error
-	GetMessage(ctx context.Context, runnerVersion, os, arch string) (*protocol.BrokerMessage, error)
+	GetMessage(ctx context.Context, status protocol.RunnerStatus, runnerVersion, os, arch string) (*protocol.BrokerMessage, error)
 	AcknowledgeMessage(ctx context.Context, runnerRequestID string) error
 	DeleteSession(ctx context.Context) error
 }

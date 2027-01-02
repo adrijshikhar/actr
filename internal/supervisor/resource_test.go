@@ -313,7 +313,6 @@ func TestResourceManager_MaintenanceGate_BlocksAcquireAndReserveUntilReleased(t 
 
 	acqDone := make(chan Permit, 1)
 	resDone := make(chan Reservation, 1)
-	waitDone := make(chan error, 1)
 
 	go func() {
 		p, err := rm.Acquire(context.Background())
@@ -327,18 +326,16 @@ func TestResourceManager_MaintenanceGate_BlocksAcquireAndReserveUntilReleased(t 
 			resDone <- rv
 		}
 	}()
-	go func() {
-		waitDone <- rm.WaitAvailable(context.Background())
-	}()
+	require.False(t, rm.HasCapacity())
+	_, ok := rm.TryAcquire()
+	require.False(t, ok)
 
-	// All three must remain blocked while maintenance is held.
+	// Both must remain blocked while maintenance is held.
 	select {
 	case <-acqDone:
 		t.Fatal("Acquire succeeded while maintenance gate held")
 	case <-resDone:
 		t.Fatal("Reserve succeeded while maintenance gate held")
-	case err := <-waitDone:
-		t.Fatalf("WaitAvailable returned while maintenance gate held: %v", err)
 	case <-time.After(40 * time.Millisecond):
 	}
 
@@ -356,13 +353,46 @@ func TestResourceManager_MaintenanceGate_BlocksAcquireAndReserveUntilReleased(t 
 	case <-time.After(2 * time.Second):
 		t.Fatal("Reserve did not unblock after maintenance release")
 	}
-	select {
-	case err := <-waitDone:
-		require.NoError(t, err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("WaitAvailable did not unblock after maintenance release")
-	}
 
 	p.Release()
 	rv.Release()
+}
+
+func TestResourceManager_TryAcquireAndChanged(t *testing.T) {
+	rm, err := NewResourceManager(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+
+	ch := rm.Changed()
+	p, ok := rm.TryAcquire()
+	if !ok || !closed(ch) || rm.HasCapacity() {
+		t.Fatalf("first acquire: ok=%v changed=%v capacity=%v", ok, closed(ch), rm.HasCapacity())
+	}
+	ch = rm.Changed()
+	if _, ok := rm.TryAcquire(); ok || closed(ch) {
+		t.Fatalf("full: ok=%v changed=%v", ok, closed(ch))
+	}
+	p.Release()
+	if !closed(ch) || !rm.HasCapacity() {
+		t.Fatalf("release: changed=%v capacity=%v", closed(ch), rm.HasCapacity())
+	}
+	for name, change := range map[string]func(){
+		"resize": func() { _ = rm.Resize(2) },
+		"notify": rm.NotifyChanged,
+	} {
+		ch = rm.Changed()
+		change()
+		if !closed(ch) {
+			t.Fatalf("%s did not close Changed", name)
+		}
+	}
 }

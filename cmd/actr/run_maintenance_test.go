@@ -33,7 +33,11 @@ type oneJobBroker struct {
 	onPoll func(poll int)
 }
 
-func (b *oneJobBroker) GetMessage(ctx context.Context, _, _, _ string) (*protocol.BrokerMessage, error) {
+func (b *oneJobBroker) GetMessage(ctx context.Context, status protocol.RunnerStatus, _, _, _ string) (*protocol.BrokerMessage, error) {
+	if status == protocol.StatusBusy { // like GitHub, no job for a busy runner
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	b.polls++
 	b.onPoll(b.polls)
 	if b.polls == 1 {

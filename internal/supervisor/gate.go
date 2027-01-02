@@ -33,8 +33,20 @@ func (g *Gate) Release() {
 	g.signalLocked()
 }
 
+// Held reports whether a hold is in force.
+func (g *Gate) Held() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return time.Until(g.until) > 0
+}
+
 // Wait blocks while a hold is in force.
 func (g *Gate) Wait(ctx context.Context) error {
+	return g.WaitOr(ctx, nil)
+}
+
+// WaitOr is Wait that also returns when wake closes.
+func (g *Gate) WaitOr(ctx context.Context, wake <-chan struct{}) error {
 	for {
 		g.mu.Lock()
 		left := time.Until(g.until)
@@ -53,6 +65,9 @@ func (g *Gate) Wait(ctx context.Context) error {
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
+		case <-wake:
+			timer.Stop()
+			return nil
 		case <-changed:
 		case <-timer.C:
 		}
@@ -62,9 +77,15 @@ func (g *Gate) Wait(ctx context.Context) error {
 
 // TryEnter counts a poll, unless a hold is in force. Asking and counting are one step.
 func (g *Gate) TryEnter() bool {
+	return g.TryEnterWhile(nil)
+}
+
+// TryEnterWhile counts a poll. A hold refuses it, unless running reports a job of the caller:
+// that job must still get its cancel. The caller lowers that number before it calls Finish.
+func (g *Gate) TryEnterWhile(running func() bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if time.Until(g.until) > 0 {
+	if time.Until(g.until) > 0 && (running == nil || !running()) {
 		return false
 	}
 	g.polling++

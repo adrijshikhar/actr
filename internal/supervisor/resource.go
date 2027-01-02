@@ -105,27 +105,46 @@ func (r *ResourceManager) Reserve(ctx context.Context) (Reservation, error) {
 	return &reservation{rm: r}, nil
 }
 
-// WaitAvailable blocks until there is unallocated execution capacity without claiming a slot.
-func (r *ResourceManager) WaitAvailable(ctx context.Context) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		r.mu.Lock()
-		if !r.maintaining && r.activeJobs+r.reservedJobs < r.maxJobs {
-			r.mu.Unlock()
-			return nil
-		}
-		ch := r.waitCh
-		r.mu.Unlock()
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ch:
-		}
+// TryAcquire takes an execution slot if one is free. It never blocks.
+func (r *ResourceManager) TryAcquire() (Permit, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.hasCapacityLocked() {
+		return nil, false
 	}
+	r.activeJobs++
+	r.signalLocked()
+	return &permit{rm: r}, true
+}
+
+// HasCapacity reports whether a slot is free.
+func (r *ResourceManager) HasCapacity() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hasCapacityLocked()
+}
+
+// Changed returns a channel that closes at the next acquire, release or resize.
+func (r *ResourceManager) Changed() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.waitCh
+}
+
+// NotifyChanged closes that channel, for slots that are kept elsewhere.
+func (r *ResourceManager) NotifyChanged() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.signalLocked()
+}
+
+func (r *ResourceManager) hasCapacityLocked() bool {
+	return !r.maintaining && r.activeJobs+r.reservedJobs < r.maxJobs
+}
+
+func (r *ResourceManager) signalLocked() {
+	close(r.waitCh)
+	r.waitCh = make(chan struct{})
 }
 
 func (r *ResourceManager) waitAndClaim(ctx context.Context, asReservation bool) error {
@@ -135,12 +154,13 @@ func (r *ResourceManager) waitAndClaim(ctx context.Context, asReservation bool) 
 		}
 
 		r.mu.Lock()
-		if !r.maintaining && r.activeJobs+r.reservedJobs < r.maxJobs {
+		if r.hasCapacityLocked() {
 			if asReservation {
 				r.reservedJobs++
 			} else {
 				r.activeJobs++
 			}
+			r.signalLocked()
 			r.mu.Unlock()
 			return nil
 		}
@@ -169,8 +189,7 @@ func (r *ResourceManager) releaseActive() {
 	if r.activeJobs > 0 {
 		r.activeJobs--
 	}
-	close(r.waitCh)
-	r.waitCh = make(chan struct{})
+	r.signalLocked()
 	r.mu.Unlock()
 
 	// Broadcast slot availability without blocking
@@ -185,8 +204,7 @@ func (r *ResourceManager) releaseReservation() {
 	if r.reservedJobs > 0 {
 		r.reservedJobs--
 	}
-	close(r.waitCh)
-	r.waitCh = make(chan struct{})
+	r.signalLocked()
 	r.mu.Unlock()
 
 	select {
@@ -221,8 +239,7 @@ func (r *ResourceManager) Resize(newMax int) error {
 	}
 	r.mu.Lock()
 	r.maxJobs = newMax
-	close(r.waitCh)
-	r.waitCh = make(chan struct{})
+	r.signalLocked()
 	r.mu.Unlock()
 
 	select {
@@ -234,7 +251,7 @@ func (r *ResourceManager) Resize(newMax int) error {
 
 // BeginMaintenance acquires an exclusive maintenance gate on ResourceManager.
 // It returns ErrMaintenanceBusy if active or reserved jobs exist, or ErrMaintenanceActive
-// if maintenance is already held. While held, WaitAvailable, Reserve, and Acquire block
+// if maintenance is already held. While held, Reserve and Acquire block
 // until the returned release function is called.
 func (r *ResourceManager) BeginMaintenance() (func(), error) {
 	r.mu.Lock()
@@ -274,8 +291,7 @@ func (r *ResourceManager) InMaintenance() bool {
 func (r *ResourceManager) endMaintenance() {
 	r.mu.Lock()
 	r.maintaining = false
-	close(r.waitCh)
-	r.waitCh = make(chan struct{})
+	r.signalLocked()
 	r.mu.Unlock()
 
 	select {

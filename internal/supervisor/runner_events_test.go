@@ -38,7 +38,7 @@ type offlineBroker struct {
 	mockBrokerClient
 }
 
-func (*offlineBroker) GetMessage(context.Context, string, string, string) (*protocol.BrokerMessage, error) {
+func (*offlineBroker) GetMessage(context.Context, protocol.RunnerStatus, string, string, string) (*protocol.BrokerMessage, error) {
 	return nil, errors.New("no active session")
 }
 

@@ -456,7 +456,10 @@ type drainCheckBroker struct{}
 func (b *drainCheckBroker) CreateSession(context.Context, string, int64, int64) error { return nil }
 func (b *drainCheckBroker) AcknowledgeMessage(context.Context, string) error          { return nil }
 func (b *drainCheckBroker) DeleteSession(context.Context) error                       { return nil }
-func (b *drainCheckBroker) GetMessage(ctx context.Context, _, _, _ string) (*protocol.BrokerMessage, error) {
+func (b *drainCheckBroker) GetMessage(ctx context.Context, status protocol.RunnerStatus, _, _, _ string) (*protocol.BrokerMessage, error) {
+	if status == protocol.StatusBusy { // like GitHub, no job for a busy runner
+		<-ctx.Done()
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()

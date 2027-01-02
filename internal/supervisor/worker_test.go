@@ -11,6 +11,8 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type mockBrokerClient struct {
@@ -19,6 +21,21 @@ type mockBrokerClient struct {
 	delFn    func(ctx context.Context) error
 	createFn func(ctx context.Context, agentName string, agentID int64, poolID int64) error
 	token    string
+
+	busyQueue chan *protocol.BrokerMessage // what GitHub sends to a Busy runner
+
+	mu       sync.Mutex
+	statuses []protocol.RunnerStatus // one per poll
+}
+
+// polls returns how many polls started and the status of the last one.
+func (m *mockBrokerClient) polls() (int, protocol.RunnerStatus) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.statuses) == 0 {
+		return 0, ""
+	}
+	return len(m.statuses), m.statuses[len(m.statuses)-1]
 }
 
 func (m *mockBrokerClient) CreateSession(ctx context.Context, agentName string, agentID int64, poolID int64) error {
@@ -32,11 +49,18 @@ func (m *mockBrokerClient) Token() string {
 	return m.token
 }
 
-func (m *mockBrokerClient) GetMessage(ctx context.Context, v, os, arch string) (*protocol.BrokerMessage, error) {
+func (m *mockBrokerClient) GetMessage(ctx context.Context, status protocol.RunnerStatus, v, os, arch string) (*protocol.BrokerMessage, error) {
+	m.mu.Lock()
+	m.statuses = append(m.statuses, status)
+	m.mu.Unlock()
+	queue := m.msgQueue
+	if status == protocol.StatusBusy {
+		queue = m.busyQueue
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case msg, ok := <-m.msgQueue:
+	case msg, ok := <-queue:
 		if !ok {
 			return nil, context.Canceled
 		}
@@ -705,4 +729,275 @@ func TestRepoWorker_DispatchJob_AckFailureSkipsAcquire(t *testing.T) {
 	if acquireCalled {
 		t.Fatal("AcquireJob must not run when AcknowledgeMessage fails")
 	}
+}
+
+// jobsFake runs one job per message and keeps each running until the test finishes it.
+type jobsFake struct {
+	mockRunServiceClient
+	mu        sync.Mutex
+	finish    map[string]chan struct{}
+	started   chan string
+	ctxs      map[string]context.Context
+	completed map[string]string // job ID -> conclusion
+}
+
+func newJobsFake() *jobsFake {
+	f := &jobsFake{
+		finish:    map[string]chan struct{}{},
+		started:   make(chan string, 8),
+		ctxs:      map[string]context.Context{},
+		completed: map[string]string{},
+	}
+	f.acquireFn = func(_ context.Context, _, ref, _, _ string) (*protocol.JobSpecification, error) {
+		return &protocol.JobSpecification{PlanID: "plan-" + ref, JobID: ref}, nil
+	}
+	f.completeFn = func(_ context.Context, _, _ string, req *protocol.CompleteJobRequest) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.completed[req.JobID] = req.Conclusion
+		return nil
+	}
+	return f
+}
+
+func (f *jobsFake) end(id string) chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.finish[id] == nil {
+		f.finish[id] = make(chan struct{})
+	}
+	return f.finish[id]
+}
+
+func (f *jobsFake) conclusion(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.completed[id]
+}
+
+func (f *jobsFake) ExecuteJob(ctx context.Context, job *protocol.JobSpecification, _, _ string) (*protocol.CompleteJobRequest, error) {
+	f.mu.Lock()
+	f.ctxs[job.JobID] = ctx
+	f.mu.Unlock()
+	f.started <- job.JobID
+	select {
+	case <-f.end(job.JobID):
+		return &protocol.CompleteJobRequest{JobID: job.JobID, Conclusion: "success"}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (f *jobsFake) waitStarted(t *testing.T, id string) {
+	t.Helper()
+	select {
+	case got := <-f.started:
+		require.Equal(t, id, got)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("job %s did not start", id)
+	}
+}
+
+func jobMessage(ref string) *protocol.BrokerMessage {
+	return &protocol.BrokerMessage{MessageID: 1, MessageType: "RunnerJobRequest", Body: `{"runner_request_id":"` + ref + `"}`}
+}
+
+// startWorker starts a worker that takes up to repoMax jobs, and stops it when the test ends.
+func startWorker(t *testing.T, resMgr *ResourceManager, repoMax int, jobs *jobsFake) (*RepoWorker, *mockBrokerClient) {
+	t.Helper()
+	broker := &mockBrokerClient{
+		msgQueue:  make(chan *protocol.BrokerMessage, 8),
+		busyQueue: make(chan *protocol.BrokerMessage, 8),
+	}
+	w := &RepoWorker{
+		repoAlias:        "repo",
+		resMgr:           resMgr,
+		brokerClient:     broker,
+		runServiceClient: jobs,
+		coordinator:      jobs,
+		repoSem:          make(chan struct{}, repoMax),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, w.Start(ctx, context.Background()))
+	t.Cleanup(func() {
+		cancel()
+		stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		assert.NoError(t, w.Stop(stopCtx))
+	})
+	return w, broker
+}
+
+func waitStatus(t *testing.T, b *mockBrokerClient, want protocol.RunnerStatus) {
+	t.Helper()
+	require.Eventually(t, func() bool { _, s := b.polls(); return s == want }, 5*time.Second, time.Millisecond, "poll with %s", want)
+}
+
+func newTestResources(t *testing.T, max int) *ResourceManager {
+	t.Helper()
+	resMgr, err := NewResourceManager(max)
+	require.NoError(t, err)
+	return resMgr
+}
+
+func gateCounts(resMgr *ResourceManager) []int {
+	active, polling := resMgr.gate.Hold(time.Minute)
+	return []int{active, polling}
+}
+
+func TestRepoWorker_PollsBusyDuringJob(t *testing.T) {
+	jobs := newJobsFake()
+	_, broker := startWorker(t, newTestResources(t, 1), 1, jobs)
+
+	broker.msgQueue <- jobMessage("job-1")
+	jobs.waitStarted(t, "job-1")
+	waitStatus(t, broker, protocol.StatusBusy)
+
+	close(jobs.end("job-1"))
+	waitStatus(t, broker, protocol.StatusOnline)
+}
+
+func TestRepoWorker_OtherRepoUsesLastSlot(t *testing.T) {
+	resMgr := newTestResources(t, 1)
+	jobs := newJobsFake()
+	_, busy := startWorker(t, resMgr, 1, jobs)
+	_, idle := startWorker(t, resMgr, 1, jobs)
+	waitStatus(t, idle, protocol.StatusOnline)
+
+	busy.msgQueue <- jobMessage("job-1")
+	jobs.waitStarted(t, "job-1")
+	waitStatus(t, idle, protocol.StatusBusy)
+
+	close(jobs.end("job-1"))
+	waitStatus(t, idle, protocol.StatusOnline)
+}
+
+func TestRepoWorker_JobDespiteBusyWaitsForSlot(t *testing.T) {
+	resMgr := newTestResources(t, 1)
+	jobs := newJobsFake()
+	_, broker := startWorker(t, resMgr, 1, jobs)
+
+	broker.msgQueue <- jobMessage("job-1")
+	jobs.waitStarted(t, "job-1")
+	waitStatus(t, broker, protocol.StatusBusy)
+	before, _ := broker.polls()
+	broker.busyQueue <- jobMessage("job-2")
+	require.Eventually(t, func() bool { n, _ := broker.polls(); return n > before }, 5*time.Second, time.Millisecond, "polls on while a job waits")
+	require.Eventually(t, func() bool { return assert.ObjectsAreEqual([]int{2, 1}, gateCounts(resMgr)) }, 5*time.Second, time.Millisecond, "the waiting job counts as active")
+	assert.Empty(t, jobs.started)
+	resMgr.gate.Release()
+
+	// GitHub may repeat a message that is not acknowledged yet; it is still one job.
+	before, _ = broker.polls()
+	broker.busyQueue <- jobMessage("job-2")
+	require.Eventually(t, func() bool { n, _ := broker.polls(); return n > before }, 5*time.Second, time.Millisecond)
+	assert.Equal(t, []int{2, 1}, gateCounts(resMgr))
+	resMgr.gate.Release()
+
+	close(jobs.end("job-1"))
+	jobs.waitStarted(t, "job-2")
+	close(jobs.end("job-2"))
+}
+
+// Hold rule 2: under a hold only a worker with a running job polls, and always with Busy.
+func TestRepoWorker_HoldPollsBusyOnlyWithOwnJob(t *testing.T) {
+	resMgr := newTestResources(t, 3)
+	jobs := newJobsFake()
+	_, working := startWorker(t, resMgr, 2, jobs)
+	_, idle := startWorker(t, resMgr, 1, jobs)
+
+	working.msgQueue <- jobMessage("job-1")
+	jobs.waitStarted(t, "job-1")
+	require.Eventually(t, func() bool { n, _ := working.polls(); return n == 2 }, 5*time.Second, time.Millisecond)
+	waitStatus(t, idle, protocol.StatusOnline)
+	idlePolls, _ := idle.polls()
+
+	resMgr.gate.Hold(time.Minute)
+	resMgr.NotifyChanged() // wakes both; a slot is still free
+
+	waitStatus(t, working, protocol.StatusBusy)
+	require.Eventually(t, func() bool { return assert.ObjectsAreEqual([]int{1, 1}, gateCounts(resMgr)) }, 5*time.Second, time.Millisecond, "one job, one poll")
+	time.Sleep(20 * time.Millisecond)
+	n, _ := idle.polls()
+	assert.Equal(t, idlePolls, n, "no poll without a running job")
+
+	close(jobs.end("job-1"))
+	resMgr.gate.Release()
+}
+
+// Hold rule 3: a hold does not end an open poll.
+func TestRepoWorker_HoldKeepsOpenPoll(t *testing.T) {
+	resMgr := newTestResources(t, 1)
+	_, broker := startWorker(t, resMgr, 1, newJobsFake())
+	waitStatus(t, broker, protocol.StatusOnline)
+
+	resMgr.gate.Hold(time.Minute)
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, []int{0, 1}, gateCounts(resMgr))
+	n, _ := broker.polls()
+	assert.Equal(t, 1, n)
+	resMgr.gate.Release()
+}
+
+// Hold rule 4: the end of the last job ends the Busy poll, and no new one starts.
+func TestRepoWorker_HoldEndsBusyPollAfterLastJob(t *testing.T) {
+	resMgr := newTestResources(t, 1)
+	jobs := newJobsFake()
+	_, broker := startWorker(t, resMgr, 1, jobs)
+
+	broker.msgQueue <- jobMessage("job-1")
+	jobs.waitStarted(t, "job-1")
+	waitStatus(t, broker, protocol.StatusBusy)
+	assert.Equal(t, []int{1, 1}, gateCounts(resMgr))
+	before, _ := broker.polls()
+
+	close(jobs.end("job-1"))
+	require.Eventually(t, func() bool { return assert.ObjectsAreEqual([]int{0, 0}, gateCounts(resMgr)) }, 5*time.Second, time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	n, _ := broker.polls()
+	assert.Equal(t, before, n)
+
+	resMgr.gate.Release()
+	waitStatus(t, broker, protocol.StatusOnline)
+}
+
+func cancelMessage(jobID string) *protocol.BrokerMessage {
+	return &protocol.BrokerMessage{MessageID: 9, MessageType: "JobCancellation", Body: `{"jobId":"` + jobID + `","timeout":"00:05:00"}`}
+}
+
+func (f *jobsFake) jobErr(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ctxs[id].Err()
+}
+
+func waitConclusion(t *testing.T, jobs *jobsFake, id, want string) {
+	t.Helper()
+	require.Eventually(t, func() bool { return jobs.conclusion(id) == want }, 5*time.Second, time.Millisecond, "%s completes with %s", id, want)
+}
+
+func TestRepoWorker_CancelStopsOnlyItsJob(t *testing.T) {
+	jobs := newJobsFake()
+	_, broker := startWorker(t, newTestResources(t, 2), 2, jobs)
+	broker.msgQueue <- jobMessage("job-1")
+	jobs.waitStarted(t, "job-1")
+	broker.msgQueue <- jobMessage("job-2")
+	jobs.waitStarted(t, "job-2")
+
+	broker.busyQueue <- cancelMessage("job-1")
+	waitConclusion(t, jobs, "job-1", "cancelled") // also: the fake returns no result, as a cancelled executor may
+	assert.NoError(t, jobs.jobErr("job-2"))
+
+	close(jobs.end("job-2"))
+	waitConclusion(t, jobs, "job-2", "success")
+}
+
+func TestRepoWorker_CancelForUnknownJobIsIgnored(t *testing.T) {
+	jobs := newJobsFake()
+	_, broker := startWorker(t, newTestResources(t, 1), 1, jobs)
+	broker.msgQueue <- cancelMessage("someone-else")
+	broker.msgQueue <- jobMessage("job-1")
+	jobs.waitStarted(t, "job-1")
+	close(jobs.end("job-1"))
+	waitConclusion(t, jobs, "job-1", "success")
 }
