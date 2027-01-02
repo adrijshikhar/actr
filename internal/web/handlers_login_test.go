@@ -33,7 +33,7 @@ func logIn(t *testing.T, srv *Server, key string) (map[string]string, *http.Cook
 func TestLoginSessionAndLogout(t *testing.T) {
 	srv := authServer(t, ServerConfig{PublicURL: "https://a.example"})
 	proof, cookie := logIn(t, srv, newKey(t, srv, "boss", webauth.Admin))
-	assert.Equal(t, "actr_session_0", cookie.Name)
+	assert.Equal(t, "actr_session_443", cookie.Name)
 
 	status := func(header map[string]string, cookie *http.Cookie) int {
 		return serve(t, srv, call{method: "GET", target: "/api/status", header: header, cookie: cookie}).Code

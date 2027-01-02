@@ -168,6 +168,12 @@ func LoadWebYAMLConfig(dir string) (WebYAMLConfig, error) {
 		if err := yaml.Unmarshal(data, &raw); err != nil {
 			return WebYAMLConfig{}, fmt.Errorf("parse %s: %w", path, err)
 		}
+		// The port is checked where it is used, because --port can replace it.
+		checked := raw.Global.Web
+		checked.Port = nil
+		if err := checked.Validate(); err != nil {
+			return WebYAMLConfig{}, fmt.Errorf("validate %s: global.web: %w", path, err)
+		}
 		return raw.Global.Web, nil
 	}
 	return WebYAMLConfig{}, nil

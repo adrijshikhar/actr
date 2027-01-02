@@ -252,8 +252,11 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 	if cfg.Version != "1" {
 		return nil, fmt.Errorf("invalid supervisor config version %q; expected \"1\"", cfg.Version)
 	}
-	if err := cfg.Global.Web.Validate(); err != nil {
-		return nil, err
+	// web.yaml replaces global.web, so an old value there must not stop the runner.
+	if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), WebConfigFile)); errors.Is(err, os.ErrNotExist) {
+		if err := cfg.Global.Web.Validate(); err != nil {
+			return nil, fmt.Errorf("validate %s: global.web: %w", configPath, err)
+		}
 	}
 	if cfg.Global.MaxConcurrentJobs <= 0 {
 		cfg.Global.MaxConcurrentJobs = 2
