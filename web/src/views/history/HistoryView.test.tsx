@@ -240,6 +240,32 @@ describe('HistoryView AppContext integration', () => {
   });
 });
 
+function ExpiryHarness() {
+  const { status, isUnauthorized } = useAppContext();
+  if (isUnauthorized) return <p>signed out</p>;
+  return status ? <HistoryView onSelectRun={vi.fn()} /> : null;
+}
+
+describe('HistoryView on an expired session', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it.each([['desktop', 1024], ['phone', 390]])('asks for the global data again at once (%s)', async (_name, width) => {
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: width < 768 && query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} }));
+    let expired = false;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.startsWith('/api/runs?limit=75')) expired = true; // the first request of the history itself
+      if (expired) return jsonRes({ error: 'unauthorized' }, 401);
+      if (url.startsWith('/api/status')) return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 0, total_runners: 0 });
+      if (url.startsWith('/api/runners')) return jsonRes([]);
+      if (url.startsWith('/api/runs')) return jsonRes(makeSlice(0, 25, 0));
+      return jsonRes({});
+    }));
+    render(<AppProvider><TooltipProvider><ExpiryHarness /></TooltipProvider></AppProvider>);
+    expect(await screen.findByText('signed out')).toBeInTheDocument();
+  });
+});
+
 describe('HistoryView repairs', () => {
   it('offers Cancelled after Failed', () => {
     vi.stubGlobal('fetch', vi.fn(() => jsonRes(makeSlice(0, 75, 1))));

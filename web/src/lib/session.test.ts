@@ -123,6 +123,45 @@ describe('session management', () => {
     expect(isLoggedIn()).toBe(false);
   });
 
+  it('gives up on a stalled one-time code after 5 seconds', async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    vi.stubGlobal('history', { state: null, replaceState: vi.fn() });
+    vi.stubGlobal('location', { pathname: '/', search: '', hash: '#login=slow', reload });
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Timed out', 'TimeoutError')));
+    })));
+
+    const done = finishLoginFromAddress();
+    expect(timeout).toHaveBeenCalledWith(5000);
+    limit.abort();
+
+    await expect(done).resolves.toBeUndefined();
+  });
+
+  it('logs in one tab at a time when the browser has locks', async () => {
+    let queue: Promise<unknown> = Promise.resolve();
+    const lock = vi.fn((_name: string, _options: unknown, run: () => Promise<unknown>) => (queue = queue.then(run)));
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: lock } });
+    const answers: ((res: Response) => void)[] = [];
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const first = logIn('one');
+      const second = logIn('two');
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      answers[0](await jsonRes({ proof: 'p-1' }));
+      await first;
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      answers[1](await jsonRes({ proof: 'p-2' }));
+      await second;
+      expect(localStorage.getItem('actr.session')).toBe('p-2');
+    } finally {
+      delete (navigator as { locks?: unknown }).locks;
+    }
+  });
+
   it('keeps the proof in memory when localStorage throws', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked');

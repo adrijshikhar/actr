@@ -24,14 +24,19 @@ export function isLoggedIn(): boolean {
   return Boolean(readProof());
 }
 
-async function exchange(body: { key: string } | { code: string }): Promise<void> {
-  const { proof } = await request<{ proof: string }>('/api/login', { method: 'POST', body: JSON.stringify(body) });
-  try {
-    localStorage.setItem(SESSION_STORAGE_KEY, proof);
-    memoryProof = null;
-  } catch {
-    memoryProof = proof;
-  }
+async function exchange(body: { key: string } | { code: string }, signal?: AbortSignal): Promise<void> {
+  const run = async () => {
+    const { proof } = await request<{ proof: string }>('/api/login', { method: 'POST', body: JSON.stringify(body), signal });
+    try {
+      localStorage.setItem(SESSION_STORAGE_KEY, proof);
+      memoryProof = null;
+    } catch {
+      memoryProof = proof;
+    }
+  };
+  // One tab at a time, so that the cookie and the proof come from the same login. Plain http has no locks.
+  if (navigator.locks) await navigator.locks.request('actr.login', { signal }, run);
+  else await run();
 }
 
 export function logIn(key: string): Promise<void> {
@@ -59,7 +64,7 @@ export async function finishLoginFromAddress(): Promise<void> {
   if (!code) return;
   history.replaceState(history.state, '', window.location.pathname + window.location.search);
   try {
-    await exchange({ code });
+    await exchange({ code }, AbortSignal.timeout(5000));
   } catch {
     // The page then asks for a key.
   }
