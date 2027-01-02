@@ -3,10 +3,13 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/cache"
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/logger"
@@ -19,22 +22,26 @@ import (
 // Supervisor manages multi-tenant repository workers, global resource governance,
 // IPC monitor server lifecycle, and dynamic configuration hot-reloading.
 type Supervisor struct {
-	mu            sync.RWMutex
-	reloadMu      sync.Mutex
-	cfg           *config.SupervisorConfig
-	sockPath      string
-	resMgr        *ResourceManager
-	monServer     *monitor.Server
-	tracer        *telemetry.Manager
-	powerMgr      *power.Manager
-	runnerEvents  *runnerlog.Recorder
-	workers       map[string]*RepoWorker
-	pollingCtx    context.Context
-	pollingCancel context.CancelFunc
-	jobCtx        context.Context
-	drainWg       sync.WaitGroup
-	statusWg      sync.WaitGroup
-	running       bool
+	mu                sync.RWMutex
+	reloadMu          sync.Mutex
+	cfg               *config.SupervisorConfig
+	sockPath          string
+	resMgr            *ResourceManager
+	monServer         *monitor.Server
+	tracer            *telemetry.Manager
+	powerMgr          *power.Manager
+	runnerEvents      *runnerlog.Recorder
+	workers           map[string]*RepoWorker
+	pollingCtx        context.Context
+	pollingCancel     context.CancelFunc
+	jobCtx            context.Context
+	drainWg           sync.WaitGroup
+	statusWg          sync.WaitGroup
+	maintWg           sync.WaitGroup
+	maintRunning      atomic.Bool
+	idleMaintInterval time.Duration
+	pruneCacheFn      func(context.Context, cache.PruneOptions) (*cache.PruneReport, error)
+	running           bool
 }
 
 // NewSupervisor constructs a new multi-tenant Supervisor.
@@ -55,6 +62,7 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 
 	powerMgr := power.NewManager()
 
+	loadCache := cacheLoader(supervisorConfigBaseDir(cfg, sockPath))
 	workers := make(map[string]*RepoWorker, len(cfg.Repos))
 	for alias, repoCfg := range cfg.Repos {
 		w, err := NewRepoWorker(alias, repoCfg, resMgr, monServer)
@@ -65,17 +73,21 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 			_ = powerMgr.Close()
 			return nil, fmt.Errorf("create worker for %q: %w", alias, err)
 		}
-		w.WithPowerManager(powerMgr)
+		w.WithPowerManager(powerMgr).WithCacheConfig(loadCache)
 		workers[alias] = w
 	}
 
 	sup := &Supervisor{
-		cfg:       cfg,
-		sockPath:  sockPath,
-		resMgr:    resMgr,
-		monServer: monServer,
-		powerMgr:  powerMgr,
-		workers:   workers,
+		cfg:               cfg,
+		sockPath:          sockPath,
+		resMgr:            resMgr,
+		monServer:         monServer,
+		powerMgr:          powerMgr,
+		workers:           workers,
+		idleMaintInterval: MaintenanceInterval,
+	}
+	for _, w := range workers {
+		w.SetOnJobDone(sup.triggerIdleMaintenance)
 	}
 	sup.updateMonitorStatus()
 	return sup, nil
@@ -173,12 +185,22 @@ func (s *Supervisor) start(ctx context.Context, drainTimeout, windDownTimeout ti
 		defer s.statusWg.Done()
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+
+		maintInterval := s.idleMaintInterval
+		if maintInterval <= 0 {
+			maintInterval = MaintenanceInterval
+		}
+		maintTicker := time.NewTicker(maintInterval)
+		defer maintTicker.Stop()
+
 		for {
 			select {
 			case <-pollingCtx.Done():
 				return
 			case <-ticker.C:
 				s.updateMonitorStatus()
+			case <-maintTicker.C:
+				s.triggerIdleMaintenance()
 			}
 		}
 	}()
@@ -188,6 +210,7 @@ func (s *Supervisor) start(ctx context.Context, drainTimeout, windDownTimeout ti
 	s.shutdownWorkers(ctx, jobCancel, drainTimeout, windDownTimeout)
 
 	s.statusWg.Wait()
+	s.maintWg.Wait()
 
 	// 4. Stop monitor server
 	s.mu.RLock()
@@ -235,6 +258,8 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 		return fmt.Errorf("cannot reload supervisor while shutting down")
 	}
 
+	loadCache := cacheLoader(supervisorConfigBaseDir(newCfg, s.sockPath))
+
 	// Pre-instantiate workers for added or modified repositories to fail early before mutations
 	replacementWorkers := make(map[string]*RepoWorker)
 	for alias, repoCfg := range newCfg.Repos {
@@ -254,7 +279,9 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			if s.powerMgr != nil {
 				w.WithPowerManager(s.powerMgr)
 			}
+			w.WithCacheConfig(loadCache)
 			w.runnerEvents = s.runnerEvents
+			w.SetOnJobDone(s.triggerIdleMaintenance)
 			replacementWorkers[alias] = w
 		}
 	}
@@ -352,7 +379,6 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			}
 		}
 	}
-
 	s.cfg = newCfg
 	s.mu.Unlock()
 
@@ -409,4 +435,18 @@ func (s *Supervisor) updateMonitorStatus() {
 		GlobalActive:  globalActive,
 		RepoSlots:     slots,
 	})
+}
+
+func supervisorConfigBaseDir(cfg *config.SupervisorConfig, sockPath string) string {
+	if cfg != nil && cfg.ConfigDir != "" {
+		return cfg.ConfigDir
+	}
+	if sockPath != "" {
+		return filepath.Dir(sockPath)
+	}
+	return config.DefaultConfigDir()
+}
+
+func cacheLoader(baseDir string) func() (config.ResolvedCacheConfig, error) {
+	return func() (config.ResolvedCacheConfig, error) { return config.LoadCacheConfig(baseDir) }
 }

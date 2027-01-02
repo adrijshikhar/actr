@@ -199,6 +199,8 @@ global:
 
 When either limit is exceeded after a job finishes, `actr` deletes the oldest finished runs from `history.db`.
 
+Jobs can get their own Go, npm and pnpm caches with size and age limits (`cache:`, off by default): see [build caches](docs/wiki/build-caches.md).
+
 ### Crash Recovery
 
 If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in `running` status is automatically recovered and marked as `interrupted` upon the next daemon start.

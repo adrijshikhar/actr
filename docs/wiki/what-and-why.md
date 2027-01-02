@@ -68,18 +68,20 @@ The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, 
 | `.credentials` | `register` | OAuth client id, auth URL and ID token. Mode `0600`. |
 | `.credentials_rsaparams` | `register` | RSA key parameters. Signs the OAuth assertion. |
 | `.session` | broker client | Id of the current broker session. Lets a stale session be deleted after HTTP 409. |
-| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `vault`, `global.web` (only while there is no `web.yaml`). Multi-repo: a file with `version: "1"` and a non-empty `repos:` map. |
+| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `cache`, `vault`, `global.web` (only while there is no `web.yaml`). Multi-repo: a file with `version: "1"` and a non-empty `repos:` map. |
 | `web.yaml` | `actr web install`, or you | [Web settings](remote.md#webyaml). |
 | `auth.json`, `auth.lock` | `actr keys`, web dashboard | Fingerprints of access keys and logins, and the lock for changes. |
 | `repos/<alias>/` | `register --repo-alias` or multi-repo setup | Runner files for one repository. |
 | `daemon.lock` | `actr run` | Held while the daemon runs. A second daemon in the same folder refuses to start. |
 | `daemon.sock` | daemon | Socket for monitor and web. Removed when the monitor server stops. |
 | `daemon.log` | OS service definition | Standard output and error of the service. |
+| `daemon.log.1` | daemon | The old log, when `retention.max_daemon_log_mb` is set ([logs](logs.md)). |
 | `history.db` | daemon, monitor, web | Run history (SQLite). |
 | `vault.enc` | file vault | Encrypted secrets. Used on non-macOS systems by default. |
 | `vault.key` | file vault | Key file, used when `ACTR_VAULT_PASSPHRASE` is not set. Keep it private. |
 | `vault.migrate.lock` | vault factory | Short lock held while the vault key is migrated. |
 | `_work/` | daemon | Job work folder. Holds `_temp/<job>`, `_tool` (tool cache), `_actions/<owner>/<repo>/<version>` (downloaded actions), and one folder per job. |
+| `_cache/` | daemon | Own Go, npm and pnpm caches of the jobs, when switched on ([build caches](build-caches.md)). |
 | `web.pid`, `web.log` | `actr web` (background mode) | Process id and log of the background dashboard. |
 | `runs/` | old versions | JSON run files from older versions. `actr run` deletes them when it finds them. |
 

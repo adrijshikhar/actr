@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/action"
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/driver"
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/power"
@@ -51,6 +53,7 @@ type Coordinator struct {
 	repoURL           string
 	defaultRepo       string
 	repoAlias         string
+	cacheCfg          func() (config.ResolvedCacheConfig, error)
 	tracer            *telemetry.Manager
 	ownsDefaultTracer bool
 	actionResolver    action.Resolver
@@ -101,6 +104,14 @@ func (c *Coordinator) WithRepoAlias(alias string) *Coordinator {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.repoAlias = alias
+	return c
+}
+
+// WithCacheConfig sets where the host-driver cache isolation settings are read at each job start.
+func (c *Coordinator) WithCacheConfig(load func() (config.ResolvedCacheConfig, error)) *Coordinator {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cacheCfg = load
 	return c
 }
 
@@ -682,6 +693,8 @@ func (c *Coordinator) prepareJobWorkspace(
 		runnerName,
 		meta.workflowName,
 	)
+
+	c.applyIsolatedCaches(d, job, cumulativeEnv)
 
 	jobCtx := &driver.JobContext{
 		JobID:          meta.jobID,
@@ -2743,6 +2756,63 @@ func hydrateJobEnvironment(
 		workflowName = job.Variables["GITHUB_WORKFLOW"]
 	}
 	return cumulativeEnv, parsedContext, workflowName
+}
+
+// isolatedCacheVars names the variables that point a tool at the folder of one cache kind.
+var isolatedCacheVars = []struct {
+	kind  string
+	names []string
+}{
+	{config.CacheKindGoBuild, []string{"GOCACHE"}},
+	{config.CacheKindGoMod, []string{"GOMODCACHE"}},
+	{config.CacheKindNPM, []string{"npm_config_cache"}},
+	// shortcut: npm 11 and 12 print one warning about npm_config_store_dir; drop that name when pnpm 10 is no longer used
+	{config.CacheKindPNPM, []string{"npm_config_store_dir", "pnpm_config_store_dir"}},
+}
+
+func (c *Coordinator) applyIsolatedCaches(d driver.Driver, job *protocol.JobSpecification, env map[string]string) {
+	c.mu.RLock()
+	load := c.cacheCfg
+	c.mu.RUnlock()
+
+	if load == nil || d == nil || !strings.EqualFold(d.Name(), "host") {
+		return
+	}
+	if job != nil && job.Container != nil {
+		return
+	}
+	cacheCfg, err := load()
+	if err != nil {
+		logger.Warn("cache settings not readable, job runs without own caches", "error", err)
+		return
+	}
+	if !cacheCfg.Isolate {
+		return
+	}
+
+	for _, entry := range isolatedCacheVars {
+		if !cacheCfg.HasKind(entry.kind) || setsAnyVar(env, entry.names) {
+			continue
+		}
+		dir := cacheCfg.KindDir(entry.kind)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			logger.Warn("cache folder not created, job runs without it", "kind", entry.kind, "error", err)
+			continue
+		}
+		for _, name := range entry.names {
+			env[name] = dir
+		}
+	}
+}
+
+// setsAnyVar ignores case: npm and pnpm also read the upper case names.
+func setsAnyVar(env map[string]string, names []string) bool {
+	for key := range env {
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, key) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Coordinator) startLeaseRenewal(

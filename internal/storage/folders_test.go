@@ -50,8 +50,7 @@ func TestRefusedWorkFolders(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Join(folder, "_temp"), 0o755))
 			}
 			require.NoError(t, config.SaveRunnerConfig(e.config, &config.RunnerConfig{WorkFolder: folder}))
-			m := e.manager()
-			folders, err := m.workFolders()
+			folders, err := safeWorkFolders(e.config, e.home)
 			require.NoError(t, err)
 			assert.Empty(t, folders)
 		})
@@ -68,13 +67,12 @@ func TestSeveralRepositoriesAndConfigReadAgain(t *testing.T) {
 	for _, alias := range []string{"b", "c"} {
 		require.NoError(t, config.SaveRunnerConfig(filepath.Join(repos, alias), &config.RunnerConfig{WorkFolder: shared}))
 	}
-	m := e.manager()
-	folders, err := m.workFolders()
+	folders, err := safeWorkFolders(e.config, e.home)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{resolved(t, filepath.Join(repos, "a/_work")), resolved(t, shared)}, folders)
 
 	require.NoError(t, os.Remove(filepath.Join(e.config, "config.yaml")))
-	folders, err = m.workFolders()
+	folders, err = safeWorkFolders(e.config, e.home)
 	require.NoError(t, err)
 	assert.Equal(t, []string{resolved(t, e.work)}, folders)
 }
@@ -93,7 +91,7 @@ func TestUnreadableRunnerConfigIsNotCleaned(t *testing.T) {
 	write(t, filepath.Join(e.config, ".runner"), "{")
 	write(t, filepath.Join(e.work, done, "f"), "x")
 	m := e.manager()
-	folders, err := m.workFolders()
+	folders, err := safeWorkFolders(e.config, e.home)
 	require.NoError(t, err)
 	assert.Empty(t, folders)
 	cleanAll(t, m, web.StorageJobFolders)
@@ -124,4 +122,43 @@ func TestJobStartingBetweenSharedRenamesKeepsTheRest(t *testing.T) {
 			assert.FileExists(t, filepath.Join(e.work, "_tool/t"))
 		})
 	}
+}
+
+func TestStaleWorkDirsLeaveTheHomeFolderAlone(t *testing.T) {
+	home, configDir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	write(t, filepath.Join(home, "_temp/abc"), "mine")
+	write(t, filepath.Join(home, "notes-1a2b3c4d/f"), "mine")
+	require.NoError(t, config.SaveRunnerConfig(configDir, &config.RunnerConfig{WorkFolder: home}))
+
+	stale, err := ListStaleWorkDirs(configDir, nil)
+	require.NoError(t, err)
+	assert.Empty(t, stale)
+	count, bytes, err := CountStaleWorkDirs(configDir, nil)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	assert.Zero(t, bytes)
+}
+
+func TestStaleWorkDirsCountWhatIsListed(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configDir := t.TempDir()
+	write(t, filepath.Join(configDir, "_work", done, "f"), "x")
+	write(t, filepath.Join(configDir, "_work/_temp", doneID, "f"), "x")
+	write(t, filepath.Join(configDir, "_work/_temp/loose.txt"), "x")
+	write(t, filepath.Join(configDir, "_work/notes-1a2b3c4d/f"), "x") // no _temp folder proves it
+
+	stale, err := ListStaleWorkDirs(configDir, nil)
+	require.NoError(t, err)
+	require.Len(t, stale, 2)
+	count, bytes, err := CountStaleWorkDirs(configDir, nil)
+	require.NoError(t, err)
+	assert.Equal(t, len(stale), count)
+	assert.Equal(t, stale[0].Bytes+stale[1].Bytes, bytes)
+
+	t.Setenv("HOME", "")
+	_, err = ListStaleWorkDirs(configDir, nil)
+	assert.Error(t, err, "without a home folder nothing is safe")
+	_, _, err = CountStaleWorkDirs(configDir, nil)
+	assert.Error(t, err)
 }

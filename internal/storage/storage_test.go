@@ -331,3 +331,45 @@ func TestSizesDropAtOnceAfterCleanUp(t *testing.T) {
 	assert.Equal(t, web.StorageDaemonLog, left[1].item)
 	assert.Zero(t, left[1].bytes)
 }
+
+func TestOldDaemonLogBelongsToTheDaemonLog(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.log+".1", string(make([]byte, 64<<10)))
+	m := e.manager()
+	_, err := m.Status(t.Context())
+	require.NoError(t, err)
+	m.Wait()
+	status, err := m.Status(t.Context())
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, status.Items[3].Bytes, int64(64<<10))
+
+	result := cleanAll(t, m, web.StorageDaemonLog)
+	assert.GreaterOrEqual(t, result.FreedBytes, int64(64<<10))
+	assert.False(t, exists(e.log+".1"))
+	assert.FileExists(t, e.log)
+
+	// Also without a daemon.log.
+	write(t, e.log+".1", "old")
+	require.NoError(t, os.Remove(e.log))
+	cleanAll(t, m, web.StorageDaemonLog)
+	assert.False(t, exists(e.log+".1"))
+}
+
+func TestOldDaemonLogThatIsNoFileStays(t *testing.T) {
+	e := newEnv(t)
+	require.NoError(t, os.Symlink(filepath.Join(e.outside, "precious"), e.log+".1"))
+	result := cleanAll(t, e.manager(), web.StorageDaemonLog)
+	assert.Zero(t, result.Failed)
+	assert.True(t, exists(e.log+".1"))
+	assert.FileExists(t, filepath.Join(e.outside, "precious"))
+}
+
+// Without a daemon log there is no old one: ".1" in the current folder is someone else's.
+func TestNoDaemonLogPathDeletesNothing(t *testing.T) {
+	e := newEnv(t)
+	t.Chdir(t.TempDir())
+	write(t, ".1", "mine")
+	e.log = ""
+	cleanAll(t, e.manager(), web.StorageDaemonLog)
+	assert.FileExists(t, ".1")
+}

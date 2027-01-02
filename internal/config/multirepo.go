@@ -210,14 +210,16 @@ type GlobalConfig struct {
 	MaxConcurrentJobs int                 `json:"max_concurrent_jobs" yaml:"max_concurrent_jobs"`
 	DefaultDriver     string              `json:"default_driver" yaml:"default_driver"`
 	Retention         RetentionYAMLConfig `json:"retention" yaml:"retention"`
+	Cache             CacheYAMLConfig     `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Docker            DockerDriverConfig  `json:"docker,omitempty" yaml:"docker,omitempty"`
 	Web               WebYAMLConfig       `json:"web,omitempty" yaml:"web,omitempty"`
 }
 
 type SupervisorConfig struct {
-	Version string                `json:"version" yaml:"version"`
-	Global  GlobalConfig          `json:"global" yaml:"global"`
-	Repos   map[string]RepoConfig `json:"repos" yaml:"repos"`
+	Version   string                `json:"version" yaml:"version"`
+	Global    GlobalConfig          `json:"global" yaml:"global"`
+	Repos     map[string]RepoConfig `json:"repos" yaml:"repos"`
+	ConfigDir string                `json:"-" yaml:"-"`
 }
 
 // IsMultiRepoConfig inspects the YAML file at configPath and returns true if it
@@ -252,6 +254,9 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 	if cfg.Version != "1" {
 		return nil, fmt.Errorf("invalid supervisor config version %q; expected \"1\"", cfg.Version)
 	}
+	if err := cfg.Global.Retention.Validate(); err != nil {
+		return nil, fmt.Errorf("global retention: %w", err)
+	}
 	// web.yaml replaces global.web, so an old value there must not stop the runner.
 	if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), WebConfigFile)); errors.Is(err, os.ErrNotExist) {
 		if err := cfg.Global.Web.Validate(); err != nil {
@@ -269,6 +274,10 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 	absBaseDir, err := filepath.Abs(baseDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve config base dir: %w", err)
+	}
+	cfg.ConfigDir = absBaseDir
+	if err := cfg.Global.Cache.Validate(absBaseDir); err != nil {
+		return nil, fmt.Errorf("global cache: %w", err)
 	}
 	for alias, repo := range cfg.Repos {
 		if err := ValidateRepoAlias(alias); err != nil {
