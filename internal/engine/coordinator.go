@@ -1162,12 +1162,7 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 
 	// Defer post-hooks teardown (LIFO) so that action cleanups run even on step setup failure or cancel
 	defer func() {
-		if len(state.postHooks) > 0 && IsDaemonShutdown(ctx) {
-			// Skipped hooks must not leave the job green.
-			if conclusion == "success" {
-				conclusion = "cancelled"
-			}
-		} else if len(state.postHooks) > 0 {
+		if len(state.postHooks) > 0 && !IsDaemonShutdown(ctx) {
 			jobFailed := conclusion != "success"
 			if postErr := c.executePostHooks(ctx, meta.jobID, state.postHooks, stepLogger, jobMasker, jobFailed); postErr != nil && conclusion == "success" {
 				conclusion = "failure"
@@ -1175,6 +1170,10 @@ func (c *Coordinator) ExecuteJob(ctx context.Context, job *protocol.JobSpecifica
 					conclusion = "cancelled"
 				}
 			}
+		}
+		// A cancel during the hooks, or a shutdown that skipped them, must not leave the job green.
+		if len(state.postHooks) > 0 && conclusion == "success" && errors.Is(ctx.Err(), context.Canceled) {
+			conclusion = "cancelled"
 		}
 		if resp != nil {
 			resp.Conclusion = conclusion

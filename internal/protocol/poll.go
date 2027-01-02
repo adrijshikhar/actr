@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // RunnerStatus is what a poll tells GitHub about the runner.
@@ -17,6 +18,9 @@ const (
 	// StatusBusy keeps the runner online without asking for jobs.
 	StatusBusy RunnerStatus = "Busy"
 )
+
+// RepeatedMessagePause is the wait before the next poll when GitHub repeats a job request.
+const RepeatedMessagePause = time.Second
 
 // StatusFunc returns the current status and a channel that closes at the next possible change.
 // An empty status means that no poll is wanted.

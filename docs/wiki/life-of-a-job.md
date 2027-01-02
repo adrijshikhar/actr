@@ -52,7 +52,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 ## 5. Take the job
 
 - **What:** the message body is JSON with `runner_request_id`, `run_service_url` and `billing_owner_id` (`JobRequestReference`). If the message has an IV, `fetchMessage` decrypts the body with the session key first.
-- **Supervisor order:** the worker takes the repository's slot and a global permit at once, so that the next poll says `Busy`, then acknowledges. If a slot is not free, the job waits beside the poll loop, unacknowledged. A repeated message for it is ignored.
+- **Supervisor order:** the worker takes the repository's slot and a global permit at once, then acknowledges. The next poll says `Busy` if that was the last free slot. If a slot is not free, the job waits beside the poll loop, unacknowledged. A repeated message for it is ignored.
 - **Ack:** `POST <broker>/acknowledge?sessionId=…&status=Online` with `runnerRequestId`.
 - **Outside:** log "failed to ack message" (supervisor) or "failed to acknowledge message" (single runner).
 - **On failure:** supervisor: an ack error ends the dispatch; the job is not run; no completion is sent. Single runner: an ack error is logged and the job runs anyway. The only retry: on HTTP 401, `AcknowledgeMessage` refreshes the token and tries once more.
@@ -148,7 +148,8 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - Step output is never sent to GitHub.
 - The supervisor drops completion errors. Nothing retries a failed completion.
 - The supervisor does not log at info level when a job starts.
-- A single runner exits after a job that could not be prepared or reported ([step 13](#13-report-the-result)), and after a panic in a job. The OS service restarts it. Supervisor workers go on in both cases.
+- A single runner exits after a panic in a job. The OS service restarts it. Supervisor workers go on.
+- On the host, a step that leaves a background program running with its output still open fails 5 s after the script ends, also when the script succeeded. Send the program's output to a file: `server > server.log 2>&1 &`.
 - Only `node*` actions run. Container jobs cannot run actions, except the built-in `actions/checkout`.
 - Lease renewal runs every 50 seconds. No config key changes that.
 - What GitHub does with an unacknowledged message, or with a job whose runner died, is not in this repository.

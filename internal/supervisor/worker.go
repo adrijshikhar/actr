@@ -557,6 +557,12 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		w.resMgr.gate.Leave(!repeated)
 		if !repeated {
 			w.startJob(ctx, reqRef)
+			continue
+		}
+		select {
+		case <-pollingCtx.Done():
+			return
+		case <-time.After(protocol.RepeatedMessagePause):
 		}
 	}
 }

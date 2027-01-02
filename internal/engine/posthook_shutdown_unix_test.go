@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/adrijshikhar/actr/internal/driver"
 	"github.com/adrijshikhar/actr/internal/protocol"
@@ -59,5 +60,36 @@ func TestExecuteJob_ShutdownBeforePostHooksIsNotSuccess(t *testing.T) {
 	}}, "", "")
 	require.NoError(t, err)
 	assert.NoFileExists(t, marker, "post hooks are skipped at shutdown")
+	assert.Equal(t, "cancelled", resp.Conclusion)
+}
+
+// A cancel while the post hooks run must not end as success.
+func TestExecuteJob_CancelDuringPostHooksIsNotSuccess(t *testing.T) {
+	actionDir := t.TempDir()
+	started, goOn := filepath.Join(actionDir, "started"), filepath.Join(actionDir, "go-on")
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "action.yml"),
+		[]byte("name: a\nruns:\n  using: node20\n  main: main.js\n  post: post.js\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "main.js"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "post.js"),
+		[]byte("touch "+started+"\nwhile [ ! -e "+goOn+" ]; do sleep 0.01; done\n"), 0o600))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+			}
+			time.Sleep(time.Millisecond)
+		}
+		_ = os.WriteFile(goOn, nil, 0o600)
+	}()
+	coord := NewCoordinator(&mockDriver{}, nil, t.TempDir()).WithActionResolver(staticAction(actionDir)).WithNodeDetector(shellAsNode{})
+
+	resp, err := coord.ExecuteJob(ctx, &protocol.JobSpecification{JobID: "j", PlanID: "p", Steps: []protocol.JobStep{
+		{ID: "act", Reference: &protocol.StepReference{Name: "owner/action", Version: "v1"}},
+	}}, "", "")
+	require.NoError(t, err)
+	assert.FileExists(t, goOn)
 	assert.Equal(t, "cancelled", resp.Conclusion)
 }

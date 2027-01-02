@@ -889,8 +889,10 @@ func TestRepoWorker_JobDespiteBusyWaitsForSlot(t *testing.T) {
 
 	// GitHub may repeat a message that is not acknowledged yet; it is still one job.
 	before, _ = broker.polls()
+	repeatedAt := time.Now()
 	broker.busyQueue <- jobMessage("job-2")
 	require.Eventually(t, func() bool { n, _ := broker.polls(); return n > before }, 5*time.Second, time.Millisecond)
+	assert.Greater(t, time.Since(repeatedAt), protocol.RepeatedMessagePause/2, "a repeated message must not lead to polls without a pause")
 	assert.Equal(t, []int{2, 1}, gateCounts(resMgr))
 	resMgr.gate.Release()
 

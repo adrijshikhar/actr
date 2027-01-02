@@ -10,7 +10,7 @@ Checked against v0.5.0. Polling and cancel were checked against the code after i
 
 ## When actr polls, and with which status
 
-Two run modes exist. A `config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map means multi-repo mode. Otherwise, the runner is in single-runner mode. Both modes use `PollMessage` (`internal/protocol/poll.go`). When the free slots change, it ends the open poll and the loop starts a new one with the new status, as GitHub's own runner does.
+Two run modes exist. A `config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map means multi-repo mode. Otherwise, the runner is in single-runner mode. Both modes use `PollMessage` (`internal/protocol/poll.go`). When a change of the free slots changes the status, it ends the open poll and the loop starts a new one with the new status, as GitHub's own runner does.
 
 **Multi-repo mode** (`RepoWorker.runLoop` in `internal/supervisor/worker.go`). Each repo has its own worker and its own broker session. A slot is free when the repo is below its `max_concurrent_jobs` (default 1) and all repos together are below `global.max_concurrent_jobs` (default 2).
 
@@ -27,7 +27,7 @@ Two run modes exist. A `config.yaml` or `config.yml` with `version: "1"` and a n
 
 A hold does not end a poll that is already open.
 
-GitHub should send no job to a `Busy` runner. If one arrives anyway, it waits for a slot, and actr does not acknowledge it before it has one.
+GitHub should send no job to a `Busy` runner. If one arrives anyway, it waits for a slot, and actr does not acknowledge it before it has one. With `--once`, actr ignores it.
 
 ## How to tell a busy runner from a dead one
 

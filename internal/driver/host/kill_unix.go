@@ -12,7 +12,9 @@ func killProcessGroupOrPID(pid int) {
 	if pid <= 1 {
 		return
 	}
+	pgid, err := syscall.Getpgid(pid)
 	_ = platform.KillProcessGroup(pid)
-	// pid may not lead a group of its own.
-	_ = syscall.Kill(pid, syscall.SIGKILL)
+	if err == nil && pgid != pid { // it does not lead a group of its own
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
 }

@@ -173,6 +173,7 @@ func TestRun_CancelStopsJob(t *testing.T) {
 	stop, exit := startRunCommand(t, f)
 	f.queue <- loopJob("job-1")
 	f.waitStarted(t, "job-1")
+	f.waitStatus(t, protocol.StatusBusy)
 	f.busyQueue <- cancelLoopJob("job-1")
 	f.waitStatus(t, protocol.StatusOnline)
 	assert.Equal(t, []string{"complete job-1 cancelled"}, f.log())

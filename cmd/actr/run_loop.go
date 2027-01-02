@@ -249,6 +249,11 @@ func runJobLoop(ctx context.Context, deps runLoopDeps) error {
 			logger.Info("received job request message", "type", msg.MessageType, "id", msg.MessageID)
 			received[reqRef.RunnerRequestID] = true
 			queue = append(queue, reqRef)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(protocol.RepeatedMessagePause):
 		}
 	}
 }
