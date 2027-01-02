@@ -29,8 +29,8 @@ func newKeysCmd() *cobra.Command {
 	cmd.PersistentFlags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to configuration directory")
 	_ = cmd.MarkPersistentFlagDirname("config-dir")
 
-	open := func(cmd *cobra.Command) (*webauth.Store, error) {
-		return openKeyStore(resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir")))
+	open := func(cmd *cobra.Command) *webauth.Store {
+		return webauth.Open(resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir")))
 	}
 	cmd.AddCommand(
 		newKeysCreateCmd(open),
@@ -41,7 +41,7 @@ func newKeysCmd() *cobra.Command {
 	return cmd
 }
 
-type keyStoreOpener func(*cobra.Command) (*webauth.Store, error)
+type keyStoreOpener func(*cobra.Command) *webauth.Store
 
 func newKeysCreateCmd(open keyStoreOpener) *cobra.Command {
 	var role, expires string
@@ -60,11 +60,7 @@ func newKeysCreateCmd(open keyStoreOpener) *cobra.Command {
 					return err
 				}
 			}
-			store, err := open(cmd)
-			if err != nil {
-				return err
-			}
-			key, err := store.CreateKey(args[0], parsed, lifetime)
+			key, err := open(cmd).CreateKey(args[0], parsed, lifetime)
 			if err != nil {
 				return err
 			}
@@ -92,11 +88,7 @@ func newKeysListCmd(open keyStoreOpener) *cobra.Command {
 		Short: "List the access keys",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := open(cmd)
-			if err != nil {
-				return err
-			}
-			keys, err := store.Keys()
+			keys, err := open(cmd).Keys()
 			if err != nil {
 				return err
 			}
@@ -187,15 +179,7 @@ func newKeysRevokeCmd(open keyStoreOpener) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dir, err := cmd.Flags().GetString("config-dir")
-			if err != nil {
-				return err
-			}
-			shellOnly, err := shellTokenOnly(resolveConfigDir(dir, cmd.Flags().Changed("config-dir")))
-			if err != nil {
-				return err
-			}
-			usable := func(k webauth.Key) bool { return k.Usable(time.Now()) && (!k.Setting || !shellOnly) }
+			usable := func(k webauth.Key) bool { return k.Usable(time.Now()) }
 			lastQuestion := fmt.Sprintf("%q is the last key that can log in. Revoke it?", target.Name)
 			question := fmt.Sprintf("Revoke access key %q?", target.Name)
 			last := usable(target) && !slices.ContainsFunc(keys, func(k webauth.Key) bool { return k.Name != target.Name && usable(k) })
@@ -210,7 +194,7 @@ func newKeysRevokeCmd(open keyStoreOpener) *cobra.Command {
 			}
 			if yes || last {
 				err = store.RevokeKey(target.Name)
-			} else if err = store.RevokeKeyKeepingOne(target.Name, !shellOnly); errors.Is(err, webauth.ErrLastKey) {
+			} else if err = store.RevokeKeyKeepingOne(target.Name); errors.Is(err, webauth.ErrLastKey) {
 				// Another command removed the other keys while the question waited.
 				if ok, err = confirmKeyChange(cmd, false, lastQuestion); err != nil || !ok {
 					return err
@@ -230,13 +214,7 @@ func newKeysRevokeCmd(open keyStoreOpener) *cobra.Command {
 
 // findKey fails before any question when the key cannot be changed.
 func findKey(cmd *cobra.Command, open keyStoreOpener, name string) (*webauth.Store, webauth.Key, []webauth.Key, error) {
-	if name == webauth.SettingName {
-		return nil, webauth.Key{}, nil, webauth.ErrSettingKey
-	}
-	store, err := open(cmd)
-	if err != nil {
-		return nil, webauth.Key{}, nil, err
-	}
+	store := open(cmd)
 	keys, err := store.Keys()
 	if err != nil {
 		return nil, webauth.Key{}, nil, err

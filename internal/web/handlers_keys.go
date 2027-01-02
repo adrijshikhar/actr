@@ -19,7 +19,6 @@ type keyEntry struct {
 	Created  *time.Time   `json:"created"`
 	Expires  *time.Time   `json:"expires"`
 	LastUsed *time.Time   `json:"last_used"`
-	Setting  bool         `json:"setting"`
 	Current  bool         `json:"current"`
 }
 
@@ -51,8 +50,6 @@ func writeKeyError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusNotFound, err.Error(), "no_such_key")
 	case errors.Is(err, webauth.ErrNameTaken):
 		writeCodedError(w, http.StatusConflict, err.Error(), "name_taken")
-	case errors.Is(err, webauth.ErrSettingKey):
-		writeCodedError(w, http.StatusConflict, err.Error(), "setting_key")
 	default:
 		logger.Error("web: access keys", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "access keys failed; see the server log")
@@ -76,7 +73,7 @@ func (s *Server) handleKeysList(w http.ResponseWriter, _ *http.Request, access w
 	entries := make([]keyEntry, 0, len(keys))
 	for _, k := range keys {
 		entries = append(entries, keyEntry{
-			Name: k.Name, Role: k.Role, Setting: k.Setting, Current: access.KeyName == k.Name,
+			Name: k.Name, Role: k.Role, Current: access.KeyName == k.Name,
 			Created: timeOrNull(k.Created), Expires: timeOrNull(k.Expires), LastUsed: timeOrNull(k.LastUsed),
 		})
 	}
@@ -125,7 +122,7 @@ func (s *Server) handleKeyRotate(w http.ResponseWriter, r *http.Request, _ webau
 
 func (s *Server) handleKeyRevoke(w http.ResponseWriter, r *http.Request, access webauth.Access) {
 	name := r.PathValue("name")
-	if name == access.KeyName && name != webauth.SettingName {
+	if name == access.KeyName {
 		writeCodedError(w, http.StatusConflict, "this is the key you are logged in with", "current_key")
 		return
 	}

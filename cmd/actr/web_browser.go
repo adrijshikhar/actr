@@ -10,7 +10,7 @@ func browserURL(cfgDir, serverURL string, remote bool) string {
 	if remote {
 		return serverURL
 	}
-	code, err := webauth.Open(cfgDir, "").NewLocalCode()
+	code, err := webauth.Open(cfgDir).NewLocalCode()
 	if err != nil {
 		logger.Debug("[web] no login code for the browser", "error", err)
 		return serverURL

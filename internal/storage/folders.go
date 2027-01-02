@@ -11,6 +11,16 @@ import (
 	"github.com/adrijshikhar/actr/internal/logger"
 )
 
+// RepoFolders returns the config dir of every configured repository, or [configDir] in single-repo mode.
+func RepoFolders(configDir string) ([]string, error) {
+	return repoFolders(configDir)
+}
+
+// WorkFolder resolves the work folder of one repository as the daemon does.
+func WorkFolder(repoDir string) (string, error) {
+	return workFolder(repoDir)
+}
+
 // repoFolders returns the config dir of every repository. The config is
 // read on each call: the page lives longer than a config.
 func repoFolders(configDir string) ([]string, error) {
@@ -50,13 +60,13 @@ func workFolder(repoDir string) (string, error) {
 	return folder, nil
 }
 
-// workFolders returns the work folders that are safe to look into, links resolved, each once.
-func (m *Manager) workFolders() ([]string, error) {
-	repos, err := repoFolders(m.opts.ConfigDir)
+// safeWorkFolders returns the work folders that are safe to look into, links resolved, each once.
+func safeWorkFolders(configDir, homeDir string) ([]string, error) {
+	repos, err := repoFolders(configDir)
 	if err != nil {
 		return nil, err
 	}
-	keep := append([]string{m.opts.HomeDir, m.opts.ConfigDir}, repos...)
+	keep := append([]string{homeDir, configDir}, repos...)
 	var folders []string
 	var seen []fs.FileInfo
 	for _, repo := range repos {

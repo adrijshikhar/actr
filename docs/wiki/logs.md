@@ -17,10 +17,10 @@ Checked against v0.5.0.
 | Live view | `actr monitor` | `actr monitor` | `actr monitor` |
 | Web dashboard | `actr web` | `actr web` | `actr web` |
 
-- The default config dir is `~/.actr`. `ACTR_CONFIG_DIR` changes it, and so does a `config.yaml` in the current folder ([the order](what-and-why.md#the-folder-actr)). The service log path is the config dir given at install, with `daemon.log` inside it (`internal/service/service.go`).
+- The default config dir is `~/.actr`. `--config-dir` or `ACTR_CONFIG_DIR` changes it. The service log path is the config dir given at install, with `daemon.log` inside it (`internal/service/service.go`).
 - The daemon writes step output to its stdout. launchd and systemd send stdout and stderr to `daemon.log`. Termux runs the daemon with `2>&1` under runit, so svlogd writes it.
 - `history.db` is SQLite. The path is `<config-dir>/history.db`, or `<dir>/history.db` with `--runs-dir <dir>`, or the file itself with `--runs-dir <file>.db` (`resolveHistoryDBPath` in `cmd/actr/run.go`).
-- The web dashboard listens on port 18490 by default (`service.DefaultWebPort`). `ACTR_WEB_PORT` overrides it.
+- The web dashboard listens on port 18490 by default (`service.DefaultWebPort`). `port` in `web.yaml` or `--port` changes it.
 - `<config-dir>/runs` is not used for new runs. Startup only removes legacy JSON run folders there (`purgeLegacyJSONRuns`). Current logs are not in `~/.actr/runs`.
 
 ## How to read logs
@@ -46,7 +46,8 @@ Checked against v0.5.0.
 - **Runs:** the newest 50 runs by default (`retention.max_runs`). Completed runs are also removed, oldest first, while the total log size is above 200 MB in single-runner mode or 500 MB in multi-repo mode (`retention.max_disk_mb`). Pruning runs when a run finishes (`internal/monitor/server.go`, `Prune`). Removing a run also removes its steps and log lines (foreign keys with `ON DELETE CASCADE`).
 - **Telemetry rows** (the vitals samples): 250,000 rows and 30 days by default (`retention.max_telemetry_rows`, `retention.max_telemetry_days`; `cmd/actr/pprof.go`).
 - **Set the limits** in the runner config (`retention:`). In multi-repo mode, put it under `global:`.
-- **`daemon.log`:** actr does not rotate or delete it. On Termux the run script sets no size limit, so svlogd's own defaults apply. Not checked here.
+- **`daemon.log`:** not rotated by default. Set `retention.max_daemon_log_mb` (default 0 = off; newer than v0.5.0) at the top level, or under `global:` when the file has `repos:`. The daemon looks after each job and every 5 minutes. When the log is larger than this, it copies the newest part, as much as the limit, to `daemon.log.1` and empties the log. Older lines are gone. It keeps one old file only.
+- **Termux:** svlogd writes the log there, and actr does not touch it. The run script sets no size limit, so svlogd's own defaults apply. Not checked here.
 
 ## Secrets
 
@@ -59,6 +60,6 @@ Checked against v0.5.0.
 ## Known limits
 
 - No step logs reach GitHub for actr jobs.
-- actr does not rotate `daemon.log`.
+- Lines written to `daemon.log` while actr copies it for rotation can be lost.
 - Masking depends on the known values list above.
 - The cancel warning from lease renewal can show live in the web run view only. `actr monitor`, `history.db` and `daemon.log` do not have it.

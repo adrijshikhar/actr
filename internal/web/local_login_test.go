@@ -12,10 +12,10 @@ import (
 
 func TestLocalSessionEndsWhenServerGoesHeadless(t *testing.T) {
 	dir := t.TempDir()
-	local := authServer(t, ServerConfig{ConfigDir: dir, AuthToken: "t"})
-	remote := authServer(t, ServerConfig{ConfigDir: dir, AuthToken: "t", PublicURL: "https://a.example"})
+	local := authServer(t, ServerConfig{ConfigDir: dir})
+	remote := authServer(t, ServerConfig{ConfigDir: dir, PublicURL: "https://a.example"})
 	newCode := func() string {
-		code, err := webauth.Open(dir, "").NewLocalCode()
+		code, err := webauth.Open(dir).NewLocalCode()
 		require.NoError(t, err)
 		return `{"code":"` + code + `"}`
 	}

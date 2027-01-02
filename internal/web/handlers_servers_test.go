@@ -21,12 +21,13 @@ var serverAndKeyRoutes = []string{
 	"GET /api/keys", "POST /api/keys", "POST /api/keys/{name}/rotate", "DELETE /api/keys/{name}",
 }
 
-// otherServer is a second actr server that knows the key "other-key".
-func otherServer(t *testing.T) *httptest.Server {
+// otherServer is a second actr server; the string is an admin key of it.
+func otherServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
-	other := httptest.NewServer(authServer(t, ServerConfig{AuthToken: "other-key", Name: "home-server"}))
+	srv := authServer(t, ServerConfig{PublicURL: "https://b.example", Name: "home-server"})
+	other := httptest.NewServer(srv)
 	t.Cleanup(other.Close)
-	return other
+	return other, newKey(t, srv, "theirs", webauth.Admin)
 }
 
 // closedAddress refuses connections.
@@ -61,8 +62,8 @@ func TestServersRoutes_NeedLoginOnPlainLocal(t *testing.T) {
 	}
 }
 
-func TestServersRoutes_NeedLoginWithToken(t *testing.T) {
-	srv := authServer(t, ServerConfig{AuthToken: "own-key"})
+func TestServersRoutes_NeedLoginWhenRemote(t *testing.T) {
+	srv := authServer(t, ServerConfig{PublicURL: "https://a.example"})
 	for _, pattern := range serverAndKeyRoutes {
 		method, target := split(pattern)
 		rec := serve(t, srv, call{method: method, target: target})
@@ -72,7 +73,7 @@ func TestServersRoutes_NeedLoginWithToken(t *testing.T) {
 }
 
 func TestServersRoutes_AddEditRemove(t *testing.T) {
-	other := otherServer(t)
+	other, otherKey := otherServer(t)
 	srv := authServer(t, ServerConfig{})
 	auth := bearer(newKey(t, srv, "boss", webauth.Admin))
 	do := func(method, target, body string, wantCode int, want string) {
@@ -80,19 +81,19 @@ func TestServersRoutes_AddEditRemove(t *testing.T) {
 		rec := serve(t, srv, call{method: method, target: target, body: body, header: auth})
 		assert.Equal(t, wantCode, rec.Code, rec.Body.String())
 		assert.JSONEq(t, want, rec.Body.String())
-		assert.NotContains(t, rec.Body.String(), "other-key")
+		assert.NotContains(t, rec.Body.String(), otherKey)
 	}
 	saved := func(name, address, role string) string {
 		return jsonBody(t, map[string]string{"name": name, "address": address, "role": role})
 	}
 
 	do("GET", "/api/servers", "", 200, `{"servers":[]}`)
-	do("POST", "/api/servers", jsonBody(t, map[string]string{"address": " " + other.URL + "/ ", "key": " other-key\n"}),
+	do("POST", "/api/servers", jsonBody(t, map[string]string{"address": " " + other.URL + "/ ", "key": " " + otherKey + "\n"}),
 		200, saved("home-server", other.URL, "admin"))
 	do("GET", "/api/servers", "", 200, jsonBody(t, map[string]any{
 		"servers": []map[string]string{{"name": "home-server", "address": other.URL}},
 	}))
-	do("PUT", "/api/servers/home-server", `{"key":"other-key"}`, 200, saved("home-server", other.URL, "admin"))
+	do("PUT", "/api/servers/home-server", `{"key":"`+otherKey+`"}`, 200, saved("home-server", other.URL, "admin"))
 
 	other.Close()
 	do("PUT", "/api/servers/home-server", jsonBody(t, map[string]string{"name": "lab", "address": other.URL}),
@@ -100,13 +101,13 @@ func TestServersRoutes_AddEditRemove(t *testing.T) {
 	do("PUT", "/api/servers/lab", `{"address":"192.0.2.1"}`, 400, `{"error":"a new address needs its access key","code":"key_needed"}`)
 	got, err := servers.Open(srv.cfg.ConfigDir).Get("lab")
 	require.NoError(t, err)
-	assert.Equal(t, "other-key", got.Key)
+	assert.Equal(t, otherKey, got.Key)
 	do("DELETE", "/api/servers/lab", "", 200, `{"name":"lab"}`)
 	do("GET", "/api/servers", "", 200, `{"servers":[]}`)
 }
 
 func TestServersRoutes_Errors(t *testing.T) {
-	other := otherServer(t)
+	other, otherKey := otherServer(t)
 	fake := func(h http.HandlerFunc) string {
 		ts := httptest.NewServer(h)
 		t.Cleanup(ts.Close)
@@ -125,7 +126,7 @@ func TestServersRoutes_Errors(t *testing.T) {
 
 	srv := authServer(t, ServerConfig{})
 	auth := bearer(newKey(t, srv, "boss", webauth.Admin))
-	require.NoError(t, servers.Open(srv.cfg.ConfigDir).Add(servers.Server{Name: "home-server", Address: other.URL, Key: "other-key"}))
+	require.NoError(t, servers.Open(srv.cfg.ConfigDir).Add(servers.Server{Name: "home-server", Address: other.URL, Key: otherKey}))
 
 	add := func(address, key, name string) string {
 		return jsonBody(t, map[string]string{"address": address, "key": key, "name": name})
@@ -140,13 +141,13 @@ func TestServersRoutes_Errors(t *testing.T) {
 		{"POST", "/api/servers", add(slow, "k", "lab"), 502, "no_answer"},
 		{"POST", "/api/servers", add(html, "k", "lab"), 502, "not_actr"},
 		{"POST", "/api/servers", add(old, "k", "lab"), 502, "too_old"},
-		{"POST", "/api/servers", add(redirect, "other-key", "lab"), 502, "not_actr"},
-		{"POST", "/api/servers", add(other.URL, "other-key", ""), 409, "name_taken"},
-		{"POST", "/api/servers", add(other.URL, "other-key", "host"), 409, "name_taken"},
-		{"POST", "/api/servers", add(other.URL, "other-key", "No Such"), 400, "bad_name"},
+		{"POST", "/api/servers", add(redirect, otherKey, "lab"), 502, "not_actr"},
+		{"POST", "/api/servers", add(other.URL, otherKey, ""), 409, "name_taken"},
+		{"POST", "/api/servers", add(other.URL, otherKey, "host"), 409, "name_taken"},
+		{"POST", "/api/servers", add(other.URL, otherKey, "No Such"), 400, "bad_name"},
 		{"POST", "/api/servers", add(other.URL+"/history", "k", ""), 400, "bad_address"},
 		{"POST", "/api/servers", add(other.URL, "", ""), 400, "key_needed"},
-		{"POST", "/api/servers", `{"key":"other-key"`, 400, ""},
+		{"POST", "/api/servers", `{"key":"` + otherKey + `"`, 400, ""},
 		{"PUT", "/api/servers/nope", `{}`, 404, "unknown_server"},
 		{"PUT", "/api/servers/home-server", `{"name":"host"}`, 409, "name_taken"},
 		{"PUT", "/api/servers/home-server", `{"key":"wrong-key"}`, 502, "wrong_key"},
@@ -157,24 +158,25 @@ func TestServersRoutes_Errors(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
 		assert.Equal(t, tc.status, rec.Code, "%s %s", tc.code, body.Error)
 		assert.Equal(t, tc.code, body.Code, body.Error)
-		assert.NotContains(t, rec.Body.String(), "-key\"")
+		assert.NotContains(t, rec.Body.String(), otherKey)
 	}
 	list, err := servers.Open(srv.cfg.ConfigDir).List()
 	require.NoError(t, err)
-	assert.Equal(t, []servers.Server{{Name: "home-server", Address: other.URL, Key: "other-key"}}, list)
+	assert.Equal(t, []servers.Server{{Name: "home-server", Address: other.URL, Key: otherKey}}, list)
 
 	// A damaged file is an error of this server, and its content stays out of the answer.
-	require.NoError(t, os.WriteFile(filepath.Join(srv.cfg.ConfigDir, "servers.yaml"), []byte("servers: other-key"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(srv.cfg.ConfigDir, "servers.yaml"), []byte("servers: "+otherKey), 0o600))
 	rec := serve(t, srv, call{method: "GET", target: "/api/servers", header: auth})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.NotContains(t, rec.Body.String(), "other-key")
+	assert.NotContains(t, rec.Body.String(), otherKey)
 }
 
 func TestServersRoutes_NoConfigDir(t *testing.T) {
-	srv := NewServer(ServerConfig{AuthToken: "own-key", DaemonController: &mockDaemonController{statusStr: "running"}})
+	srv := NewServer(ServerConfig{DaemonController: &mockDaemonController{statusStr: "running"}})
+	own := newKey(t, srv, "boss", webauth.Admin)
 	for _, pattern := range serverAndKeyRoutes[:4] {
 		method, target := split(pattern)
-		rec := serve(t, srv, call{method: method, target: target, header: bearer("own-key")})
+		rec := serve(t, srv, call{method: method, target: target, header: bearer(own)})
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, pattern)
 	}
 }

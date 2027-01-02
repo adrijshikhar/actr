@@ -269,7 +269,7 @@ func TestRegister_ServerError(t *testing.T) {
 
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, env := range []string{"RUNNER_URL", "RUNNER_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "ACT_RUNNER_CONFIG_DIR"} {
+	for _, env := range []string{"RUNNER_URL", "RUNNER_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
 		t.Setenv(env, "")
 	}
 }

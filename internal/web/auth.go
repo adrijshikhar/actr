@@ -2,11 +2,9 @@ package web
 
 import (
 	"context"
-	"crypto/subtle"
 	"net"
 	"net/http"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +32,7 @@ type wrongKeys struct {
 }
 
 func (s *Server) setupAuth() {
-	s.auth = webauth.Open(s.cfg.ConfigDir, s.cfg.AuthToken)
+	s.auth = webauth.Open(s.cfg.ConfigDir)
 	s.roles = map[string]webauth.Role{}
 	s.remote = !isLoopbackHost(s.cfg.Host) || s.cfg.PublicURL != ""
 	s.auth.NoLocal = s.remote
@@ -47,10 +45,6 @@ func (s *Server) setupAuth() {
 func (s *Server) handle(pattern string, min webauth.Role, h http.HandlerFunc) {
 	s.roles[pattern] = min
 	s.mux.HandleFunc(pattern, h)
-}
-
-func (s *Server) loginRequired() bool {
-	return s.remote || s.cfg.AuthToken != ""
 }
 
 func isLoopbackHost(host string) bool {
@@ -130,10 +124,10 @@ func (s *Server) requireLocalOrigin(w http.ResponseWriter, r *http.Request) bool
 			return false
 		}
 
-		if s.cfg.DevMode && (u.Port() == "5174" || u.Port() == "5173") {
-			return true
-		}
 		if s.cfg.DevProxyURL != "" {
+			if u.Port() == "5174" || u.Port() == "5173" {
+				return true
+			}
 			if pu, err := url.Parse(s.cfg.DevProxyURL); err == nil && strings.EqualFold(pu.Host, u.Host) {
 				return true
 			}
@@ -166,14 +160,14 @@ func (s *Server) sessionCookieName() string {
 }
 
 func (s *Server) sessionCookie(value string, maxAge int, r *http.Request) *http.Cookie {
-	return &http.Cookie{ // #nosec G124 -- Secure is set when TLS is active, SecureCookie is on or the public URL is HTTPS
+	return &http.Cookie{ // #nosec G124 -- Secure is set when TLS is active or the public URL is HTTPS
 		Name:     s.sessionCookieName(),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil || s.cfg.SecureCookie || s.cfg.PublicURL != "",
+		Secure:   r.TLS != nil || s.cfg.PublicURL != "",
 	}
 }
 
@@ -245,7 +239,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) (_ *http.Requ
 		return r, stop, true
 	}
 
-	if !s.loginRequired() {
+	if !s.remote {
 		return r.WithContext(context.WithValue(r.Context(), roleContextKey{}, webauth.Admin)), stop, true
 	}
 
@@ -291,45 +285,6 @@ func watchLogin(ctx context.Context, cancel context.CancelFunc, every time.Durat
 	}
 }
 
-// redirectWithCode turns ?token= on a local server into a one-time login code in the address.
-func (s *Server) redirectWithCode(w http.ResponseWriter, r *http.Request) bool {
-	token := r.URL.Query().Get("token")
-	if s.remote || s.cfg.AuthToken == "" || r.Method != http.MethodGet ||
-		subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.AuthToken)) != 1 {
-		return false
-	}
-	code, err := s.auth.NewCode(token)
-	if err != nil {
-		logger.Error("web: failed to create a login code", "error", err)
-		return false
-	}
-	q := r.URL.Query()
-	q.Del("token")
-	// Prevent protocol-relative, backslash, and control-character open redirects.
-	target := "/"
-	if !containsBackslashOrControl(r.URL.Path) {
-		cleaned := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
-		if strings.HasPrefix(cleaned, "/") && !strings.HasPrefix(cleaned, "//") && !containsBackslashOrControl(cleaned) {
-			target = (&url.URL{Path: cleaned}).EscapedPath()
-		}
-	}
-	if encoded := q.Encode(); encoded != "" {
-		target += "?" + encoded
-	}
-	http.Redirect(w, r, target+"#login="+code, http.StatusFound) // #nosec G710 -- target is restricted to a single-slash same-origin path above
-	return true
-}
-
-func containsBackslashOrControl(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\\' || c < 0x20 || c == 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
 // ServeHTTP implements http.Handler with security headers and, for the API, the host, origin, login and role checks.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -348,9 +303,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !api && !proxied {
-		if !s.redirectWithCode(w, r) {
-			s.mux.ServeHTTP(w, r)
-		}
+		s.mux.ServeHTTP(w, r)
 		return
 	}
 

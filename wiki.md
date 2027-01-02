@@ -105,13 +105,13 @@ actr register \
 
 ```bash
 # 1. Install the service definition
-actr service install
+actr runner install
 
 # 2. Start the runner daemon
-actr service start
+actr runner start
 
 # 3. Verify it is running and listening for jobs
-actr service status
+actr runner status
 ```
 
 **Expected status output:**
@@ -421,10 +421,10 @@ The monitor boots in **Offline Mode** (`◉ OFFLINE (HISTORY)`). When the backgr
 
 ### Service Lifecycle Commands
 ```bash
-actr service status     # Check background service status and active PID
-actr service stop       # Stop the background runner daemon
-actr service start      # Start the background runner daemon
-actr service uninstall  # Remove launchd/systemd service definition
+actr runner status      # Check background service status and active PID
+actr runner stop        # Stop the background runner daemon
+actr runner start       # Start the background runner daemon
+actr runner uninstall   # Remove launchd/systemd service definition
 ```
 
 ### Upgrading `actr`
@@ -439,7 +439,7 @@ curl -fsSL https://raw.githubusercontent.com/adrijshikhar/actr/main/install.sh |
 ```
 After upgrading the binary, restart the daemon:
 ```bash
-actr service stop && actr service start
+actr runner stop && actr runner start
 ```
 
 ### Multi-Runner Workspaces
@@ -455,8 +455,8 @@ If you want to manually purge cached actions or downloaded toolchains:
 rm -rf ~/.actr/_work/_actions/*     # Clear downloaded action cache
 rm -rf ~/.actr/_work/_tool/*        # Clear cached toolchains (Node/Go/Python)
 # Clear run history and logs. First stop every process that uses them:
-# run the two stop commands, and close any `actr run` or `actr monitor`.
-actr service stop
+# run the two stop commands, and close any `actr run`, `actr web` or `actr monitor`.
+actr runner stop
 actr web stop
 rm -f ~/.actr/history.db ~/.actr/history.db-wal ~/.actr/history.db-shm
 ```
@@ -467,7 +467,7 @@ rm -f ~/.actr/history.db ~/.actr/history.db-wal ~/.actr/history.db-shm
 
 ### Q: Why is my job stuck in "Queued" on GitHub?
 - **Verify Label Case**: Ensure your workflow specifies `runs-on: [self-hosted, macOS]` with exact case matching (`macOS`, not `macos`).
-- **Check Service**: Run `actr service status`. If stopped, run `actr service start`.
+- **Check Service**: Run `actr runner status`. If stopped, run `actr runner start`.
 - **Check GitHub API**: Run `gh api repos/<owner>/<repo>/actions/runners` and verify your runner reports `"status": "online"`.
 
 ### Q: Can I run both Docker and Host steps?

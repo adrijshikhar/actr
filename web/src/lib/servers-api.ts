@@ -13,7 +13,6 @@ export interface ServerKey {
   created: string | null;
   expires: string | null;
   last_used: string | null;
-  setting: boolean;
   current: boolean;
 }
 

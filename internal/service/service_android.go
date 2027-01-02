@@ -5,7 +5,6 @@ package service
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/adrijshikhar/actr/internal/platform"
 )
@@ -39,12 +38,6 @@ func Status() (string, error) {
 	return termuxStatusService(svBase, termuxExec, TermuxRunnerServiceName)
 }
 
-// RunnerConfigDir is the config folder of the installed runner service, "" when unknown.
-func RunnerConfigDir() string {
-	svBase, err := currentTermuxSVBase()
-	return configDirFromFile(filepath.Join(svBase, TermuxRunnerServiceName, "run"), err, termuxRunConfigDir)
-}
-
 // Start brings up actr-runner via runit sv.
 func Start() error {
 	svBase, err := currentTermuxSVBase()
@@ -73,7 +66,7 @@ func Uninstall() error {
 }
 
 // InstallWeb creates the Termux runit service directory for actr-web.
-func InstallWeb(binPath, configDir string, noOpen bool) error {
+func InstallWeb(binPath, configDir string) error {
 	resolvedBin, err := resolveBinPath(binPath)
 	if err != nil {
 		return err
@@ -83,7 +76,7 @@ func InstallWeb(binPath, configDir string, noOpen bool) error {
 		return err
 	}
 	workDir := resolveWorkDir(configDir)
-	script := GenerateTermuxWebRunScript(resolvedBin, workDir, noOpen)
+	script := GenerateTermuxWebRunScript(resolvedBin, workDir)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("create web working directory: %w", err)
 	}

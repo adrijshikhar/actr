@@ -17,12 +17,11 @@ const later = (year: number) => `${year}-04-02T12:00:00Z`;
 const THIS_YEAR = new Date().getFullYear();
 const key = (name: string, extra: object = {}) => ({
   name, role: 'admin', created: '2026-01-01T00:00:00Z', expires: null, last_used: null,
-  setting: false, current: false, ...extra,
+  current: false, ...extra,
 });
 const KEYS = [
   key('main', { current: true, last_used: new Date(Date.now() - 120_000).toISOString() }),
   key('my-agent', { role: 'observer', expires: later(THIS_YEAR + 1) }),
-  key('(setting)', { setting: true }),
 ];
 
 type Call = { method: string; url: string; body?: unknown };
@@ -119,14 +118,12 @@ describe('Access keys', () => {
     expect(screen.getByLabelText('Name *')).toHaveValue('main');
   });
 
-  it('has no Revoke for the key in use and no buttons for the setting', async () => {
+  it('has no Revoke for the key in use', async () => {
     serve();
     await open();
     expect(within(row('main')).getByText('This key')).toBeInTheDocument();
     expect(within(row('main')).getByRole('button', { name: 'Rotate main' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revoke main' })).not.toBeInTheDocument();
-    expect(within(row('(setting)')).queryByRole('button')).not.toBeInTheDocument();
-    expect(within(row('(setting)')).getByText('Set in web.yaml or ACTR_WEB_TOKEN')).toBeInTheDocument();
     expect(within(row('main')).getByText('Never expires, used 2 min ago')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Revoke my-agent' })).toBeInTheDocument();
   });
@@ -148,11 +145,6 @@ describe('Access keys', () => {
     const own = await dialog('main');
     expect(within(own).getByRole('button', { name: 'Rotate' })).toBeInTheDocument();
     expect(within(own).queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
-    await user.click(within(own).getByRole('button', { name: 'Close' }));
-    await click(user, /^\(setting\)/);
-    const setting = await dialog('(setting)');
-    expect(within(setting).queryByRole('button', { name: /Rotate|Revoke/ })).not.toBeInTheDocument();
-    expect(within(setting).getByText('Set in web.yaml or ACTR_WEB_TOKEN')).toBeInTheDocument();
   });
 
   it('shows the empty state', async () => {

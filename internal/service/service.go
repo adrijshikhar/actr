@@ -6,10 +6,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"html"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -80,12 +78,10 @@ func resolveWorkDir(configDirs ...string) string {
 
 // WebCLIArgs returns the CLI arguments used when launching the web
 // dashboard as a managed OS service.
-func WebCLIArgs(workDir string, noOpen bool) []string {
+func WebCLIArgs(workDir string) []string {
 	return []string{
 		"web",
-		"--foreground",
 		"--managed",
-		fmt.Sprintf("--no-open=%t", noOpen),
 		"--config-dir", workDir,
 	}
 }
@@ -199,9 +195,8 @@ func generateDarwinPlist(label, binPath, workDir, logFile string, args []string)
 }
 
 // GenerateDarwinPlist generates a launchd property list XML string for the macOS runner service.
-// Note: launchd owns the StandardOutPath/StandardErrorPath file descriptors directly and has no
-// native log-size cap directive; rotating daemon.log without breaking launchd FD ownership is
-// intentionally left to external log management (unlike Termux runit, which uses svlogd).
+// Note: launchd holds daemon.log open and has no size limit of its own, so the daemon copies and
+// empties it when retention.max_daemon_log_mb is set (Termux uses svlogd instead).
 func GenerateDarwinPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr",
@@ -213,13 +208,13 @@ func GenerateDarwinPlist(binPath, workDir string) string {
 }
 
 // GenerateDarwinWebPlist generates a launchd property list XML string for the macOS web service.
-func GenerateDarwinWebPlist(binPath, workDir string, noOpen bool) string {
+func GenerateDarwinWebPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr.web",
 		binPath,
 		workDir,
 		"web.log",
-		WebCLIArgs(workDir, noOpen),
+		WebCLIArgs(workDir),
 	)
 }
 
@@ -270,13 +265,13 @@ func GenerateLinuxUnit(binPath, workDir string) string {
 }
 
 // GenerateLinuxWebUnit generates a systemd service unit string for the Linux web dashboard service.
-func GenerateLinuxWebUnit(binPath, workDir string, noOpen bool) string {
+func GenerateLinuxWebUnit(binPath, workDir string) string {
 	return generateLinuxUnit(
 		"actr Web Dashboard",
 		binPath,
 		workDir,
 		"web.log",
-		WebCLIArgs(workDir, noOpen),
+		WebCLIArgs(workDir),
 	)
 }
 
@@ -289,46 +284,4 @@ func resolveBinPath(binPath string) (string, error) {
 		return "", fmt.Errorf("resolve executable path: %w", err)
 	}
 	return filepath.Abs(execPath)
-}
-
-var (
-	plistConfigDirArg = regexp.MustCompile(`<string>--config-dir</string>\s*<string>([^<]*)</string>`)
-	unitConfigDirArg  = regexp.MustCompile(`"--config-dir" "((?:[^"\\]|\\.)*)"`)
-)
-
-// The three functions read --config-dir back from a service file that actr wrote; "" means unknown.
-func darwinPlistConfigDir(content string) string {
-	m := plistConfigDirArg.FindStringSubmatch(content)
-	if m == nil {
-		return ""
-	}
-	return html.UnescapeString(m[1])
-}
-
-func linuxUnitConfigDir(content string) string {
-	m := unitConfigDirArg.FindStringSubmatch(content)
-	if m == nil {
-		return ""
-	}
-	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `$$`, `$`, "%%", "%").Replace(m[1])
-}
-
-func termuxRunConfigDir(content string) string {
-	_, rest, _ := strings.Cut(content, " run --config-dir '")
-	dir, _, found := strings.Cut(rest, "' 2>&1")
-	if !found {
-		return ""
-	}
-	return strings.ReplaceAll(dir, `'\''`, "'")
-}
-
-func configDirFromFile(path string, pathErr error, parse func(string) string) string {
-	if pathErr != nil {
-		return ""
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return parse(string(data))
 }

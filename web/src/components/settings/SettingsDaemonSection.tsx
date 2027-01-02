@@ -152,7 +152,7 @@ function DaemonStatusControls({
   const other = useOtherServer();
   if (view.mode === 'terminal' || view.mode === 'unknown') return null;
   if (view.mode === 'not-installed') {
-    const install = <CommandBox command="actr service install" size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
+    const install = <CommandBox command="actr runner install" size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
     if (!other) return install;
     return (
       <div className="flex flex-col gap-2">

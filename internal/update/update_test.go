@@ -189,7 +189,7 @@ func TestHomebrew(t *testing.T) {
 		st := install(t, m, false)
 		assert.Equal(t, "failed", st.State)
 		assert.Equal(t, "v0.6.0 is installed, but the daemon service starts another actr program (v0.5.0). "+
-			"Run actr service install to use v0.6.0.", st.Error)
+			"Run actr runner install to use v0.6.0.", st.Error)
 	})
 	t.Run("cannot go back", func(t *testing.T) {
 		w, m := setup(t, "0.6.0")
@@ -205,7 +205,7 @@ func TestWhenIdleWaitsAndKeepsTheHold(t *testing.T) {
 	m := w.manager()
 	st := install(t, m, true)
 	assert.Equal(t, "restarting", st.State, st.Error)
-	assert.Regexp(t, `^hold hold hold .*lock stop start:0.6.0 .*release`, w.events())
+	assert.Regexp(t, `^hold hold hold .*lock stop (hold )*start:0.6.0 .*release`, w.events())
 }
 
 func TestWhenIdleWithOldOrStoppedDaemon(t *testing.T) {
@@ -399,7 +399,7 @@ func TestServiceStartsAnotherProgramSoOldOneReturns(t *testing.T) {
 	st := install(t, m, false)
 	assert.Equal(t, "failed", st.State)
 	assert.Equal(t, "The daemon service starts another actr program (v0.4.0), not the one that was updated. "+
-		"v0.5.0 is installed again and the daemon is running. Run actr service install, then update again.", st.Error)
+		"v0.5.0 is installed again and the daemon is running. Run actr runner install, then update again.", st.Error)
 	assert.Equal(t, "0.5.0", content(t, w.exe))
 	assert.Equal(t, "lock stop start:0.6.0 unlock", w.events(), "the running daemon is not interrupted again")
 	left, err := os.ReadDir(filepath.Dir(w.exe))

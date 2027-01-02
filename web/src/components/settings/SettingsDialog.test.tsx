@@ -199,7 +199,7 @@ describe('SettingsDialog Daemon display states', () => {
     expect(screen.getByRole('button', { name: 'Start daemon' })).toBeInTheDocument();
 
     rerender(<SettingsDialog settingsSection="daemon" serviceStatus={{ status: 'not installed' }} status={{ ...BASE_STATUS, daemon_connected: false, active_jobs: 0 }} runners={BASE_RUNNERS} runs={[]} />);
-    expect(screen.getByRole('button', { name: 'Copy command actr service install' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy command actr runner install' })).toBeInTheDocument();
   });
 
   it('renders terminal and stopping states', () => {

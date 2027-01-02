@@ -2474,7 +2474,7 @@ func TestServer_CrossOriginProtection(t *testing.T) {
 	srv := NewServer(ServerConfig{
 		SecretManager:    mgr,
 		DaemonController: daemon,
-		DevMode:          true,
+		DevProxyURL:      "http://127.0.0.1:5174",
 	})
 
 	t.Run("external origin blocked with 403", func(t *testing.T) {

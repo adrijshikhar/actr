@@ -39,7 +39,7 @@ function StoppedNote() {
   return (
     <Note tone="red" filled title="Daemon is stopped" action={start}>
       {other ? `Jobs will not run. Start it here. Run this on ${other}: ` : 'Jobs will not run. Start it here, or run '}
-      <Command>actr service start</Command>
+      <Command>actr runner start</Command>
     </Note>
   );
 }

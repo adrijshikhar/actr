@@ -82,7 +82,7 @@ describe('the server named in the address', () => {
     await api.removeServer('nas');
     await api.fetchKeys();
     await api.createKey({ name: 'n', role: 'observer' });
-    await api.rotateKey('(setting)');
+    await api.rotateKey('my-key');
     await api.revokeKey('n');
     expect(fetch.mock.calls.map(([url, init]) => [init?.method ?? 'GET', url, init?.body].filter(Boolean).join(' '))).toEqual([
       'GET /api/name',
@@ -94,7 +94,7 @@ describe('the server named in the address', () => {
       'DELETE /api/servers/nas',
       'GET /servers/lab/api/keys',
       'POST /servers/lab/api/keys {"name":"n","role":"observer"}',
-      'POST /servers/lab/api/keys/(setting)/rotate',
+      'POST /servers/lab/api/keys/my-key/rotate',
       'DELETE /servers/lab/api/keys/n',
     ]);
   });

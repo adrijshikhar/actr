@@ -35,8 +35,6 @@ function Caption({ item }: { item: ServerKey }) {
   return <><Expiry item={item} />, {used(item)}</>;
 }
 
-const SETTING_TEXT = 'Set in web.yaml or ACTR_WEB_TOKEN';
-
 function ThisKey() {
   return <span className="button-12 inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-xl bg-gray-200 px-2 text-gray-1000">This key</span>;
 }
@@ -53,17 +51,12 @@ function DesktopRow({ item, ask }: { item: ServerKey; ask: Ask }) {
         </div>
         {/* one element, so the sentence reads as one */}
         <div className="copy-13 truncate text-gray-900"><Caption item={item} /></div>
-        {item.setting && <div className="copy-13 text-gray-900">{SETTING_TEXT}</div>}
       </div>
       <span className="label-13 w-[72px] shrink-0 text-gray-900">{ROLE_LABEL[item.role]}</span>
       <div className="flex w-[152px] shrink-0 justify-end gap-2">
-        {!item.setting && (
-          <>
-            <Button variant="secondary" size="small" aria-label={`Rotate ${item.name}`} onClick={() => ask('rotate', item)}>Rotate</Button>
-            {!item.current && (
-              <Button variant="secondary" size="small" aria-label={`Revoke ${item.name}`} onClick={() => ask('revoke', item)}>Revoke</Button>
-            )}
-          </>
+        <Button variant="secondary" size="small" aria-label={`Rotate ${item.name}`} onClick={() => ask('rotate', item)}>Rotate</Button>
+        {!item.current && (
+          <Button variant="secondary" size="small" aria-label={`Revoke ${item.name}`} onClick={() => ask('revoke', item)}>Revoke</Button>
         )}
       </div>
     </li>
@@ -99,7 +92,7 @@ function KeySheet({ item, onClose, ask }: { item: ServerKey; onClose: () => void
       open
       onOpenChange={(open) => { if (!open) onClose(); }}
       title={<span className="whitespace-normal"><NameInTitle sheet>{item.name}</NameInTitle></span>}
-      footer={item.setting ? undefined : (
+      footer={(
         <>
           <Button variant="secondary" size="large" onClick={() => ask('rotate', item)}>Rotate</Button>
           {!item.current && <Button variant="error" size="large" onClick={() => ask('revoke', item)}>Revoke</Button>}
@@ -114,7 +107,6 @@ function KeySheet({ item, onClose, ask }: { item: ServerKey; onClose: () => void
           </div>
         ))}
       </dl>
-      {item.setting && <p className="copy-14 text-gray-900">{SETTING_TEXT}</p>}
     </Drawer>
   );
 }

@@ -404,9 +404,9 @@ func newRegisterCmd() *cobra.Command {
 				)
 				if err == nil && startService {
 					if err := serviceInstallFunc("", configDir); err != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "Warning: runner registered successfully, but service install failed: %v\nRun 'actr service install' manually.\n", err)
+						fmt.Fprintf(cmd.ErrOrStderr(), "Warning: runner registered successfully, but service install failed: %v\nRun 'actr runner install' manually.\n", err)
 					} else if err := serviceStartFunc(); err != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "Warning: runner registered successfully, but service start failed: %v\nRun 'actr service start' manually.\n", err)
+						fmt.Fprintf(cmd.ErrOrStderr(), "Warning: runner registered successfully, but service start failed: %v\nRun 'actr runner start' manually.\n", err)
 					} else {
 						_, _ = fmt.Fprintln(cmd.OutOrStdout(), "✓ Runner service started! Run 'actr monitor' to inspect live jobs.")
 					}

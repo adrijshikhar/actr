@@ -13,7 +13,7 @@ import (
 )
 
 func TestKeysRoutes(t *testing.T) {
-	srv := authServer(t, ServerConfig{AuthToken: "own-key"})
+	srv := authServer(t, ServerConfig{})
 	boss := newKey(t, srv, "boss", webauth.Admin)
 	do := func(method, target, body string) (int, map[string]any, string) {
 		t.Helper()
@@ -41,9 +41,8 @@ func TestKeysRoutes(t *testing.T) {
 	status, list, raw := do("GET", "/api/keys", "")
 	require.Equal(t, http.StatusOK, status)
 	assert.NotContains(t, raw, webauth.KeyPrefix)
-	assert.NotContains(t, raw, "own-key")
 	keys, _ := list["keys"].([]any)
-	require.Len(t, keys, 3)
+	require.Len(t, keys, 2)
 	byName := map[string]map[string]any{}
 	for _, k := range keys {
 		m := k.(map[string]any)
@@ -51,8 +50,6 @@ func TestKeysRoutes(t *testing.T) {
 	}
 	assert.Equal(t, true, byName["boss"]["current"])
 	assert.Equal(t, false, byName["laptop"]["current"])
-	assert.Equal(t, true, byName[webauth.SettingName]["setting"])
-	assert.Nil(t, byName[webauth.SettingName]["created"])
 	assert.Nil(t, byName["boss"]["expires"])
 	assert.Nil(t, byName["laptop"]["last_used"])
 	assert.Contains(t, byName["laptop"], "last_used")
@@ -75,8 +72,6 @@ func TestKeysRoutes(t *testing.T) {
 	refused("DELETE", "/api/keys/boss", "", 409, "current_key")
 	refused("DELETE", "/api/keys/nope", "", 404, "no_such_key")
 	refused("POST", "/api/keys/nope/rotate", "", 404, "no_such_key")
-	refused("POST", "/api/keys/(setting)/rotate", "", 409, "setting_key")
-	refused("DELETE", "/api/keys/(setting)", "", 409, "setting_key")
 
 	status, gone, _ := do("DELETE", "/api/keys/laptop", "")
 	assert.Equal(t, http.StatusOK, status)

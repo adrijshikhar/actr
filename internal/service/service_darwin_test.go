@@ -349,7 +349,7 @@ func TestDarwinInstallWeb_CreatesWorkDir0700(t *testing.T) {
 	webPlistPathFunc = func() (string, error) { return fakePlist, nil }
 
 	workDir := filepath.Join(tmpDir, "web-workdir")
-	if err := InstallWeb("/usr/local/bin/actr", workDir, false); err != nil {
+	if err := InstallWeb("/usr/local/bin/actr", workDir); err != nil {
 		t.Fatalf("InstallWeb failed: %v", err)
 	}
 	info, err := os.Stat(workDir)

@@ -2259,8 +2259,8 @@ func TestDashboard_DragToCopySelection(t *testing.T) {
 	m = newModel.(*DashboardModel)
 
 	assert.False(t, m.IsSelecting(), "selection should end on release")
-	assert.Equal(t, "✓ Copied selection to clipboard", m.ToastMsg())
-	assert.Contains(t, m.View(), "✓ Copied selection to clipboard")
+	assert.Equal(t, "Sent selection to the clipboard of your terminal", m.ToastMsg())
+	assert.Contains(t, m.View(), "Sent selection to the clipboard of your terminal")
 
 	// Verify clipboard output
 	clipOutput := clipBuf.String()
@@ -2320,7 +2320,7 @@ func TestDashboard_KeyboardCopyShortcut(t *testing.T) {
 	}
 	m = newModel.(*DashboardModel)
 
-	expectedToast := fmt.Sprintf("✓ Copied %d lines to clipboard", len(lines))
+	expectedToast := fmt.Sprintf("Sent %d lines to the clipboard of your terminal", len(lines))
 	assert.Equal(t, expectedToast, m.ToastMsg())
 	assert.Contains(t, m.View(), expectedToast)
 

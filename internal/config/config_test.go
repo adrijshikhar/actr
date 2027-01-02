@@ -213,17 +213,11 @@ func TestConfigV2AndCredentialsData(t *testing.T) {
 func TestDefaultConfigDir(t *testing.T) {
 	// Test ACTR_CONFIG_DIR env override
 	t.Setenv("ACTR_CONFIG_DIR", "/custom/actr/dir")
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", "/fallback/dir")
 	assert.Equal(t, "/custom/actr/dir", DefaultConfigDir())
 
-	// Test ACT_RUNNER_CONFIG_DIR fallback
+	// The old variable is not read; without ACTR_CONFIG_DIR it is ~/.actr
 	t.Setenv("ACTR_CONFIG_DIR", "")
 	t.Setenv("ACT_RUNNER_CONFIG_DIR", "/custom/runner/dir")
-	assert.Equal(t, "/custom/runner/dir", DefaultConfigDir())
-
-	// Test default home expansion
-	t.Setenv("ACTR_CONFIG_DIR", "")
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", "")
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	expected := filepath.Join(home, ".actr")
@@ -257,6 +251,7 @@ driver:
 retention:
   max_runs: 25
   max_disk_mb: 150
+  max_daemon_log_mb: 50
 `
 	err := os.WriteFile(yamlPath, []byte(yamlContent), 0644)
 	require.NoError(t, err)
@@ -278,6 +273,14 @@ retention:
 	assert.Equal(t, "node:20-bookworm", cfg.Driver.Docker.ImageMappings["node-20"])
 	assert.Equal(t, 25, cfg.Retention.MaxRuns)
 	assert.Equal(t, int64(150), cfg.Retention.MaxDiskMB)
+	require.NotNil(t, cfg.Retention.MaxDaemonLogMB)
+	assert.Equal(t, int64(50), *cfg.Retention.MaxDaemonLogMB)
+
+	// Negative max_daemon_log_mb must fail validation.
+	negPath := filepath.Join(tmpDir, "neg.yaml")
+	require.NoError(t, os.WriteFile(negPath, []byte("retention:\n  max_daemon_log_mb: -1\n"), 0644))
+	_, err = LoadYAMLConfig(negPath)
+	assert.Error(t, err)
 
 	// Test ParseLimits
 	limits, err := cfg.ParseLimits()

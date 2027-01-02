@@ -278,12 +278,6 @@ func Status() (string, error) {
 	return statusLaunchd(ServiceLabel, plistPathFunc)
 }
 
-// RunnerConfigDir is the config folder of the installed runner service, "" when unknown.
-func RunnerConfigDir() string {
-	path, err := plistPathFunc()
-	return configDirFromFile(path, err, darwinPlistConfigDir)
-}
-
 // Start unloads any stale definition and loads the runner launchd agent.
 func Start() error {
 	return startLaunchd(plistPathFunc)
@@ -300,13 +294,13 @@ func Uninstall() error {
 }
 
 // InstallWeb writes the launchd plist for the web dashboard service.
-func InstallWeb(binPath, configDir string, noOpen bool) error {
+func InstallWeb(binPath, configDir string) error {
 	resolvedBin, err := resolveBinPath(binPath)
 	if err != nil {
 		return err
 	}
 	workDir := resolveWorkDir(configDir)
-	content := GenerateDarwinWebPlist(resolvedBin, workDir, noOpen)
+	content := GenerateDarwinWebPlist(resolvedBin, workDir)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("create web working directory: %w", err)
 	}

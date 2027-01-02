@@ -3,11 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,7 +20,6 @@ import (
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
-	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/adrijshikhar/actr/internal/vault"
 	"github.com/adrijshikhar/actr/internal/web"
@@ -30,147 +27,26 @@ import (
 )
 
 var (
-	webInstallFunc         = service.InstallWeb
-	webUninstallFunc       = service.UninstallWeb
-	webStatusFunc          = service.StatusWeb
-	webStartFunc           = service.StartWeb
-	webStopFunc            = service.StopWeb
-	startWebBackgroundFunc = startWebBackground
+	webInstallFunc   = service.InstallWeb
+	webUninstallFunc = service.UninstallWeb
+	webStatusFunc    = service.StatusWeb
+	webStartFunc     = service.StartWeb
+	webStopFunc      = service.StopWeb
 )
 
-type webPIDInfo struct {
-	PID       int       `json:"pid"`
-	Port      int       `json:"port"`
-	Host      string    `json:"host,omitempty"`
-	Managed   bool      `json:"managed,omitempty"`
-	StartedAt time.Time `json:"started_at"`
-}
+var errWebNotInstalled = errors.New(`The dashboard is not installed. Run "actr web install" first.`) //nolint:staticcheck // shown to the user as it is
 
-func resolveDefaultPort() int {
-	if envPort := os.Getenv("ACTR_WEB_PORT"); envPort != "" {
-		if p, err := strconv.Atoi(envPort); err == nil && p > 0 && p <= 65535 {
-			return p
-		}
+// applyWebYAMLDefaults takes the port and host of web.yaml where no option was given.
+// Port 0 stays here for a free port; a managed service turns it into service.DefaultWebPort.
+func applyWebYAMLDefaults(cmd *cobra.Command, cfg config.WebYAMLConfig, port *int, host *string) error {
+	if !cmd.Flags().Changed("port") && cfg.Port != nil {
+		*port = *cfg.Port
 	}
-	return service.DefaultWebPort
-}
-
-func webPIDPath(cfgDir string) string {
-	return filepath.Join(cfgDir, "web.pid")
-}
-
-func webLogPath(cfgDir string) string {
-	return filepath.Join(cfgDir, "web.log")
-}
-
-func readWebPID(cfgDir string) (*webPIDInfo, error) {
-	data, err := os.ReadFile(webPIDPath(cfgDir))
-	if err != nil {
-		return nil, err
-	}
-	var info webPIDInfo
-	if err := json.Unmarshal(data, &info); err != nil {
-		return nil, err
-	}
-	return &info, nil
-}
-
-func writeWebPID(cfgDir string, pid, port int) error {
-	return writeWebPIDWithHost(cfgDir, pid, port, "")
-}
-
-func writeWebPIDWithHost(cfgDir string, pid, port int, host string) error {
-	return writeWebPIDInfo(cfgDir, webPIDInfo{
-		PID:       pid,
-		Port:      port,
-		Host:      host,
-		StartedAt: time.Now().UTC(),
-	})
-}
-
-func writeWebPIDInfo(cfgDir string, info webPIDInfo) error {
-	if info.StartedAt.IsZero() {
-		info.StartedAt = time.Now().UTC()
-	}
-	data, err := json.MarshalIndent(info, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(cfgDir, 0700); err != nil {
-		return err
-	}
-	return os.WriteFile(webPIDPath(cfgDir), data, 0600)
-}
-
-func removeOwnWebPID(cfgDir string) error {
-	info, err := readWebPID(cfgDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if info != nil && info.PID != os.Getpid() {
-		return nil
-	}
-	return removeWebPID(cfgDir)
-}
-
-func removeWebPID(cfgDir string) error {
-	err := os.Remove(webPIDPath(cfgDir))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	return err
-}
-
-func resolveDefaultHost() string {
-	if envHost := strings.TrimSpace(os.Getenv("ACTR_WEB_HOST")); envHost != "" {
-		return envHost
-	}
-	return service.DefaultWebHost
-}
-
-func resolveDefaultWebToken() string {
-	return strings.TrimSpace(os.Getenv("ACTR_WEB_TOKEN"))
-}
-
-func resolveDefaultSecureCookie() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("ACTR_WEB_SECURE_COOKIE")))
-	return v == "1" || v == "true" || v == "yes"
-}
-
-func resolveDefaultNoOpen() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("ACTR_WEB_NO_OPEN")))
-	return v == "1" || v == "true" || v == "yes"
-}
-
-// applyWebYAMLDefaults loads global.web from config.yaml/config.yml and applies
-// any settings whose corresponding CLI flags were not explicitly set.
-// Port 0 is allowed here for dynamic port assignment during ordinary startup;
-// managed OS services normalize port 0 to service.DefaultWebPort (18490).
-func applyWebYAMLDefaults(cmd *cobra.Command, cfgDir string, port *int, host, authToken *string, secureCookie, noOpen *bool) error {
-	yamlCfg, err := config.LoadWebYAMLConfig(cfgDir)
-	if err != nil {
-		return err
-	}
-	if port != nil && !cmd.Flags().Changed("port") && yamlCfg.Port != nil {
-		*port = *yamlCfg.Port
-	}
-	if port != nil && (*port < 0 || *port > 65535) {
+	if *port < 0 || *port > 65535 {
 		return fmt.Errorf("invalid port %d: port must be between 0 and 65535", *port)
 	}
-	if host != nil && !cmd.Flags().Changed("host") && strings.TrimSpace(yamlCfg.Host) != "" {
-		*host = strings.TrimSpace(yamlCfg.Host)
-	}
-	if authToken != nil && !cmd.Flags().Changed("auth-token") && strings.TrimSpace(yamlCfg.AuthToken) != "" {
-		*authToken = strings.TrimSpace(yamlCfg.AuthToken)
-	}
-	if secureCookie != nil && !cmd.Flags().Changed("secure-cookie") && yamlCfg.SecureCookie != nil {
-		*secureCookie = *yamlCfg.SecureCookie
-	}
-	if noOpen != nil && !cmd.Flags().Changed("no-open") && yamlCfg.NoOpen != nil {
-		*noOpen = *yamlCfg.NoOpen
+	if !cmd.Flags().Changed("host") && strings.TrimSpace(cfg.Host) != "" {
+		*host = strings.TrimSpace(cfg.Host)
 	}
 	return nil
 }
@@ -186,43 +62,15 @@ func webDisplayHost(host string) string {
 	return trimmed
 }
 
-func checkServerHealth(port int) bool {
-	return checkServerHealthWithAuth(service.DefaultWebHost, port, "")
-}
-
-func checkServerHealthWithAuth(host string, port int, token string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-	defer cancel()
-	target := net.JoinHostPort(webDisplayHost(host), strconv.Itoa(port))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s/api/health", target), nil)
-	if err != nil {
-		return false
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client := http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	return resp.StatusCode == http.StatusOK
-}
-
-type webStartOptions struct {
-	port         int
-	host         string
-	authToken    string
-	secureCookie bool
-	publicURL    string
-	allowHTTP    bool
-	devMode      bool
-	noOpen       bool
-	demoMode     bool
-	managed      bool
-	cfgDir       string
-	sockPath     string
+type webOptions struct {
+	port      int
+	host      string
+	publicURL string
+	allowHTTP bool
+	noOpen    bool
+	demoMode  bool
+	managed   bool
+	cfgDir    string
 }
 
 func effectivePort(port int, managed bool) int {
@@ -232,134 +80,62 @@ func effectivePort(port int, managed bool) int {
 	return port
 }
 
-func configureWebStartCmd(cmd *cobra.Command) {
+func newWebCmd() *cobra.Command {
 	var (
-		port          int
-		host          string
-		authToken     string
-		secureCookie  bool
-		publicURL     string
-		allowHTTP     bool
-		devMode       bool
-		noOpen        bool
-		foreground    bool
-		demoMode      bool
-		managed       bool
+		o             webOptions
 		configDirFlag string
-		sockPath      string
 	)
 
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
-		if err := applyWebYAMLDefaults(cmd, cfgDir, &port, &host, &authToken, &secureCookie, &noOpen); err != nil {
-			return err
-		}
-		if err := applyPublicDefaults(cmd, cfgDir, &publicURL, &allowHTTP); err != nil {
-			return err
-		}
-		if err := (config.WebYAMLConfig{PublicURL: publicURL}).Validate(); err != nil {
-			return err
-		}
-		if !foreground && cmd.Name() == "start" &&
-			!managed &&
-			!cmd.Flags().Changed("config-dir") &&
-			!cmd.Flags().Changed("port") &&
-			!cmd.Flags().Changed("host") &&
-			!cmd.Flags().Changed("auth-token") &&
-			!cmd.Flags().Changed("secure-cookie") &&
-			!cmd.Flags().Changed("public-url") &&
-			!cmd.Flags().Changed("allow-http") &&
-			!cmd.Flags().Changed("no-open") &&
-			!cmd.Flags().Changed("dev") &&
-			!cmd.Flags().Changed("demo") &&
-			!cmd.Flags().Changed("sock") {
-			if info, pidErr := readWebPID(cfgDir); pidErr != nil || info == nil || !isProcessAlive(info.PID) {
-				svcStatus, svcErr := webStatusFunc()
-				if svcErr != nil {
-					if !errors.Is(svcErr, service.ErrUnsupportedOS) {
-						return fmt.Errorf("check web service status: %w", svcErr)
-					}
-				} else if svcStatus == "starting" || svcStatus == "stopping" {
-					fmt.Fprintf(cmd.OutOrStdout(), "actr web dashboard service is %s.\n", svcStatus)
-					return nil
-				} else if svcStatus == "installed/stopped" || svcStatus == "running" {
-					if svcStatus == "running" {
-						fmt.Fprintln(cmd.OutOrStdout(), "🚀 actr web dashboard service is already running")
-						return nil
-					}
-					if pidErr == nil {
-						_ = removeWebPID(cfgDir)
-					}
-					if err := webStartFunc(); err != nil {
-						return fmt.Errorf("start web service: %w", err)
-					}
-					fmt.Fprintln(cmd.OutOrStdout(), "🚀 actr web dashboard service started")
-					return nil
-				}
-			}
-		}
-		opts := webStartOptions{
-			port:         effectivePort(port, managed),
-			host:         host,
-			authToken:    strings.TrimSpace(authToken),
-			secureCookie: secureCookie,
-			publicURL:    publicURL,
-			allowHTTP:    allowHTTP,
-			devMode:      devMode,
-			noOpen:       noOpen,
-			demoMode:     demoMode,
-			managed:      managed,
-			cfgDir:       cfgDir,
-			sockPath:     sockPath,
-		}
-		if foreground {
-			return runWebForeground(cmd, opts)
-		}
-		return startWebBackgroundFunc(cmd, opts)
-	}
-
-	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), fmt.Sprintf("port to listen on (default %d or ACTR_WEB_PORT)", service.DefaultWebPort))
-	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), fmt.Sprintf("host/interface to bind on (default %s or ACTR_WEB_HOST)", service.DefaultWebHost))
-	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "token that logs in as admin, besides the access keys of 'actr keys' (env ACTR_WEB_TOKEN)")
-	cmd.Flags().BoolVar(&secureCookie, "secure-cookie", resolveDefaultSecureCookie(), "set Secure flag on auth cookie (env ACTR_WEB_SECURE_COOKIE; enable behind TLS-terminating reverse proxies)")
-	cmd.Flags().StringVar(&publicURL, "public-url", "", "HTTPS address that people use")
-	cmd.Flags().BoolVar(&allowHTTP, "allow-http", false, "serve plain HTTP on the network")
-	cmd.Flags().BoolVar(&devMode, "dev", false, "run in development proxy mode")
-	cmd.Flags().BoolVar(&noOpen, "no-open", resolveDefaultNoOpen(), "do not open browser automatically (env ACTR_WEB_NO_OPEN)")
-	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "run in foreground attached to terminal")
-	cmd.Flags().BoolVar(&demoMode, "demo", false, "run web dashboard with simulated live workflow execution and telemetry")
-	cmd.Flags().BoolVar(&managed, "managed", false, "internal: mark process as managed by an OS service")
-	_ = cmd.Flags().MarkHidden("managed")
-	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
-	cmd.Flags().StringVar(&sockPath, "sock", "", "path to daemon unix socket")
-
-	_ = cmd.MarkFlagDirname("config-dir")
-	_ = cmd.MarkFlagFilename("sock")
-}
-
-func newWebCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "web [flags]",
-		Short: "Start and manage the actr web dashboard",
-		Long: `Start the actr web dashboard HTTP server with REST APIs, live telemetry, and embedded UI.
+		Short: "Run the actr web dashboard",
+		Long: `Run the actr web dashboard in this terminal until Ctrl+C.
+If a dashboard already runs for the config folder, it is opened instead.
 
-By default, "actr web" runs as a background process and returns to your shell immediately.
-To view or control the server, use:
+To run it in the background as an OS service:
+  actr web install
+  actr web start
   actr web status
   actr web stop
-  actr web install
   actr web uninstall
 
 Examples:
   actr web
   actr web --demo
-  actr web --no-open
-  actr web --port 18490
-  actr web --host 0.0.0.0 --no-open
-  actr web --foreground`,
+  actr web --no-open --port 18500
+  actr web --host 0.0.0.0`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			o.cfgDir = resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
+			cfg, err := config.LoadWebYAMLConfig(o.cfgDir)
+			if err != nil {
+				return err
+			}
+			if err := applyWebYAMLDefaults(cmd, cfg, &o.port, &o.host); err != nil {
+				return err
+			}
+			if !cmd.Flags().Changed("public-url") {
+				o.publicURL = strings.TrimSpace(cfg.PublicURL)
+			}
+			if err := (config.WebYAMLConfig{PublicURL: o.publicURL}).Validate(); err != nil {
+				return err
+			}
+			o.allowHTTP = cfg.AllowHTTP
+			o.port = effectivePort(o.port, o.managed)
+			return runWebForeground(cmd, o)
+		},
 	}
 
-	configureWebStartCmd(cmd)
+	f := cmd.Flags()
+	f.IntVarP(&o.port, "port", "p", service.DefaultWebPort, "port to listen on")
+	f.StringVar(&o.host, "host", service.DefaultWebHost, "host/interface to bind on")
+	f.StringVar(&o.publicURL, "public-url", "", "HTTPS address that people use")
+	f.BoolVar(&o.noOpen, "no-open", false, "do not open browser automatically")
+	f.BoolVar(&o.demoMode, "demo", false, "run web dashboard with simulated live workflow execution and telemetry")
+	f.BoolVar(&o.managed, "managed", false, "internal: mark process as managed by an OS service")
+	_ = f.MarkHidden("managed")
+	f.StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
+	_ = cmd.MarkFlagDirname("config-dir")
 
 	cmd.AddCommand(
 		newWebStartCmd(),
@@ -369,60 +145,6 @@ Examples:
 		newWebUninstallCmd(),
 	)
 
-	return cmd
-}
-
-func newWebInstallCmd() *cobra.Command {
-	var (
-		binPath       string
-		configDirFlag string
-		host          string
-		port          int
-		secureCookie  bool
-		noOpen        bool
-	)
-
-	cmd := &cobra.Command{
-		Use:   "install [flags]",
-		Short: "Install the actr web dashboard as a native OS service",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfgDir := resolveConfigDir(configDirFlag, cmd.Flags().Changed("config-dir"))
-			cfg, err := config.LoadWebYAMLConfig(cfgDir)
-			if err != nil {
-				return err
-			}
-			if err := applyWebYAMLDefaults(cmd, cfgDir, &port, &host, nil, &secureCookie, &noOpen); err != nil {
-				return err
-			}
-			p := port
-			sc := secureCookie
-			cfg.Host = host
-			cfg.Port = &p
-			cfg.SecureCookie = &sc
-			restore, err := keepWebConfig(cfgDir)
-			if err != nil {
-				return fmt.Errorf("read web config: %w", err)
-			}
-			if err := config.SaveWebConfig(cfgDir, cfg); err != nil {
-				return fmt.Errorf("save web config: %w", err)
-			}
-			if err := webInstallFunc(binPath, cfgDir, noOpen); err != nil {
-				return errors.Join(fmt.Errorf("install web service: %w", err), restore())
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "Web service installed successfully")
-			return nil
-		},
-	}
-
-	cmd.Flags().StringVar(&binPath, "bin", "", "Path to actr binary (defaults to current executable)")
-	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
-	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), fmt.Sprintf("host/interface to bind on (default %s or ACTR_WEB_HOST)", service.DefaultWebHost))
-	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), fmt.Sprintf("port to listen on (default %d or ACTR_WEB_PORT)", service.DefaultWebPort))
-	cmd.Flags().BoolVar(&secureCookie, "secure-cookie", resolveDefaultSecureCookie(), "set Secure flag on auth cookie (env ACTR_WEB_SECURE_COOKIE)")
-	cmd.Flags().BoolVar(&noOpen, "no-open", resolveDefaultNoOpen(), "do not open browser automatically (env ACTR_WEB_NO_OPEN)")
-	_ = cmd.MarkFlagFilename("bin")
-	_ = cmd.MarkFlagDirname("config-dir")
 	return cmd
 }
 
@@ -441,322 +163,125 @@ func newWebUninstallCmd() *cobra.Command {
 	}
 }
 
+// webServiceState is the state of the OS service; a system without one has none installed.
+func webServiceState() (string, error) {
+	status, err := webStatusFunc()
+	if errors.Is(err, service.ErrUnsupportedOS) {
+		return "not installed", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("check web service status: %w", err)
+	}
+	if status == "installed/stopped" {
+		return "stopped", nil
+	}
+	return status, nil
+}
+
 func newWebStartCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "start [flags]",
-		Short: "Start the actr web dashboard server",
+	return &cobra.Command{
+		Use:   "start",
+		Short: "Start the installed dashboard service",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			state, err := webServiceState()
+			if err != nil {
+				return err
+			}
+			switch state {
+			case "not installed":
+				return errWebNotInstalled
+			case "running", "starting", "stopping":
+				fmt.Fprintf(cmd.OutOrStdout(), "Dashboard: %s\n", state)
+				return nil
+			}
+			if err := webStartFunc(); err != nil {
+				return fmt.Errorf("start web service: %w", err)
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "Dashboard started")
+			return nil
+		},
 	}
-	configureWebStartCmd(cmd)
-	return cmd
-}
-
-func isManagedWebServiceRunning() (bool, error) {
-	svcStatus, svcErr := webStatusFunc()
-	if svcErr != nil {
-		if errors.Is(svcErr, service.ErrUnsupportedOS) {
-			return false, nil
-		}
-		return false, fmt.Errorf("check web service status: %w", svcErr)
-	}
-	return svcStatus == "running" || svcStatus == "starting" || svcStatus == "stopping", nil
-}
-
-func stopManagedWebService(cmd *cobra.Command, cfgDir string) error {
-	if err := webStopFunc(); err != nil {
-		return fmt.Errorf("stop web service: %w", err)
-	}
-	_ = removeWebPID(cfgDir)
-	fmt.Fprintln(cmd.OutOrStdout(), "🛑 actr web dashboard service stopped")
-	return nil
 }
 
 func newWebStopCmd() *cobra.Command {
-	var configDirFlag string
-
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "stop",
-		Short: "Stop the background actr web dashboard server",
+		Short: "Stop the installed dashboard service",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configDirChanged := cmd.Flags().Changed("config-dir")
-			cfgDir := resolveConfigDir(configDirFlag, configDirChanged)
-			if !configDirChanged {
-				running, err := isManagedWebServiceRunning()
-				if err != nil {
-					return err
-				}
-				if running {
-					return stopManagedWebService(cmd, cfgDir)
-				}
+			state, err := webServiceState()
+			if err != nil {
+				return err
 			}
-			info, err := readWebPID(cfgDir)
-			if err == nil && isProcessAlive(info.PID) {
-				if configDirChanged && info.Managed {
-					return fmt.Errorf("dashboard in %s is managed by the OS service; run 'actr web stop' without --config-dir", cfgDir)
-				}
-				if err := terminateProcess(info.PID); err != nil {
-					return fmt.Errorf("failed to terminate dashboard process (PID %d): %w", info.PID, err)
-				}
-				_ = removeWebPID(cfgDir)
-				fmt.Fprintf(cmd.OutOrStdout(), "🛑 actr web dashboard stopped (PID %d)\n", info.PID)
+			if state == "not installed" || state == "stopped" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Dashboard: %s\n", state)
 				return nil
 			}
-			_ = removeWebPID(cfgDir)
-			fmt.Fprintln(cmd.OutOrStdout(), "actr web dashboard is not running.")
-			return nil //nolint:nilerr // Dashboard is already stopped, stopping is a no-op success
+			if err := webStopFunc(); err != nil {
+				return fmt.Errorf("stop web service: %w", err)
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "Dashboard stopped")
+			return nil
 		},
 	}
-
-	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
-	_ = cmd.MarkFlagDirname("config-dir")
-	return cmd
 }
 
 func maybePrintHeadlessWebTip(cmd *cobra.Command, host string) {
 	if isHeadlessFunc() && isTerminalFunc(os.Stdout.Fd()) && isLoopbackHost(host) {
-		fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr service install --headless --public-url https://<your-domain>".`)
+		fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr web install --host 0.0.0.0", or with --public-url for an HTTPS address.`)
 	}
 }
 
 func newWebStatusCmd() *cobra.Command {
-	var (
-		configDirFlag string
-		hostFlag      string
-	)
-
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "status",
-		Short: "Check the running status of the actr web dashboard",
+		Short: "Show the state of the dashboard service",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configDirChanged := cmd.Flags().Changed("config-dir")
-			cfgDir := resolveConfigDir(configDirFlag, configDirChanged)
-			yamlCfg, err := config.LoadWebYAMLConfig(cfgDir)
+			cfg, err := config.LoadWebYAMLConfig(resolveConfigDir("", false))
 			if err != nil {
 				return err
 			}
-
-			info, pidErr := readWebPID(cfgDir)
-			if pidErr == nil {
-				if isProcessAlive(info.PID) {
-					host := strings.TrimSpace(hostFlag)
-					if host == "" {
-						host = strings.TrimSpace(info.Host)
-					}
-					if host == "" {
-						host = strings.TrimSpace(yamlCfg.Host)
-					}
-					if host == "" {
-						host = resolveDefaultHost()
-					}
-					targetURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(info.Port)))
-					if checkServerHealthWithAuth(host, info.Port, resolveDefaultWebToken()) {
-						fmt.Fprintf(cmd.OutOrStdout(), "● actr web dashboard is running at %s (PID %d)\n", targetURL, info.PID)
-					} else {
-						fmt.Fprintf(cmd.OutOrStdout(), "▲ actr web dashboard process is running (PID %d) but unresponsive at %s\n", info.PID, targetURL)
-					}
-					maybePrintHeadlessWebTip(cmd, host)
-					return nil
+			state, err := webServiceState()
+			if err != nil {
+				return err
+			}
+			if cfg.Host == "" {
+				cfg.Host = service.DefaultWebHost
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Dashboard: %s\n", state)
+			if state == "running" {
+				port := service.DefaultWebPort
+				if cfg.Port != nil {
+					port = effectivePort(*cfg.Port, true)
 				}
-				// Stale PID file: process is dead
-				_ = removeWebPID(cfgDir)
+				cfg.Port = &port
+				fmt.Fprintf(cmd.OutOrStdout(), "Address: %s\n", serverAddress(cfg))
 			}
-
-			if !configDirChanged {
-				svcStatus, svcErr := webStatusFunc()
-				if svcErr != nil {
-					if !errors.Is(svcErr, service.ErrUnsupportedOS) {
-						return fmt.Errorf("check web service status: %w", svcErr)
-					}
-					fmt.Fprintln(cmd.OutOrStdout(), "○ actr web dashboard is stopped.")
-				} else {
-					switch svcStatus {
-					case "running":
-						fmt.Fprintln(cmd.OutOrStdout(), "● actr web dashboard service is running.")
-					case "starting", "stopping":
-						fmt.Fprintf(cmd.OutOrStdout(), "▲ actr web dashboard service is %s.\n", svcStatus)
-					case "installed/stopped":
-						fmt.Fprintln(cmd.OutOrStdout(), "○ actr web dashboard is stopped (OS service installed).")
-					default:
-						fmt.Fprintln(cmd.OutOrStdout(), "○ actr web dashboard is stopped.")
-					}
-				}
-			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "○ actr web dashboard is stopped.")
+			if cfg.PublicURL == "" {
+				maybePrintHeadlessWebTip(cmd, cfg.Host)
 			}
-
-			effectiveHost := strings.TrimSpace(hostFlag)
-			if effectiveHost == "" {
-				effectiveHost = strings.TrimSpace(yamlCfg.Host)
-			}
-			if effectiveHost == "" {
-				effectiveHost = resolveDefaultHost()
-			}
-			maybePrintHeadlessWebTip(cmd, effectiveHost)
 			return nil
 		},
 	}
-
-	cmd.Flags().StringVar(&configDirFlag, "config-dir", config.DefaultConfigDir(), "path to directory containing runner configuration and daemon socket")
-	cmd.Flags().StringVar(&hostFlag, "host", "", "host/interface used by the dashboard (defaults to recorded bind address or ACTR_WEB_HOST)")
-	_ = cmd.MarkFlagDirname("config-dir")
-	return cmd
 }
 
-func buildBackgroundWebArgs(opts webStartOptions) []string {
-	args := []string{
-		"web", "--foreground",
-		"--port", strconv.Itoa(opts.port),
-		"--host", opts.host,
-		"--no-open",
-		fmt.Sprintf("--secure-cookie=%t", opts.secureCookie),
-		"--public-url", opts.publicURL,
-		fmt.Sprintf("--allow-http=%t", opts.allowHTTP),
-	}
-	if opts.devMode {
-		args = append(args, "--dev")
-	}
-	if opts.demoMode {
-		args = append(args, "--demo")
-	}
-	if opts.cfgDir != "" {
-		args = append(args, "--config-dir", opts.cfgDir)
-	}
-	if opts.sockPath != "" {
-		args = append(args, "--sock", opts.sockPath)
-	}
-	return args
-}
-
-func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
-	port, host, noOpen, cfgDir := opts.port, opts.host, opts.noOpen, opts.cfgDir
-	if host == "" {
-		host = service.DefaultWebHost
-	}
-	opts.host = host
-	// 1. Check if already running
-	if info, err := readWebPID(cfgDir); err == nil {
-		if isProcessAlive(info.PID) {
-			if checkServerHealthWithAuth(host, info.Port, opts.authToken) {
-				serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(info.Port)))
-				fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard is already running at %s (PID %d)\n", serverURL, info.PID)
-				if !noOpen {
-					_ = openBrowserFunc(cmp.Or(opts.publicURL, browserURL(cfgDir, serverURL, isRemoteWeb(info.Host, opts.publicURL))))
-				}
-				return nil
-			}
-			return fmt.Errorf("actr web dashboard process is already running (PID %d) but unresponsive at port %d; stop it first with 'actr web stop'", info.PID, info.Port)
-		}
-		// Stale PID file: process is dead
-		_ = removeWebPID(cfgDir)
-	}
-
-	token := opts.authToken
-	// The child writes to a log file, so a first key is shown here.
-	showFirstKey(cmd, opts)
-
-	// 2. Resolve executable
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("failed to determine executable path: %w", err)
-	}
-
-	args := buildBackgroundWebArgs(opts)
-
-	child := platform.CommandContext(context.Background(), exe, args...)
-	// Pass auth token via environment variable rather than argv so it is not exposed in process listings.
-	if token != "" {
-		platform.ApplyCommandEnv(child, os.Environ(), map[string]string{"ACTR_WEB_TOKEN": token})
-	}
-	setSysProcAttr(child)
-
-	if err := os.MkdirAll(cfgDir, 0700); err != nil {
-		return fmt.Errorf("create config dir %s: %w", cfgDir, err)
-	}
-	logPath := webLogPath(cfgDir)
-	if fi, err := os.Stat(logPath); err == nil && fi.Size() > 5*1024*1024 {
-		_ = os.Rename(logPath, logPath+".1")
-	}
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-	if err == nil {
-		child.Stdout = logFile
-		child.Stderr = logFile
-		defer func() { _ = logFile.Close() }()
-	}
-
-	if err := child.Start(); err != nil {
-		return fmt.Errorf("failed to spawn web dashboard process: %w", err)
-	}
-
-	childErrChan := make(chan error, 1)
-	go func() {
-		childErrChan <- child.Wait()
-	}()
-
-	// 3. Poll checkServerHealth until server is ready (up to 4 seconds)
-	serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(port)))
-	deadline := time.Now().Add(4 * time.Second)
-	ready := false
-
-	for time.Now().Before(deadline) {
-		effectivePort := port
-		if effectivePort == 0 {
-			if pidInfo, err := readWebPID(cfgDir); err == nil && pidInfo.Port > 0 {
-				effectivePort = pidInfo.Port
-			}
-		}
-		if effectivePort > 0 && checkServerHealthWithAuth(host, effectivePort, token) {
-			ready = true
-			serverURL = fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(effectivePort)))
-			break
-		}
-		select {
-		case err := <-childErrChan:
-			if err != nil {
-				return fmt.Errorf("web dashboard exited unexpectedly (%w): check logs at %s", err, logPath)
-			}
-			return fmt.Errorf("web dashboard exited unexpectedly: check logs at %s", logPath)
-		default:
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-
-	if !ready {
-		_ = child.Process.Kill()
-		return fmt.Errorf("timed out waiting for web dashboard to start on %s (check logs at %s)", serverURL, logPath)
-	}
-
-	fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard started in background at %s (PID %d)\n", serverURL, child.Process.Pid)
-	warnUnencrypted(cmd.OutOrStdout(), opts)
-	fmt.Fprintln(cmd.OutOrStdout(), "To stop: actr web stop | Status: actr web status")
-
-	if !noOpen {
-		_ = openBrowserFunc(cmp.Or(opts.publicURL, browserURL(cfgDir, serverURL, isRemoteWeb(host, opts.publicURL))))
-	}
-
-	return nil
-}
-
-func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
+func runWebForeground(cmd *cobra.Command, opts webOptions) (retErr error) {
 	// After an update this process turns into the new program. Registered first, so that it
-	// runs last: the lock, the PID file and the database are released by then.
-	var runNewProgram func(token string) error
+	// runs last: the lock and the database are released by then.
+	var runNewProgram func() error
 	defer func() {
 		if retErr == nil && runNewProgram != nil {
-			retErr = runNewProgram(opts.authToken)
+			retErr = runNewProgram()
 		}
 	}()
 
-	port, host, devMode, noOpen, demoMode, cfgDir, sockPath := opts.port, opts.host, opts.devMode, opts.noOpen, opts.demoMode, opts.cfgDir, opts.sockPath
+	port, host, demoMode, cfgDir := opts.port, opts.host, opts.demoMode, opts.cfgDir
 	if host == "" {
 		host = service.DefaultWebHost
 	}
 	opts.host = host
-
-	if info, err := readWebPID(cfgDir); err == nil && isProcessAlive(info.PID) {
-		displayHost := webDisplayHost(info.Host)
-		return fmt.Errorf("actr web dashboard is already running at http://%s (PID %d)", net.JoinHostPort(displayHost, strconv.Itoa(info.Port)), info.PID)
-	}
 
 	if err := os.MkdirAll(cfgDir, 0700); err != nil {
 		return fmt.Errorf("create config dir %s: %w", cfgDir, err)
@@ -764,10 +289,20 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 
 	lockPath := filepath.Join(cfgDir, "web.lock")
 	wLock, err := acquireFileLock(lockPath)
+	if errors.Is(err, ErrAlreadyLocked) {
+		if openRunningDashboard(cmd, opts, lockPath) {
+			return nil
+		}
+		return fmt.Errorf("a dashboard already runs for %s. Stop it with Ctrl+C in its terminal, or with \"actr web stop\". For a second one use another --config-dir and --port", cfgDir)
+	}
 	if err != nil {
 		return fmt.Errorf("acquire web lock (%s): %w", lockPath, err)
 	}
 	defer func() { _ = wLock.Release() }()
+	// The address of an earlier run must not be read while this one starts.
+	if err := wLock.f.Truncate(0); err != nil {
+		return fmt.Errorf("empty web lock: %w", err)
+	}
 	showFirstKey(cmd, opts)
 
 	webCfg, err := config.LoadWebYAMLConfig(cfgDir)
@@ -775,16 +310,13 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 		return err
 	}
 	serverCfg := web.ServerConfig{
-		Name:         webCfg.Name,
-		PublicURL:    opts.publicURL,
-		AllowHTTP:    opts.allowHTTP,
-		Port:         port,
-		Host:         host,
-		AuthToken:    opts.authToken,
-		SecureCookie: opts.secureCookie,
-		ConfigDir:    cfgDir,
-		DevMode:      devMode,
-		Version:      GetVersion(),
+		Name:      webCfg.Name,
+		PublicURL: opts.publicURL,
+		AllowHTTP: opts.allowHTTP,
+		Port:      port,
+		Host:      host,
+		ConfigDir: cfgDir,
+		Version:   GetVersion(),
 	}
 
 	masker := engine.NewSecretMasker()
@@ -799,23 +331,14 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 		}
 		defer cleanup()
 	} else {
-		// 1. Monitor Client (EventSubscriber & MetricsProvider)
-		// Always initialize when sockPath is available because monitor.Client dials lazily on HTTP request
-		if sockPath == "" {
-			sockPath = filepath.Join(cfgDir, "daemon.sock")
-		}
+		// 1. Monitor Client (EventSubscriber & MetricsProvider); it dials on the first request
+		sockPath := filepath.Join(cfgDir, "daemon.sock")
 		serverCfg.DaemonSocket = sockPath
-		var mClient *monitor.Client
-		if sockPath != "" {
-			mClient = monitor.NewClient(sockPath)
-			mAdapter := &monitorClientAdapter{client: mClient}
-			serverCfg.EventSubscriber = mAdapter
-			serverCfg.MetricsProvider = mAdapter
-			serverCfg.UptimeProvider = mAdapter
-		}
-
-		// The settings work on this config folder's own files, whatever daemon --sock names.
-		ownDaemon := monitor.NewClient(filepath.Join(cfgDir, "daemon.sock"))
+		ownDaemon := monitor.NewClient(sockPath)
+		mAdapter := &monitorClientAdapter{client: ownDaemon}
+		serverCfg.EventSubscriber = mAdapter
+		serverCfg.MetricsProvider = mAdapter
+		serverCfg.UptimeProvider = mAdapter
 
 		// 2. History RunStore
 		dbPath := filepath.Join(cfgDir, "history.db")
@@ -846,9 +369,8 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 	serverCfg.Masker = masker
 
 	srv := web.NewServer(serverCfg)
-
 	if err := srv.Start(ctx); err != nil {
-		return fmt.Errorf("failed to start web dashboard on port %d: %w", port, err)
+		return fmt.Errorf("failed to start web dashboard on port %d (choose another with --port): %w", port, err)
 	}
 	defer func() {
 		_ = srv.Stop()
@@ -863,26 +385,18 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 		}
 	}
 
-	if err := writeWebPIDInfo(cfgDir, webPIDInfo{
-		PID:       os.Getpid(),
-		Port:      actualPort,
-		Host:      host,
-		Managed:   opts.managed,
-		StartedAt: time.Now().UTC(),
-	}); err != nil {
-		logger.Debug("[web] Failed to write PID file: %v", err)
-	}
-	defer func() { _ = removeOwnWebPID(cfgDir) }()
-
 	serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(actualPort)))
+	if err := wLock.writeWebAddress(webAddress{URL: serverURL, PublicURL: opts.publicURL, Remote: isRemoteWeb(host, opts.publicURL)}); err != nil {
+		logger.Warn("web: a second \"actr web\" cannot open this dashboard", "error", err)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard running at %s (PID %d)\n", serverURL, os.Getpid())
 	warnUnencrypted(cmd.OutOrStdout(), opts)
-	if devMode {
+	if os.Getenv("ACTR_DEV_PROXY_URL") != "" {
 		fmt.Fprintln(cmd.OutOrStdout(), "🛠️  Development mode enabled (proxy ready)")
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "Press Ctrl+C to stop")
 
-	if !noOpen {
+	if !opts.noOpen && !opts.managed && !isHeadlessFunc() {
 		go func() {
 			select {
 			case <-time.After(100 * time.Millisecond):

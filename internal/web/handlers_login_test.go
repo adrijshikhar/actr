@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,16 +47,6 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	assert.Equal(t, cookie.Name, cleared[0].Name)
 	assert.Negative(t, cleared[0].MaxAge)
 	assert.Equal(t, http.StatusUnauthorized, status(proof, cookie))
-}
-
-func TestLoginWithCodeFromToken(t *testing.T) {
-	srv := authServer(t, ServerConfig{AuthToken: "t"})
-	location := serve(t, srv, call{method: "GET", target: "/?token=t"}).Header().Get("Location")
-	_, code, found := strings.Cut(location, "#login=")
-	require.True(t, found, location)
-	body := `{"code":"` + code + `"}`
-	assert.Equal(t, http.StatusOK, serve(t, srv, call{method: "POST", target: "/api/login", body: body}).Code)
-	assert.Equal(t, http.StatusUnauthorized, serve(t, srv, call{method: "POST", target: "/api/login", body: body}).Code)
 }
 
 func TestLoginBodyLimits(t *testing.T) {
@@ -124,29 +112,6 @@ func TestSleepEndsWithRequest(t *testing.T) {
 	assert.Less(t, time.Since(start), time.Second)
 }
 
-func TestSettingTokenStillWorks(t *testing.T) {
-	srv := authServer(t, ServerConfig{Host: "0.0.0.0", AuthToken: "old-token"})
-	rec := serve(t, srv, call{method: "GET", target: "/api/status", host: "192.168.1.50:18490", header: bearer("old-token")})
-	assert.Equal(t, http.StatusOK, rec.Code)
-	rec = serve(t, srv, call{method: "POST", target: "/api/login", body: `{"key":"old-token"}`, host: "192.168.1.50:18490"})
-	assert.Equal(t, http.StatusOK, rec.Code)
-}
-
-func TestDamagedAuthFileStillAllowsSetting(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "auth.json")
-	require.NoError(t, os.WriteFile(path, []byte("{oops"), 0o600))
-	srv := authServer(t, ServerConfig{ConfigDir: dir, Host: "0.0.0.0", AuthToken: "t"})
-
-	proof, cookie := logIn(t, srv, "t")
-	assert.Equal(t, http.StatusOK, serve(t, srv, call{method: "GET", target: "/api/status", header: proof, cookie: cookie}).Code)
-	assert.Equal(t, http.StatusOK, serve(t, srv, call{method: "GET", target: "/api/status", header: bearer("t")}).Code)
-	assert.Equal(t, http.StatusUnauthorized, serve(t, srv, call{method: "GET", target: "/api/status", header: bearer("other")}).Code)
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "{oops", string(data))
-}
-
 type versionProvider struct {
 	mockUptimeMetricsProvider
 	version string
@@ -177,7 +142,7 @@ func TestName(t *testing.T) {
 	assert.False(t, got.Unencrypted)
 
 	for _, cfg := range []ServerConfig{{PublicURL: "https://a.example"}, {Host: "0.0.0.0", AllowHTTP: true}} {
-		cfg.AuthToken = "t"
-		assert.False(t, ask(authServer(t, cfg), bearer("t")).Unencrypted)
+		srv := authServer(t, cfg)
+		assert.False(t, ask(srv, bearer(newKey(t, srv, "boss", webauth.Admin))).Unencrypted)
 	}
 }

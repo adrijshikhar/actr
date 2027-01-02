@@ -204,7 +204,6 @@ func TestServer_Runs_SearchWorkflowAndCancelledStatus(t *testing.T) {
 func TestServer_SecurityInvariants_NewFieldsAndActions(t *testing.T) {
 	srv := NewServer(ServerConfig{
 		Host:              "0.0.0.0",
-		AuthToken:         "secret-token-xyz",
 		DaemonController:  &mockDaemonController{statusStr: "running"},
 		DaemonSocket:      "/tmp/actr/daemon.sock",
 		MaxConcurrentJobs: 2,

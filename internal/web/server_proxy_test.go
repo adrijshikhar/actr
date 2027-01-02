@@ -90,11 +90,15 @@ func wait(t *testing.T, done <-chan struct{}, what string) {
 }
 
 func TestProxy_EveryAPIRoute(t *testing.T) {
-	other := authServer(t, ServerConfig{AuthToken: savedKey, Name: "home-server"})
+	other := authServer(t, ServerConfig{PublicURL: "https://b.example", Name: "home-server"})
+	otherKey := newKey(t, other, "theirs", webauth.Admin)
 	otherWeb := httptest.NewServer(other)
 	t.Cleanup(otherWeb.Close)
 	t.Cleanup(func() { _ = other.Stop() })
 	srv, key := proxyServer(t, ServerConfig{}, otherWeb.URL)
+	saved := servers.Open(srv.cfg.ConfigDir)
+	require.NoError(t, saved.Remove("home-server"))
+	require.NoError(t, saved.Add(servers.Server{Name: "home-server", Address: otherWeb.URL, Key: otherKey}))
 	front := httptest.NewServer(srv)
 	t.Cleanup(front.Close)
 

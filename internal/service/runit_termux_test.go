@@ -33,7 +33,7 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 	binPath := "/data/data/com.termux/files/home/my 'bin'/actr"
 	workDir := "/data/data/com.termux/files/home/my 'work' dir/.actr"
 
-	script := GenerateTermuxWebRunScript(binPath, workDir, true)
+	script := GenerateTermuxWebRunScript(binPath, workDir)
 
 	if !strings.HasPrefix(script, "#!/bin/sh\n") {
 		t.Fatalf("expected #!/bin/sh header, got: %q", script)
@@ -41,9 +41,7 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 	for _, want := range []string{
 		`'/data/data/com.termux/files/home/my '\''bin'\''/actr'`,
 		`'web'`,
-		`'--foreground'`,
 		`'--managed'`,
-		`'--no-open=true'`,
 		`'--config-dir'`,
 		`'/data/data/com.termux/files/home/my '\''work'\'' dir/.actr'`,
 	} {
@@ -51,15 +49,10 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 			t.Errorf("expected %s in web run script, got:\n%s", want, script)
 		}
 	}
-	for _, forbidden := range []string{"--host", "--port", "auth_token", "auth-token", "ACTR_WEB_TOKEN"} {
+	for _, forbidden := range []string{"--host", "--port"} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("web run script must never contain %q, got:\n%s", forbidden, script)
 		}
-	}
-
-	falseScript := GenerateTermuxWebRunScript(binPath, workDir, false)
-	if !strings.Contains(falseScript, `'--no-open=false'`) {
-		t.Errorf("expected '--no-open=false' in web run script, got:\n%s", falseScript)
 	}
 }
 
@@ -132,7 +125,7 @@ func TestRunitHelperProcess(t *testing.T) {
 }
 
 func TestTermuxServiceLifecycle(t *testing.T) {
-	webScript := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg", true)
+	webScript := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg")
 
 	cases := []struct {
 		svcName string
@@ -192,6 +185,21 @@ func TestTermuxServiceLifecycle(t *testing.T) {
 				if info.Mode().Perm() != 0o700 {
 					t.Fatalf("expected mode 0700 on %s, got %o", p, info.Mode().Perm())
 				}
+			}
+			// runit starts a new service folder within seconds, unless it holds "down"
+			downPath := filepath.Join(svBase, tc.svcName, "down")
+			if _, err := os.Stat(downPath); err != nil {
+				t.Fatalf("install must not start the service: %v", err)
+			}
+			if err := termuxStartService(svBase, fakeExec, tc.svcName); err != nil {
+				t.Fatalf("start failed: %v", err)
+			}
+			_ = os.Remove(recordFile) // the calls are checked from here on
+			if err := termuxInstallService(svBase, prefix, tc.svcName, tc.script); err != nil {
+				t.Fatalf("reinstall failed: %v", err)
+			}
+			if _, err := os.Stat(downPath); !os.IsNotExist(err) {
+				t.Fatalf("no down file after start and reinstall, got: %v", err)
 			}
 			logRunBytes, err := os.ReadFile(logRunPath)
 			if err != nil {
@@ -532,6 +540,23 @@ func TestTermuxStop_GracefulWaitAndPolling(t *testing.T) {
 	}
 	if statusCalls < 3 {
 		t.Fatalf("expected at least 3 status polls, got %d", statusCalls)
+	}
+}
+
+func TestTermuxInstallWritesRunLast(t *testing.T) {
+	root := t.TempDir()
+	prefix := filepath.Join(root, "file")
+	if err := os.WriteFile(prefix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := termuxInstallService(root, prefix, TermuxWebServiceName, "#!/bin/sh\n"); err == nil {
+		t.Fatal("expected the log folder to fail")
+	}
+	if _, err := os.Stat(filepath.Join(root, TermuxWebServiceName, "down")); err != nil {
+		t.Errorf("down must be written first: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, TermuxWebServiceName, "run")); !os.IsNotExist(err) {
+		t.Errorf("run must be written last, got: %v", err)
 	}
 }
 

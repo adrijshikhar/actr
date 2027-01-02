@@ -15,14 +15,18 @@ const ROWS: { id: StorageItemId; name: string; caption: string }[] = [
   { id: 'job_folders', name: 'Job folders', caption: 'Code and build files of finished jobs.' },
   { id: 'actions', name: 'Downloaded actions', caption: 'Downloaded again when a job needs them.' },
   { id: 'tools', name: 'Tools', caption: 'Node, Go and others. The next job has to download them.' },
+  { id: 'build_caches', name: 'Build caches', caption: 'Downloads and build results of Go, npm and pnpm. The next job takes longer.' },
   { id: 'daemon_log', name: 'Daemon log', caption: 'Shows why the daemon failed. Deleted for good.' },
 ];
 
 const BLOCKED = { jobs_running: 'Not while jobs run.', daemon_unknown: 'The daemon does not answer.' } as const;
 
-function captionFor(usual: string, item: StorageItem | undefined, measuring: boolean): string {
+function captionFor(row: (typeof ROWS)[number], status: Storage['status'], item: StorageItem | undefined, measuring: boolean): string {
   if (item?.blocked) return BLOCKED[item.blocked];
-  return item && item.bytes === 0 && !measuring ? 'Nothing to clean up.' : usual;
+  if (item && item.bytes === 0 && !measuring) return 'Nothing to clean up.';
+  return row.id === 'build_caches' && status?.separate_caches === false
+    ? 'Jobs no longer use these files. You can delete them.'
+    : row.caption;
 }
 
 function ItemRow({ row, storage, measuring }: { row: (typeof ROWS)[number]; storage: Storage; measuring: boolean }) {
@@ -32,7 +36,7 @@ function ItemRow({ row, storage, measuring }: { row: (typeof ROWS)[number]; stor
   const checked = storage.running
     ? (storage.status?.clean_up?.items ?? storage.chosen).includes(row.id)
     : !measuring && storage.selected.some((other) => other.id === row.id);
-  const caption = captionFor(row.caption, item, measuring);
+  const caption = captionFor(row, storage.status, item, measuring);
   const size = measuring ? '' : formatBytes(item?.bytes);
   const off = disabled && !storage.running && !measuring;
   return (
@@ -107,8 +111,8 @@ function Footer({ storage, measuring, isPhone }: { storage: Storage; measuring: 
   };
   const click = () => (storage.selected.some((item) => item.id === 'daemon_log') ? setAsking(true) : send());
   return (
-    <div className={cn('flex min-h-12 gap-3 py-2', isPhone ? 'flex-col' : 'items-center')}>
-      <p ref={line} role="status" tabIndex={-1} className="copy-13 min-w-0 flex-1 text-gray-900">{statusText(storage)}</p>
+    <div className={cn('flex gap-3 pt-4', isPhone ? 'flex-col' : 'items-center')}>
+      <p ref={line} role="status" tabIndex={-1} className={cn('copy-13 min-w-0 flex-1 text-gray-900', !isPhone && '-my-0.5')}>{statusText(storage)}</p>
       <AdminOnly allowed={admin}>
         <Button
           variant="secondary"
@@ -130,6 +134,11 @@ function Footer({ storage, measuring, isPhone }: { storage: Storage; measuring: 
 
 export function StorageCleanUp({ storage, isPhone }: { storage: Storage; isPhone: boolean }) {
   const { status } = storage;
+  // Hidden while empty; once shown it stays, so that the switch below does not jump.
+  const [hasCaches, setHasCaches] = React.useState(false);
+  const cacheBytes = status?.items.find((item) => item.id === 'build_caches')?.bytes ?? 0;
+  if (!hasCaches && cacheBytes > 0) setHasCaches(true);
+  const rows = ROWS.filter((row) => row.id !== 'build_caches' || hasCaches);
   // Not `scanned_at` alone: the scan after a clean-up has none, but keeps the old sizes.
   const measuring = !status || (!status.scanned_at && status.total_bytes === 0);
   return (
@@ -141,11 +150,11 @@ export function StorageCleanUp({ storage, isPhone }: { storage: Storage; isPhone
         </span>
       </div>
       <div className="divide-y divide-gray-400">
-        {ROWS.map((row) => <ItemRow key={row.id} row={row} storage={storage} measuring={measuring} />)}
+        {rows.map((row) => <ItemRow key={row.id} row={row} storage={storage} measuring={measuring} />)}
         <Footer storage={storage} measuring={measuring} isPhone={isPhone} />
       </div>
       {storage.notDeleted > 0 && (
-        <p role="status" className="copy-13 mt-2 text-amber-900">{notDeletedText(storage.notDeleted)}</p>
+        <p role="status" className="copy-13 mt-4 text-amber-900">{notDeletedText(storage.notDeleted)}</p>
       )}
     </div>
   );

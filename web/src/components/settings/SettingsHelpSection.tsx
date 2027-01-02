@@ -15,8 +15,8 @@ const REPORT_URL = 'https://github.com/adrijshikhar/actr/issues/new';
 
 const STEPS = [
   { name: 'Connect a repository', caption: 'Run this in its folder. For a second repository, see Documentation.', command: 'actr register' },
-  { name: 'Install the background service', command: 'actr service install' },
-  { name: 'Start the daemon', command: 'actr service start' },
+  { name: 'Install the background service', command: 'actr runner install' },
+  { name: 'Start the daemon', command: 'actr runner start' },
   { name: 'Send jobs to this computer', caption: 'Add this to the workflow file.', command: 'runs-on: self-hosted' },
 ];
 
@@ -24,7 +24,7 @@ const STEPS = [
 function captionFor({ command, caption }: (typeof STEPS)[number], other: string): string | undefined {
   if (!other) return caption;
   if (command === 'actr register') return `For a second repository, see Documentation. Run this on ${other}, in the folder of the repository:`;
-  return command.startsWith('actr service') ? `Run this on ${other}:` : caption;
+  return command.startsWith('actr runner') ? `Run this on ${other}:` : caption;
 }
 
 function Command({ command, isPhone }: { command: string; isPhone: boolean }) {

@@ -13,7 +13,7 @@ func (s *Server) requireLogin(w http.ResponseWriter, r *http.Request) (webauth.A
 	access, valid := check()
 	if !valid {
 		code := "login_key"
-		if !s.loginRequired() {
+		if !s.remote {
 			code = "login_local"
 		}
 		if hasBearer {

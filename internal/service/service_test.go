@@ -56,20 +56,3 @@ func TestResolveBinPath(t *testing.T) {
 		t.Fatalf("expected resolved autoPath, got %s (err: %v)", autoPath, err)
 	}
 }
-
-func TestConfigDirOfServiceFile(t *testing.T) {
-	for _, dir := range []string{"/home/u/.actr", `/tmp/a b/it's "x" & <y> $HOME 100% back\slash`} {
-		for name, got := range map[string]string{
-			"darwin": darwinPlistConfigDir(GenerateDarwinPlist("/bin/actr", dir)),
-			"linux":  linuxUnitConfigDir(GenerateLinuxUnit("/bin/actr", dir)),
-			"termux": termuxRunConfigDir(GenerateTermuxRunnerRunScript("/bin/actr", dir)),
-		} {
-			if got != dir {
-				t.Errorf("%s: got %q, want %q", name, got, dir)
-			}
-		}
-	}
-	if got := darwinPlistConfigDir("junk") + linuxUnitConfigDir("junk") + termuxRunConfigDir("junk"); got != "" {
-		t.Errorf("unknown file must give nothing, got %q", got)
-	}
-}

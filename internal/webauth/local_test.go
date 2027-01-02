@@ -12,7 +12,7 @@ import (
 
 func TestStore_LocalCode(t *testing.T) {
 	dir := t.TempDir()
-	maker, user := Open(dir, ""), Open(dir, "")
+	maker, user := Open(dir), Open(dir)
 	code, err := maker.NewLocalCode()
 	require.NoError(t, err)
 
@@ -46,7 +46,7 @@ func TestStore_LocalCode(t *testing.T) {
 
 func TestStore_LocalGrantsRefused(t *testing.T) {
 	dir := t.TempDir()
-	local, remote := Open(dir, ""), Open(dir, "")
+	local, remote := Open(dir), Open(dir)
 	remote.NoLocal = true
 	code, err := local.NewLocalCode()
 	require.NoError(t, err)

@@ -15,11 +15,12 @@ To install and register a runner, read the [repository README](../../README.md).
 | The runner states | [runner-states.md](runner-states.md) |
 | Cancelling a job | [cancelling.md](cancelling.md) |
 | Step logs and where they are stored | [logs.md](logs.md) |
+| Own build caches for jobs | [build-caches.md](build-caches.md) |
 | Vitals and telemetry | [vitals.md](vitals.md) |
 | Which workflow features work | [workflow-support.md](workflow-support.md) |
 | Android and Termux | [android.md](android.md) |
-| Using actr on a computer you do not sit at; access keys | [headless.md](headless.md) |
-| Managing several servers in one dashboard | [headless.md](headless.md#several-servers) |
+| Using actr from another computer; access keys | [remote.md](remote.md) |
+| Managing several servers in one dashboard | [remote.md](remote.md#several-servers) |
 | Which folder holds which file | [what-and-why.md](what-and-why.md#the-folder-actr) |
 | Why the design rules exist | [PRINCIPLES.md](../../PRINCIPLES.md) |
 | How to install and register | [repository README](../../README.md) |
@@ -34,4 +35,4 @@ These are gaps in v0.5.0. They are easy to mistake for a crash or for a passing 
 4. **Step logs are on this machine, not at GitHub.** No code path uploads step output to GitHub. See [life-of-a-job.md](life-of-a-job.md#10-run-the-steps).
 5. **`defaults.run.working-directory` is ignored.** The job parser never reads the `defaults` block. Set `working-directory` on each step instead. See [life-of-a-job.md](life-of-a-job.md#known-limits).
 6. **A step with both a `name:` and an `id:` loses its id.** `steps.<id>.outputs.*` is then empty. Remove the `name:` from that step, or pass the value through `$GITHUB_ENV`. See [workflow-support.md](workflow-support.md#steps).
-7. **With several servers (added after v0.5.0), a wrong saved key can go unnoticed.** A server that asks for no login accepts any key when you add it. You see the error only once that server asks for one. See [headless.md](headless.md#several-servers).
+7. **With several servers (added after v0.5.0), a wrong saved key can go unnoticed.** A server that asks for no login accepts any key when you add it. You see the error only once that server asks for one. See [remote.md](remote.md#several-servers).

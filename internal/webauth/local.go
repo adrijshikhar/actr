@@ -7,7 +7,7 @@ func (s *Store) NewLocalCode() (string, error) {
 	defer s.mu.Unlock()
 	code := token()
 	err := s.modify(func(st *state) error {
-		st.Codes = append(st.Codes, loginCode{Code: hash(code), Local: true, Expires: s.now().Add(codeLifetime)})
+		st.Codes = append(st.Codes, loginCode{Code: hash(code), Expires: s.now().Add(codeLifetime)})
 		return nil
 	})
 	if err != nil {

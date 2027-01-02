@@ -4,19 +4,24 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/logger"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/web"
 )
 
 const maxScanAge = 5 * time.Minute
 
-var allItems = []web.StorageItemID{web.StorageJobFolders, web.StorageActions, web.StorageTools, web.StorageDaemonLog}
+var allItems = []web.StorageItemID{
+	web.StorageJobFolders, web.StorageActions, web.StorageTools, web.StorageBuildCaches, web.StorageDaemonLog,
+}
 
 // Options are the parts of the computer that the manager looks at.
 type Options struct {
@@ -26,18 +31,23 @@ type Options struct {
 	Snapshot  func(ctx context.Context) (*monitor.Snapshot, error)
 	// DaemonLocked reports whether a daemon holds daemon.lock.
 	DaemonLocked func() (bool, error)
+	// CacheSize and CleanCaches reach the build caches, whose package imports this one.
+	CacheSize func(ctx context.Context) (int64, error)
+	// CleanCaches returns web.ErrStorageJobsRunning when a job keeps it from starting.
+	CleanCaches func(ctx context.Context) (freed int64, failed int, err error)
 }
 
 // Manager implements web.StorageManager.
 type Manager struct {
 	opts Options
 
-	mu        sync.Mutex
-	wg        sync.WaitGroup
-	targets   []target
-	scannedAt time.Time
-	scanning  bool
-	cleaning  bool
+	mu         sync.Mutex
+	wg         sync.WaitGroup
+	targets    []target
+	cacheBytes int64
+	scannedAt  time.Time
+	scanning   bool
+	cleaning   bool
 	// generation counts clean-ups: a scan that overlapped one is stale.
 	generation int
 	cleanUp    *web.StorageCleanUp
@@ -54,13 +64,14 @@ func (m *Manager) Wait() { m.wg.Wait() }
 // Status returns the last known sizes and starts a scan when they are old. It never waits for one.
 func (m *Manager) Status(ctx context.Context) (web.StorageStatus, error) {
 	jobs, jobsErr := m.runningJobs(ctx)
+	separate := m.separateCaches()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.cleaning && time.Since(m.scannedAt) > maxScanAge {
 		m.startScanLocked()
 	}
-	status := web.StorageStatus{State: "ready", JobsRunning: len(jobs)}
+	status := web.StorageStatus{State: "ready", JobsRunning: len(jobs), SeparateCaches: separate}
 	if m.scanning {
 		status.State = "scanning"
 	}
@@ -70,6 +81,8 @@ func (m *Manager) Status(ctx context.Context) (web.StorageStatus, error) {
 	}
 	sizes := make(map[web.StorageItemID]int64, len(allItems))
 	running := protect(jobs)
+	sizes[web.StorageBuildCaches] = m.cacheBytes
+	status.TotalBytes = m.cacheBytes
 	for _, t := range m.targets {
 		status.TotalBytes += t.bytes
 		if t.item == web.StorageJobFolders && running.has(t.name()) {
@@ -86,6 +99,24 @@ func (m *Manager) Status(ctx context.Context) (web.StorageStatus, error) {
 		status.CleanUp = &c
 	}
 	return status, nil
+}
+
+// separateCaches is nil when the config file cannot be read.
+func (m *Manager) separateCaches() *bool {
+	caches, err := config.LoadCacheConfig(m.opts.ConfigDir)
+	if err != nil {
+		logger.Debug("storage: cannot read the cache settings", "error", err)
+		return nil
+	}
+	return &caches.Isolate
+}
+
+// SetSeparateCaches writes the setting; jobs read it when they start.
+func (m *Manager) SetSeparateCaches(_ context.Context, on bool) error {
+	if err := config.SaveCacheIsolation(m.opts.ConfigDir, on); err != nil {
+		return fmt.Errorf("save separate caches: %w", err)
+	}
+	return nil
 }
 
 // stillThere drops what a clean-up deleted, so that the sizes are right before the next scan ends.
