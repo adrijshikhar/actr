@@ -216,7 +216,7 @@ function DesktopLayout({ b }: { b: Bindings }) {
         <DialogTitle className="heading-16 flex h-16 shrink-0 items-center px-3">Settings</DialogTitle>
         <TabsList aria-label="Settings sections" className="flex-col gap-1 border-b-0 px-0 pt-1 md:px-0">
           {DESKTOP_SECTIONS.map(({ id, label, icon: Icon }) => (
-            <AdminOnly key={id} allowed={mayOpen(id)}>
+            <AdminOnly key={id} allowed={mayOpen(id)} side="right">
               <TabsTrigger
                 value={id}
                 className={cn(

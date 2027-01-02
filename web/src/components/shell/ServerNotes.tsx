@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { EditServerDialog } from '@/components/settings/ServerDialogs';
+import { AdminOnly, useLocalRole } from '@/components/ui/admin-only';
 import { Button } from '@/components/ui/button';
 import { CommandBox } from '@/components/ui/controls';
 import { Note, type NoteProps } from '@/components/ui/note';
@@ -9,21 +10,24 @@ import { chooseServer } from '@/lib/server';
 
 interface ActionNoteProps extends Omit<NoteProps, 'action'> {
   label: string;
+  allowed?: boolean;
   onClick: () => void;
 }
 
 /** On the phone the button stands large under the note. */
-function ActionNote({ label, onClick, ...note }: ActionNoteProps) {
+function ActionNote({ label, allowed = true, onClick, ...note }: ActionNoteProps) {
   const { isPhone } = useAppContext();
   const button = (
-    <Button
-      variant={isPhone ? 'primary' : 'secondary'}
-      size={isPhone ? 'large' : 'small'}
-      className={isPhone ? 'w-full' : undefined}
-      onClick={onClick}
-    >
-      {label}
-    </Button>
+    <AdminOnly allowed={allowed}>
+      <Button
+        variant={isPhone ? 'primary' : 'secondary'}
+        size={isPhone ? 'large' : 'small'}
+        className={isPhone ? 'w-full' : undefined}
+        onClick={onClick}
+      >
+        {label}
+      </Button>
+    </AdminOnly>
   );
   if (!isPhone) return <Note {...note} action={button} />;
   return (
@@ -38,6 +42,7 @@ function ActionNote({ label, onClick, ...note }: ActionNoteProps) {
 export function ServerNotes() {
   const { serverProblem, servers, isPhone, refreshAll, reloadUpdate } = useAppContext();
   const [editing, setEditing] = React.useState(false);
+  const admin = useLocalRole() === 'admin';
   const { label: name, reload, info, local } = servers;
 
   // What was asked while the server was away is asked again.
@@ -64,7 +69,7 @@ export function ServerNotes() {
     case 'wrong_key':
       return (
         <>
-          <ActionNote tone="red" filled title={`${name} does not accept the saved key`} label="Edit server" onClick={() => setEditing(true)}>
+          <ActionNote tone="red" filled title={`${name} does not accept the saved key`} label="Edit server" allowed={admin} onClick={() => setEditing(true)}>
             Change it in Settings {'>'} Servers.
           </ActionNote>
           <EditServerDialog name={editing ? servers.chosen : null} isPhone={isPhone} onClose={() => setEditing(false)} />

@@ -16,7 +16,7 @@ globalThis.SVGGeometryElement ??= SVGElement as unknown as typeof SVGGeometryEle
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
 const failure = (status: number, code: string) => json({ error: 'no', code }, status);
-const info = (web_version: string) => ({ name: 'n', own_name: false, runner_version: web_version, web_version, role: 'admin', unencrypted: false });
+const info = (web_version: string, role = 'admin') => ({ name: 'n', own_name: false, runner_version: web_version, web_version, role, unencrypted: false });
 
 interface World {
   /** What the other server answers instead of its data. */
@@ -24,6 +24,7 @@ interface World {
   saved?: string[];
   remote?: string;
   local?: string;
+  role?: string;
   service?: string;
   runners?: number;
 }
@@ -34,7 +35,7 @@ function setup(search: string, world: World = {}) {
   const { saved = ['lab'], service = 'running', runners = 1 } = world;
   const posts: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-    if (url === '/api/name') return json(info(world.local ?? 'v0.5.0'));
+    if (url === '/api/name') return json(info(world.local ?? 'v0.5.0', world.role));
     if (url === '/api/servers') return json({ servers: saved.map((name) => ({ name, address: `http://${name}.test` })) });
     if (url.startsWith('/servers/') && world.broken) return world.broken();
     const path = url.replace(/^\/servers\/[^/]+/, '').split('?')[0];
@@ -90,6 +91,12 @@ describe('server problems', () => {
     expect(await note('Connection lost')).toBeInTheDocument();
     expect(screen.queryByText('lab does not answer')).not.toBeInTheDocument();
     expect(screen.queryByText(/Failed to communicate/)).not.toBeInTheDocument();
+  });
+
+  it('lets an observer of this machine not edit the server', async () => {
+    setup('?server=lab', { broken: () => failure(502, 'wrong_key'), role: 'observer' });
+    render(<App />);
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Edit server' })).toHaveAttribute('aria-disabled', 'true'));
   });
 
   it('shows the saved key note with Edit server and no login page', async () => {

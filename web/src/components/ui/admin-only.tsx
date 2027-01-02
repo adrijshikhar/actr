@@ -90,7 +90,8 @@ export function AdminOnly({ allowed, side = 'bottom', children, ...rest }: Admin
               </TooltipTrigger>,
               document.body
             )}
-            <TooltipContent side={side}>{TIP}</TooltipContent>
+            {/* It must not take the click of the control that it covers. */}
+            <TooltipContent side={side} collisionPadding={8} className="pointer-events-none">{TIP}</TooltipContent>
           </TooltipRoot>
         </TooltipProvider>
       )}
