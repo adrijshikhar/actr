@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { fetchLimits, previewLimits, saveLimits, type RetentionLimits, type SavedLimits } from '@/lib/settings-api';
+import { fetchLimits, previewLimits, saveLimits, type LimitsChange, type RetentionLimits, type SavedLimits } from '@/lib/settings-api';
 import type { ToastItemInput } from '@/lib/toast-queue';
 
 export const LIMIT_FIELDS = [
@@ -8,12 +8,18 @@ export const LIMIT_FIELDS = [
   { key: 'max_metric_days', label: 'Metrics', unit: 'days', max: 3650 },
 ] as const;
 
+export const CACHE_FIELD = { key: 'max_cache_gb', label: 'Build caches', unit: 'GB', max: 10_000 } as const;
+
 type Draft = Record<keyof RetentionLimits, string>;
+export type LimitField = (typeof LIMIT_FIELDS)[number] | typeof CACHE_FIELD;
+
+const toCacheDraft = (gb: number | null | undefined) => (gb == null ? '' : String(gb));
 
 const toDraft = (limits: RetentionLimits): Draft => ({
   max_runs: String(limits.max_runs),
   max_log_mb: String(limits.max_log_mb),
   max_metric_days: String(limits.max_metric_days),
+  max_cache_gb: toCacheDraft(limits.max_cache_gb),
 });
 
 function limitError(value: string, max: number): string | undefined {
@@ -22,15 +28,31 @@ function limitError(value: string, max: number): string | undefined {
   return `Enter a whole number from 1 to ${max.toLocaleString('en-US')}.`;
 }
 
-/** The limits of the draft, when all fields are valid and something changed. */
-function changedLimits(draft: Draft, saved: RetentionLimits): RetentionLimits | null {
-  if (LIMIT_FIELDS.some(({ key, max }) => limitError(draft[key], max))) return null;
-  const next = {
+function fieldError(draft: Draft, field: LimitField): string | undefined {
+  if (field.key !== 'max_cache_gb') return limitError(draft[field.key], field.max);
+  const value = draft.max_cache_gb;
+  if (value === '' || !limitError(value, field.max)) return undefined;
+  return 'Enter a whole number from 1 to 10,000, or leave it empty.';
+}
+
+/** What a save would send, when all shown fields are valid and something changed. */
+function changedLimits(draft: Draft, saved: RetentionLimits, cacheShown: boolean) {
+  const fields: LimitField[] = cacheShown ? [...LIMIT_FIELDS, CACHE_FIELD] : [...LIMIT_FIELDS];
+  if (fields.some((field) => fieldError(draft, field))) return null;
+  const old = {
     max_runs: Number(draft.max_runs),
     max_log_mb: Number(draft.max_log_mb),
     max_metric_days: Number(draft.max_metric_days),
   };
-  return LIMIT_FIELDS.some(({ key }) => next[key] !== saved[key]) ? next : null;
+  const oldChanged = LIMIT_FIELDS.some(({ key }) => old[key] !== saved[key]);
+  const gb = draft.max_cache_gb === '' ? null : Number(draft.max_cache_gb);
+  const cacheChanged = cacheShown && gb !== (saved.max_cache_gb ?? null);
+  if (!oldChanged && !cacheChanged) return null;
+  // The history fields only when one changed: another tab may have raised them, and old values delete runs.
+  const body: LimitsChange = !oldChanged
+    ? { max_cache_gb: gb }
+    : cacheChanged ? { ...old, max_cache_gb: gb } : old;
+  return { body, preview: oldChanged ? old : null };
 }
 
 /** How many runs the change would delete; null while it is not known. */
@@ -55,8 +77,7 @@ function usePreview(change: RetentionLimits | null): number | null {
   return answer && answer.key === key ? answer.runs : null;
 }
 
-function warningText(change: RetentionLimits | null, saved: RetentionLimits | null, runs: number | null): string {
-  if (!change || !saved) return '';
+function runsWarning(change: RetentionLimits, saved: RetentionLimits, runs: number | null): string {
   if (runs === null) {
     const lowered = change.max_runs < saved.max_runs || change.max_log_mb < saved.max_log_mb;
     return lowered ? 'Saving can delete old runs with their logs.' : '';
@@ -65,6 +86,23 @@ function warningText(change: RetentionLimits | null, saved: RetentionLimits | nu
   return runs === 1
     ? 'Saving deletes the oldest run with its log.'
     : `Saving deletes the ${runs} oldest runs with their logs.`;
+}
+
+function warningText(change: RetentionLimits | null, saved: RetentionLimits | null, runs: number | null, caches: boolean): string {
+  const text = change && saved ? runsWarning(change, saved, runs) : '';
+  if (!caches) return text;
+  return text
+    ? `${text} Some or all build caches follow when no job runs.`
+    : 'Saving deletes some or all build caches when no job runs.';
+}
+
+const CACHES_FOLLOW = 'Some or all build caches are deleted when no job runs.';
+
+function savedToast(id: string, answer: SavedLimits, caches: boolean): ToastItemInput {
+  const follow = caches ? CACHES_FOLLOW : undefined;
+  if (!answer.prune_failed) return { id, kind: 'success', title: savedTitle(answer), description: follow };
+  const description = ['Old runs could not be deleted.', follow].filter(Boolean).join(' ');
+  return { id, kind: 'error', title: 'Limits saved', description };
 }
 
 function savedTitle({ deleted_runs: deleted }: SavedLimits): string {
@@ -91,20 +129,37 @@ function useSavedLimits() {
     return () => controller.abort();
   }, [round]);
   const retry = () => { setUnavailable(false); setRound((n) => n + 1); };
-  return { saved, draft, setDraft, take, unavailable, retry };
+  // Only the cache limit, so that what the person typed in the other fields stays.
+  const reloadCache = () => {
+    fetchLimits().then(
+      ({ max_cache_gb }) => {
+        setSaved((now) => (now ? { ...now, max_cache_gb } : now));
+        setDraft((now) => (now ? { ...now, max_cache_gb: toCacheDraft(max_cache_gb) } : now));
+      },
+      // shortcut: the field keeps its old value until the section opens again; it is not sent unless changed.
+      () => {}
+    );
+  };
+  return { saved, draft, setDraft, take, unavailable, retry, reloadCache };
 }
 
-export function useLimits(pushToast: (toast: ToastItemInput) => void, refreshAll: () => Promise<void>) {
-  const { saved, draft, setDraft, take, unavailable, retry } = useSavedLimits();
+export function useLimits(
+  pushToast: (toast: ToastItemInput) => void,
+  refreshAll: () => Promise<void>,
+  cache: { shown: boolean; bytes: number }
+) {
+  const { saved, draft, setDraft, take, unavailable, retry, reloadCache } = useSavedLimits();
   const [saving, setSaving] = React.useState(false);
   const [result, setResult] = React.useState('');
   const [restartNeeded, setRestartNeeded] = React.useState(false);
   const savingRef = React.useRef(false);
-  const change = saved && draft ? changedLimits(draft, saved) : null;
-  const runs = usePreview(change);
+  const change = saved && draft ? changedLimits(draft, saved, cache.shown) : null;
+  const runs = usePreview(change?.preview ?? null);
+  const limitGb = change?.body.max_cache_gb;
+  const deletesCaches = typeof limitGb === 'number' && limitGb * 1024 ** 3 < cache.bytes;
 
   const tell = (toast: ToastItemInput) => {
-    setResult(toast.description ? `${toast.title}. ${toast.description}` : toast.title);
+    setResult(toast.description ? `${toast.title.replace(/\.$/, '')}. ${toast.description}` : toast.title);
     pushToast(toast);
   };
   const save = async () => {
@@ -114,12 +169,12 @@ export function useLimits(pushToast: (toast: ToastItemInput) => void, refreshAll
     setResult('');
     const id = `storage-limits-${Date.now()}`;
     try {
-      const answer = await saveLimits(change);
-      take({ max_runs: answer.max_runs, max_log_mb: answer.max_log_mb, max_metric_days: answer.max_metric_days });
-      setRestartNeeded(answer.restart_needed);
-      tell(answer.prune_failed
-        ? { id, kind: 'error', title: 'Limits saved', description: 'Old runs could not be deleted.' }
-        : { id, kind: 'success', title: savedTitle(answer) });
+      const answer = await saveLimits(change.body);
+      const { max_runs, max_log_mb, max_metric_days, max_cache_gb } = answer;
+      take({ max_runs, max_log_mb, max_metric_days, max_cache_gb });
+      // A save of the cache limit alone does not ask the daemon, so an earlier notice stays.
+      if (change.preview) setRestartNeeded(answer.restart_needed);
+      tell(savedToast(id, answer, deletesCaches));
       // Its own failures show in the views that it reloads.
       void refreshAll();
     } catch {
@@ -133,12 +188,13 @@ export function useLimits(pushToast: (toast: ToastItemInput) => void, refreshAll
     setResult('');
     setDraft((now) => (now ? { ...now, [key]: value } : now));
   };
-  const errorOf = (key: keyof RetentionLimits, max: number) => (draft ? limitError(draft[key], max) : undefined);
+  const errorOf = (field: LimitField) => (draft ? fieldError(draft, field) : undefined);
 
   return {
-    draft, edit, errorOf, save, saving, result, restartNeeded, unavailable, retry,
+    draft, edit, errorOf, save, saving, result, restartNeeded, unavailable, retry, reloadCache,
+    cacheShown: cache.shown,
     changed: change !== null,
-    warning: warningText(change, saved, runs),
+    warning: warningText(change?.preview ?? null, saved, runs, deletesCaches),
   };
 }
 

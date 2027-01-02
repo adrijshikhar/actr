@@ -45,7 +45,7 @@ beforeEach(() => {
   openStream.mockReturnValue(vi.fn());
   vi.stubGlobal('IntersectionObserver', Visible);
   app.value = {
-    closeDaemonLog: vi.fn(), closeSettings: vi.fn(), isPhone: false, logTimes: 'utc',
+    daemonLogOpen: true, closeDaemonLog: vi.fn(), closeSettings: vi.fn(), isPhone: false, logTimes: 'utc',
     status: { daemon_connected: true }, serviceStatus: { status: 'running' },
   };
 });
@@ -121,6 +121,18 @@ describe('DaemonLogView', () => {
     expect(screen.getByText('Live')).toBeInTheDocument();
   });
 
+  it.each([['utc', 'UTC', 'Times in UTC'], ['local', 'Local', 'Local times']])(
+    'names the time setting %s on desktop and phone', async (logTimes, short, line) => {
+      app.value = { ...app.value, logTimes };
+      const desktop = render(<DaemonLogView />);
+      expect(screen.getByText(short)).toBeInTheDocument();
+      await screen.findByText('No lines yet');
+      desktop.unmount();
+      app.value = { ...app.value, isPhone: true, activeTab: 'dashboard', setActiveTab: vi.fn(), runs: [], status: null };
+      render(<DaemonLogView />);
+      expect(screen.getByText(line)).toBeInTheDocument();
+    });
+
   it('says Daemon stopped and never Live', async () => {
     app.value = { ...app.value, status: { daemon_connected: false }, serviceStatus: { status: 'stopped' } };
     render(<DaemonLogView />);
@@ -151,8 +163,8 @@ describe('DaemonLogView', () => {
     const user = userEvent.setup();
     function Harness() {
       const [open, setOpen] = React.useState(false);
-      app.value = { ...app.value, closeDaemonLog: () => setOpen(false) };
-      return <><button type="button" onClick={() => setOpen(true)}>View log</button>{open && <DaemonLogView />}</>;
+      app.value = { ...app.value, daemonLogOpen: open, closeDaemonLog: () => setOpen(false) };
+      return <><button type="button" onClick={() => setOpen(true)}>View log</button><DaemonLogView /></>;
     }
     render(<Harness />);
     const opener = screen.getByRole('button', { name: 'View log' });

@@ -34,7 +34,7 @@ const fieldColor = (entry: DaemonEntry) => (entry.level === 'error' ? 'text-red-
 
 export function daemonRow(entry: DaemonEntry, timeMode: LogTimeMode, dated: boolean) {
   return (
-    <div key={entry.id} data-id={entry.id} className={cn('label-13-mono flex h-8 items-center gap-3 px-6', entry.level === 'error' && 'bg-red-200')}>
+    <div key={entry.id} data-id={entry.id} className={cn('label-13-mono flex h-6 items-center gap-3 px-4', entry.level === 'error' && 'bg-red-200')}>
       {meta(entry, timeMode, dated, dated ? 'w-[120px]' : 'w-16')}
       <span title={entry.message} className={cn('min-w-0 truncate whitespace-pre', textColor(entry))}>{entry.message}</span>
       {entry.fields && (
@@ -48,10 +48,10 @@ export function phoneDaemonRow(entry: DaemonEntry, timeMode: LogTimeMode, dated:
   const head = meta(entry, timeMode, dated, 'label-12-mono');
   return (
     <div key={entry.id} data-id={entry.id}
-      className={cn('flex flex-col gap-1 border-t px-4 py-3 first:border-t-0 [contain-intrinsic-size:auto_84px] [content-visibility:auto]', entry.level === 'error' && 'bg-red-200')}>
+      className={cn('flex flex-col gap-0.5 border-t px-4 py-2 first:border-t-0 [contain-intrinsic-size:auto_71px] [content-visibility:auto]', entry.level === 'error' && 'bg-red-200')}>
       {head && <div className="flex h-4 items-center gap-2">{head}</div>}
-      <p className={cn('copy-13-mono whitespace-pre-wrap break-words', textColor(entry))}>{entry.message}</p>
-      {entry.fields && <p className={cn('copy-13-mono break-words', fieldColor(entry))}>{entry.fields}</p>}
+      <p className={cn('copy-13-mono whitespace-pre-wrap wrap-break-word', textColor(entry))}>{entry.message}</p>
+      {entry.fields && <p className={cn('copy-13-mono wrap-break-word', fieldColor(entry))}>{entry.fields}</p>}
     </div>
   );
 }

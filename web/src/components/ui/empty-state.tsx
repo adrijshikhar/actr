@@ -13,7 +13,7 @@ export interface EmptyStateProps {
 
 export function EmptyState({ icon, title, description, action, className }: EmptyStateProps) {
   return (
-    <div className={cn('flex flex-col items-center justify-center gap-4 px-4 py-8 text-center md:px-6 md:py-16', className)}>
+    <div className={cn('flex flex-col items-center justify-center gap-4 px-6 py-16 text-center', className)}>
       <div
         className="flex h-12 w-12 items-center justify-center rounded-md border bg-background-100 text-gray-900 [&_svg]:h-5 [&_svg]:w-5"
         aria-hidden="true"
@@ -34,7 +34,7 @@ export const SkeletonBlock = Skeleton;
 
 export function SkeletonCard({ className }: { className?: string }) {
   return (
-    <div className={cn('flex min-h-[152px] flex-col justify-between rounded-md border bg-background-100 p-4 md:p-6', className)}>
+    <div className={cn('flex min-h-[150px] flex-col justify-between rounded-md border bg-background-100 p-4', className)}>
       <div className="flex items-center justify-between">
         <Skeleton className="h-4 w-24" />
         <Skeleton className="h-4 w-14" />
@@ -47,9 +47,9 @@ export function SkeletonCard({ className }: { className?: string }) {
 
 export function SkeletonRow({ columns = 6 }: { columns?: number }) {
   return (
-    <tr className="h-11 border-b">
+    <tr className="h-9 border-b">
       {Array.from({ length: columns }).map((_, idx) => (
-        <td key={idx} className="px-2 first:pl-6 last:pr-6">
+        <td key={idx} className="px-2 first:pl-4 last:pr-4">
           <Skeleton className={idx === 0 ? 'h-4 w-4 rounded-full' : 'h-4 w-24'} />
         </td>
       ))}

@@ -6,7 +6,7 @@ export function Group({ title, children }: { title?: string; children: React.Rea
   return (
     <div>
       {title && <h4 className="heading-14 mb-3 text-gray-1000">{title}</h4>}
-      <div className="divide-y divide-gray-400">{children}</div>
+      <div className="[&>:not(:first-child)]:border-t">{children}</div>
     </div>
   );
 }
@@ -32,7 +32,7 @@ export function Row({ name, caption, lead, children, stack }: RowProps) {
           {caption && <div className="copy-13 text-gray-900">{caption}</div>}
         </div>
       </div>
-      {children && <div className={cn('flex-shrink-0', stack && 'w-full')}>{children}</div>}
+      {children && <div className={cn('shrink-0', stack && 'w-full')}>{children}</div>}
     </div>
   );
 }

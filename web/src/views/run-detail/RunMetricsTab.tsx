@@ -35,7 +35,7 @@ function RunSummaryCards({ run, metrics, isPhone, cpuCores, hostMemTotal }: Omit
     { title: 'Network', ...net, caption: 'Whole computer' },
   ];
   return (
-    <div className={isPhone ? 'grid grid-cols-2 gap-3' : 'grid flex-none grid-cols-2 gap-4 xl:grid-cols-4'}>
+    <div className={isPhone ? 'grid flex-none grid-cols-2 gap-3' : 'grid flex-none grid-cols-2 gap-4 xl:grid-cols-4'}>
       {cards.map((card) => <MetricCard key={card.title} size={isPhone ? 'phone' : 'small'} {...card} />)}
     </div>
   );
@@ -47,7 +47,8 @@ export const RunMetricsTab = memo(function RunMetricsTab({ run, metrics, isPhone
   const cards = <RunSummaryCards run={run} metrics={metrics} isPhone={isPhone} cpuCores={cores} hostMemTotal={hostMemTotal} />;
   const cpu = <CpuMemoryChart data={metrics} cpuCores={cores} logTimes={logTimes} isPhone={isPhone} />;
 
-  if (isPhone) return <div className="flex flex-col gap-4 p-4">{cards}{cpu}</div>;
+  if (isPhone) // As high as the panel, so that the chart takes the rest of the screen.
+  if (isPhone) return <div className="flex h-full min-h-0 flex-col gap-3 p-4">{cards}{cpu}</div>;
   return (
     <>
       {cards}

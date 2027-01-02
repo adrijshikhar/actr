@@ -42,7 +42,7 @@ describe('getStatusMeta run and step statuses', () => {
 describe('getStatusMeta runner and fallback statuses', () => {
   it('maps waiting, idle, busy, offline, and skipped accurately', () => {
     expect(getStatusMeta('waiting')).toMatchObject({ label: 'Waiting', tone: 'mutedText', iconName: 'clock' });
-    expect(getStatusMeta('idle')).toMatchObject({ label: 'Idle', tone: 'ok', iconName: 'radio' });
+    expect(getStatusMeta('idle')).toMatchObject({ label: 'Idle', tone: 'ok', iconName: 'circle-dot' });
     expect(getStatusMeta('busy')).toMatchObject({ label: 'Busy', tone: 'accentText', iconName: 'loader-circle' });
     expect(getStatusMeta('offline')).toMatchObject({ label: 'Offline', tone: 'err', iconName: 'wifi-off' });
     expect(getStatusMeta('skipped')).toMatchObject({ label: 'Skipped', tone: 'mutedText', iconName: 'circle-slash' });

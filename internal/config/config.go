@@ -223,10 +223,19 @@ type DriverConfig struct {
 }
 
 type RetentionYAMLConfig struct {
-	MaxRuns          int   `json:"max_runs,omitempty" yaml:"max_runs,omitempty"`
-	MaxDiskMB        int64 `json:"max_disk_mb,omitempty" yaml:"max_disk_mb,omitempty"`
-	MaxTelemetryRows int   `json:"max_telemetry_rows,omitempty" yaml:"max_telemetry_rows,omitempty"`
-	MaxTelemetryDays int   `json:"max_telemetry_days,omitempty" yaml:"max_telemetry_days,omitempty"`
+	MaxRuns          int    `json:"max_runs,omitempty" yaml:"max_runs,omitempty"`
+	MaxDiskMB        int64  `json:"max_disk_mb,omitempty" yaml:"max_disk_mb,omitempty"`
+	MaxTelemetryRows int    `json:"max_telemetry_rows,omitempty" yaml:"max_telemetry_rows,omitempty"`
+	MaxTelemetryDays int    `json:"max_telemetry_days,omitempty" yaml:"max_telemetry_days,omitempty"`
+	MaxDaemonLogMB   *int64 `json:"max_daemon_log_mb,omitempty" yaml:"max_daemon_log_mb,omitempty"`
+}
+
+// Validate checks that retention settings are within valid bounds.
+func (r RetentionYAMLConfig) Validate() error {
+	if r.MaxDaemonLogMB != nil && *r.MaxDaemonLogMB < 0 {
+		return fmt.Errorf("retention max_daemon_log_mb cannot be negative: %d", *r.MaxDaemonLogMB)
+	}
+	return nil
 }
 
 type VaultProviderYAMLConfig struct {
@@ -258,6 +267,7 @@ type RunnerYAMLConfig struct {
 	} `json:"limits" yaml:"limits"`
 	Driver    DriverConfig        `json:"driver" yaml:"driver"`
 	Retention RetentionYAMLConfig `json:"retention,omitempty" yaml:"retention,omitempty"`
+	Cache     CacheYAMLConfig     `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Vault     VaultYAMLConfig     `json:"vault,omitempty" yaml:"vault,omitempty"`
 }
 
@@ -306,6 +316,12 @@ func LoadYAMLConfig(path string) (*RunnerYAMLConfig, error) {
 	var cfg RunnerYAMLConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal yaml config: %w", err)
+	}
+	if err := cfg.Retention.Validate(); err != nil {
+		return nil, fmt.Errorf("validate yaml retention config: %w", err)
+	}
+	if err := cfg.Cache.Validate(filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("validate yaml cache config: %w", err)
 	}
 	return &cfg, nil
 }

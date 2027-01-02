@@ -11,7 +11,11 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      'flex select-none gap-6 border-b px-4 md:px-0',
+      // The library's gliding indicator is the underline: it copies the trigger, so it is coloured here.
+      'flex select-none gap-6 px-4 [&>[data-slot=tabs-indicator]]:border-gray-1000',
+      // The grey line is a background, so that the active tab's line can lie on it.
+      'data-[orientation=horizontal]:h-11 md:data-[orientation=horizontal]:h-10',
+      'data-[orientation=horizontal]:bg-[linear-gradient(to_top,var(--ds-gray-400)_1px,transparent_1px)]',
       className
     )}
     {...props}
@@ -26,9 +30,10 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      'label-14 inline-flex h-11 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-0.5 text-gray-900 transition-colors duration-150 md:h-12',
-      'hover:bg-gray-100 disabled:pointer-events-none disabled:opacity-50',
-      'data-[state=active]:border-gray-1000 data-[state=active]:text-gray-1000',
+      'label-14 inline-flex cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 border-transparent text-gray-900 transition-colors duration-150',
+      'data-[orientation=horizontal]:h-full data-[orientation=horizontal]:pt-0.5',
+      'hover:text-gray-1000 disabled:pointer-events-none disabled:opacity-50',
+      'data-[state=active]:text-gray-1000',
       className
     )}
     {...props}
@@ -43,7 +48,8 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      'data-[state=inactive]:hidden',
+      // The library brings a panel in blurred and shifted; only the fade is wanted.
+      'filter-none! translate-none! data-[state=inactive]:hidden',
       className
     )}
     {...props}

@@ -4,6 +4,7 @@ import { ToastProvider, ToastStack } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAppContext, type AppShellSlots } from '@/context/AppContext';
 import { BottomBar } from './BottomBar';
+import { PageBoundary } from './PageBoundary';
 import { PhoneTopBar } from './PhoneTopBar';
 import { ShellBanners } from './ShellBanners';
 import { Sidebar } from './Sidebar';
@@ -37,7 +38,7 @@ function useHelpShortcut(openSettings: (section?: 'help') => void) {
 const PHONE_BOTTOM_BAR = 'calc(57px + env(safe-area-inset-bottom))';
 
 export function AppShell({ children, slots }: AppShellProps) {
-  const { openSettings, visibleToasts, dismissToast, daemonLogOpen, isPhone, activeTab } = useAppContext();
+  const { openSettings, visibleToasts, dismissToast, isPhone, activeTab, activeRunId } = useAppContext();
   useHelpShortcut(openSettings);
   // The runner log is the same view as Runners: a new key there would remount it.
   const page = activeTab === 'runner-log' ? 'runners' : activeTab;
@@ -51,15 +52,17 @@ export function AppShell({ children, slots }: AppShellProps) {
             {!isPhone && <Sidebar />}
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               {isPhone ? <PhoneTopBar /> : <TopBar />}
-              <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:gap-6 md:p-6">
+              <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 md:gap-4">
                 <ShellBanners />
-                <FadeIn key={page} className="flex flex-1 flex-col gap-4 md:gap-6">{children}</FadeIn>
+                <FadeIn key={page} className="flex flex-1 flex-col gap-3 md:gap-4">
+                  <PageBoundary resetKey={`${activeTab} ${activeRunId}`}>{children}</PageBoundary>
+                </FadeIn>
               </main>
               {isPhone ? <BottomBar /> : <StatusBar />}
             </div>
             {slots?.renderSettingsDialog?.()}
             {slots?.renderStopDialog?.()}
-            {daemonLogOpen && slots?.renderDaemonLog?.()}
+            {slots?.renderDaemonLog?.()}
             {slots?.renderToastViewport ? (
               slots.renderToastViewport()
             ) : (

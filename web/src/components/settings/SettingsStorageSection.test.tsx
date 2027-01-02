@@ -20,6 +20,7 @@ const ITEMS: StorageItem[] = [
   { id: 'daemon_log', bytes: 117 * MB, blocked: '' },
 ];
 const status = (over: Partial<StorageStatus> = {}): StorageStatus => ({
+  separate_caches: false,
   state: 'ready', scanned_at: '2027-01-02T00:00:00Z', total_bytes: 4.1 * GB, jobs_running: 0, items: ITEMS, clean_up: null, ...over,
 });
 const cleanUp = (over: Partial<StorageCleanUp> = {}): StorageCleanUp => ({
@@ -286,4 +287,225 @@ describe('keep at most', () => {
     expect(screen.getByText('Limits saved. Old runs could not be deleted.')).toBeInTheDocument();
     expect(button('Save changes')).toBeDisabled();
   });
+});
+
+const withCaches = (gb: number, separate: boolean | null = true, over: Partial<StorageStatus> = {}) => status({
+  separate_caches: separate,
+  items: [...ITEMS.slice(0, 3), { id: 'build_caches', bytes: gb * GB, blocked: '' }, ITEMS[3]!],
+  ...over,
+});
+const serve = (s: StorageStatus) => vi.mocked(api.fetchStorage).mockResolvedValue(s);
+const toggle = () => screen.getByRole('switch', { name: 'Separate build caches for jobs' });
+const USUAL = 'Downloads and build results of Go, npm and pnpm. The next job takes longer.';
+const OFF = 'Jobs no longer use these files. You can delete them.';
+const ON_CAPTION = 'New jobs use their own Go, npm and pnpm caches, not yours.';
+const OFF_CAPTION = 'Jobs use your own Go, npm and pnpm caches. When on, the first job takes longer.';
+const CACHE_ERROR = 'Enter a whole number from 1 to 10,000, or leave it empty.';
+const saved = (over = {}) => ({ ...LIMITS, deleted_runs: 0, restart_needed: false, ...over });
+
+describe('build caches row', () => {
+  it('is hidden while empty, then stays once shown, never checked at first', async () => {
+    serve(withCaches(0));
+    await open();
+    expect(screen.queryByRole('checkbox', { name: /^Build caches/ })).not.toBeInTheDocument();
+    serve(withCaches(3));
+    await tick(15_000);
+    expect(box(/^Build caches/)).not.toBeChecked();
+    expect(screen.getAllByRole('checkbox').map((b) => b.getAttribute('aria-label')!.split(',')[0]))
+      .toEqual(['Job folders', 'Downloaded actions', 'Tools', 'Build caches', 'Daemon log']);
+    serve(withCaches(0, false));
+    await tick(15_000);
+    expect(box(/^Build caches/)).toHaveAccessibleName(/Nothing to clean up\.$/);
+  });
+
+  it('is not there while the sizes are measured', async () => {
+    serve(withCaches(0, true, { state: 'scanning', scanned_at: null, total_bytes: 0 }));
+    await open();
+    expect(screen.queryByRole('checkbox', { name: /^Build caches/ })).not.toBeInTheDocument();
+  });
+
+  it('says what applies: blocked, then switch off, then the usual', async () => {
+    serve(withCaches(3));
+    await open();
+    expect(screen.getByText(USUAL)).toBeInTheDocument();
+    serve(withCaches(3, false));
+    await tick(15_000);
+    expect(screen.getByText(OFF)).toBeInTheDocument();
+    for (const [blocked, text] of [['jobs_running', 'Not while jobs run.'], ['daemon_unknown', 'The daemon does not answer.']] as const) {
+      serve(status({ items: [{ id: 'build_caches', bytes: GB, blocked }] }));
+      await tick(15_000);
+      expect(box(/^Build caches/)).toBeDisabled();
+      expect(box(/^Build caches/)).toHaveAccessibleName(new RegExp(text));
+    }
+  });
+});
+
+describe('separate caches switch', () => {
+  it('is a skeleton, never off, while the setting is not loaded or not readable', async () => {
+    vi.mocked(api.fetchStorage).mockReturnValue(new Promise(() => {}));
+    const view = await open();
+    expect(screen.getByText('Separate build caches for jobs')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    view.unmount();
+    serve(withCaches(0, null));
+    await open();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    expect(screen.queryByText(OFF_CAPTION)).not.toBeInTheDocument();
+  });
+
+  it('changes at once, sends once, stops polling and keeps the focus', async () => {
+    let answer!: (s: StorageStatus) => void;
+    vi.mocked(api.saveCaches).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await open();
+    expect(screen.getByText(OFF_CAPTION)).toBeInTheDocument();
+    toggle().focus();
+    await click(toggle());
+    expect(toggle()).toBeChecked();
+    expect(screen.getByText(ON_CAPTION)).toBeInTheDocument();
+    await click(toggle());
+    await tick(60_000);
+    expect(api.saveCaches).toHaveBeenCalledTimes(1);
+    expect(api.saveCaches).toHaveBeenCalledWith(true);
+    expect(api.fetchStorage).toHaveBeenCalledTimes(1);
+    serve(withCaches(0));
+    await act(async () => answer(withCaches(0)));
+    await tick();
+    expect(toggle()).toBeChecked();
+    expect(toggle()).toHaveFocus();
+  });
+
+  it('goes back and says so when the save fails, without a toast', async () => {
+    vi.mocked(api.saveCaches).mockRejectedValue(new ApiError(500, 'internal error'));
+    await open();
+    await click(toggle());
+    expect(toggle()).not.toBeChecked();
+    expect(screen.getByText('Not saved. Try again.')).toHaveAttribute('role', 'status');
+    expect(screen.getByText('Not saved. Try again.')).toHaveClass('copy-13', 'text-amber-900');
+    expect(ctx.pushToast).not.toHaveBeenCalled();
+  });
+
+  it('works while the daemon does not answer and while a clean-up runs', async () => {
+    serve(status({
+      items: ITEMS.map((i) => ({ ...i, blocked: 'daemon_unknown' as const })),
+      clean_up: cleanUp({ state: 'running' }),
+    }));
+    vi.mocked(api.saveCaches).mockResolvedValue(withCaches(0));
+    await open();
+    serve(withCaches(0));
+    await click(toggle());
+    expect(api.saveCaches).toHaveBeenCalledWith(true);
+    expect(toggle()).toBeChecked();
+  });
+
+  it('takes only the cache limit afterwards; typed fields stay', async () => {
+    vi.mocked(api.saveCaches).mockResolvedValue(withCaches(0));
+    await open();
+    expect(screen.queryByLabelText('Build caches')).not.toBeInTheDocument();
+    expect(screen.getByText('Above a limit, the oldest runs are deleted.')).toBeInTheDocument();
+    type('Runs', '200');
+    vi.mocked(api.fetchLimits).mockResolvedValue({ ...LIMITS, max_cache_gb: 20 });
+    serve(withCaches(0));
+    await click(toggle());
+    expect(field('Build caches').value).toBe('20');
+    expect(field('Runs').value).toBe('200');
+    expect(screen.getByText('Above a limit, old runs or whole caches are deleted.')).toBeInTheDocument();
+  });
+});
+
+describe('cache limit', () => {
+  async function openOn(limit: number | undefined = 20, gb = 5) {
+    serve(withCaches(gb));
+    vi.mocked(api.fetchLimits).mockResolvedValue({ ...LIMITS, max_cache_gb: limit });
+    vi.mocked(api.saveLimits).mockResolvedValue(saved());
+    await open();
+  }
+
+  it('takes empty as no limit and refuses other values', async () => {
+    await openOn();
+    expect(field('Build caches').placeholder).toBe('No limit');
+    for (const value of ['0', '1.5', '10001']) {
+      type('Build caches', value);
+      expect(screen.getByText(CACHE_ERROR)).toBeInTheDocument();
+      expect(button('Save changes')).toBeDisabled();
+    }
+    type('Build caches', '');
+    expect(screen.queryByText(CACHE_ERROR)).not.toBeInTheDocument();
+    await click(button('Save changes'));
+    expect(api.saveLimits).toHaveBeenCalledWith({ max_cache_gb: null });
+  });
+
+  it('is sent only when the person changed it', async () => {
+    await openOn(undefined);
+    type('Runs', '200');
+    await click(button('Save changes'));
+    expect(api.saveLimits).toHaveBeenCalledWith({ ...LIMITS, max_runs: 200 });
+  });
+
+  it('is sent alone when no history field changed', async () => {
+    await openOn();
+    vi.mocked(api.saveLimits).mockResolvedValue(saved({ max_runs: 200, max_cache_gb: 30 }));
+    type('Build caches', '30');
+    await click(button('Save changes'));
+    expect(api.saveLimits).toHaveBeenCalledWith({ max_cache_gb: 30 });
+    // Another tab raised the runs meanwhile.
+    expect(field('Runs').value).toBe('200');
+  });
+
+  it('keeps the restart notice when only the cache limit is saved', async () => {
+    await openOn();
+    vi.mocked(api.saveLimits).mockResolvedValueOnce(saved({ max_runs: 200, restart_needed: true }));
+    type('Runs', '200');
+    await click(button('Save changes'));
+    type('Build caches', '30');
+    await click(button('Save changes'));
+    expect(screen.getByText('Restart the daemon, so that it uses the new limits.')).toBeInTheDocument();
+  });
+
+  it('previews only the three old fields', async () => {
+    await openOn();
+    type('Build caches', '30');
+    await tick(1000);
+    expect(api.previewLimits).not.toHaveBeenCalled();
+    type('Runs', '50');
+    await tick(300);
+    expect(api.previewLimits).toHaveBeenCalledWith(
+      { max_runs: 50, max_log_mb: 500, max_metric_days: 30 }, expect.anything());
+  });
+
+  it('warns and tells the result when the new limit is below the size', async () => {
+    await openOn();
+    type('Build caches', '2');
+    expect(screen.getByText('Saving deletes some or all build caches when no job runs.')).toBeInTheDocument();
+    type('Runs', '50');
+    await tick(300);
+    expect(screen.getByText('Saving deletes the 39 oldest runs with their logs. Some or all build caches follow when no job runs.')).toBeInTheDocument();
+    await click(button('Save changes'));
+    expect(api.saveLimits).toHaveBeenCalledWith({ ...LIMITS, max_runs: 50, max_cache_gb: 2 });
+    expect(screen.getByText('Limits saved. Some or all build caches are deleted when no job runs.')).toBeInTheDocument();
+  });
+
+  it('has one full stop between the deleted runs and the caches', async () => {
+    await openOn();
+    vi.mocked(api.saveLimits).mockResolvedValue(saved({ deleted_runs: 2, max_cache_gb: 2 }));
+    type('Build caches', '2');
+    await click(button('Save changes'));
+    expect(screen.getByText('Limits saved. 2 runs deleted. Some or all build caches are deleted when no job runs.')).toBeInTheDocument();
+  });
+
+  it('does not warn for a limit above the size, an unchanged one or none', async () => {
+    await openOn(2);
+    expect(screen.queryByText(/^Saving/)).not.toBeInTheDocument();
+    for (const value of ['6', '']) {
+      type('Build caches', value);
+      expect(screen.queryByText(/build caches when/)).not.toBeInTheDocument();
+    }
+  });
+});
+
+it('shows what the server says when a job starts during a clean-up', async () => {
+  serve(status({ clean_up: cleanUp({ state: 'running' }) }));
+  await open();
+  serve(status({ clean_up: cleanUp({ state: 'failed', error: 'A job started, so some files were kept.' }) }));
+  await tick(2000);
+  expect(screen.getByText('Clean-up failed. A job started, so some files were kept.')).toBeInTheDocument();
 });

@@ -65,6 +65,7 @@ function PhoneResults({ list, state }: { list: ReturnType<typeof useHistoryList>
 export function PhoneHistory(props: PhoneHistoryProps) {
   const ctx = useOptionalAppContext();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [opening, setOpening] = React.useState(0); // the drawer's key: each opening starts a fresh draft
   const list = useHistoryList(props.filters, Boolean(ctx?.isUnauthorized));
   const reload = useHistorySync(ctx, list.refresh, props.onRefresh);
   useTopBar({ onReload: reload });
@@ -72,14 +73,14 @@ export function PhoneHistory(props: PhoneHistoryProps) {
 
   if (list.error === 'unauthorized') return <AccessTokenBanner />;
   return (
-    <div className="flex flex-col gap-3">
+    <div className="-mt-1 flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <Input type="text" sizeVariant="large" value={props.search} placeholder="Search runs" aria-label="Search runs"
             onChange={(e) => props.setSearch(e.target.value)}
             leadingIcon={<Search className="h-4 w-4" aria-hidden="true" />} />
         </div>
-        <IconButton label="Filter runs" icon={SlidersHorizontal} size="phone" onClick={() => setDrawerOpen(true)} />
+        <IconButton label="Filter runs" icon={SlidersHorizontal} size="phone" onClick={() => { setOpening(opening + 1); setDrawerOpen(true); }} />
       </div>
       <FilterChips state={props} total={list.total} />
       {list.error && (
@@ -87,8 +88,8 @@ export function PhoneHistory(props: PhoneHistoryProps) {
           action={<Button variant="secondary" size="large" onClick={list.retry}>Try again</Button>} />
       )}
       <PhoneResults list={list} state={props} />
-      {drawerOpen && (
-        <HistoryFilterDrawer filters={props.filters} repositories={repositories}
+      {opening > 0 && (
+        <HistoryFilterDrawer key={opening} open={drawerOpen} filters={props.filters} repositories={repositories}
           onApply={(status, repo) => { props.setStatus(status); props.setRepo(repo); }}
           onClose={() => setDrawerOpen(false)} />
       )}

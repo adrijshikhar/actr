@@ -22,7 +22,7 @@ export function runnerRow(event: RunnerEvent, timeMode: LogTimeMode, dated: bool
   const Icon = level.icon;
   const time = logTime(event.at, timeMode);
   return (
-    <div key={event.id} data-id={event.id} className={cn('label-13-mono flex h-8 items-center gap-3 px-6', event.level === 'error' && 'bg-red-200')}>
+    <div key={event.id} data-id={event.id} className={cn('label-13-mono flex h-6 items-center gap-3 px-4', event.level === 'error' && 'bg-red-200')}>
       <time dateTime={event.at} className={cn('shrink-0 text-gray-900', dated ? 'w-[120px]' : 'w-16')}>
         {dated && `${time.short} `}{time.clock}
       </time>
@@ -36,13 +36,14 @@ export function runnerRow(event: RunnerEvent, timeMode: LogTimeMode, dated: bool
   );
 }
 
-export function phoneRunnerRow(event: RunnerEvent, timeMode: LogTimeMode, dated: boolean) {
+/** `oneLine` cuts the text, for the card on the Runners page. */
+export function phoneRunnerRow(event: RunnerEvent, timeMode: LogTimeMode, dated: boolean, oneLine = false) {
   const level = LEVELS[event.level];
   const Icon = level.icon;
   const time = logTime(event.at, timeMode);
   return (
     <div key={event.id} data-id={event.id}
-      className={cn('flex flex-col gap-1 border-t px-4 py-3 first:border-t-0 [contain-intrinsic-size:auto_68px] [content-visibility:auto]', event.level === 'error' && 'bg-red-200')}>
+      className={cn('flex flex-col gap-0.5 border-t px-4 py-2 first:border-t-0 [contain-intrinsic-size:auto_53px] [content-visibility:auto]', event.level === 'error' && 'bg-red-200')}>
       <div className="flex h-4 items-center gap-2">
         <time dateTime={event.at} className="label-12-mono shrink-0 text-gray-900">{dated && `${time.short} `}{time.clock}</time>
         <Icon className={cn('size-4 shrink-0', level.iconColor)} strokeWidth={1.5} role="img" aria-label={level.label} />
@@ -51,7 +52,9 @@ export function phoneRunnerRow(event: RunnerEvent, timeMode: LogTimeMode, dated:
           <span className="label-12 ml-auto shrink-0 tabular-nums text-gray-900" title={lastSeen(event, timeMode)}>{event.count} times</span>
         )}
       </div>
-      <p className={cn('copy-14 break-words', level.textColor)}>{event.message}</p>
+      <p className={cn('copy-13', oneLine ? 'truncate' : 'wrap-break-word', level.textColor)} title={oneLine ? event.message : undefined}>
+        {event.message}
+      </p>
     </div>
   );
 }

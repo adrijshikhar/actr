@@ -82,7 +82,7 @@ sudo mv actr /usr/local/bin/
 ```
 
 #### Option 4: From Source
-Build directly with Go 1.27+:
+Build with Go 1.27+ and Node.js 20.19+ or 22.12+ (npm builds the web dashboard):
 ```bash
 git clone https://github.com/adrijshikhar/actr.git && cd actr
 make install   # builds static binary and installs to ~/.local/bin/actr with zsh autocompletion
@@ -196,6 +196,8 @@ global:
 ```
 
 When either limit is exceeded after a job finishes, `actr` deletes the oldest finished runs from `history.db`.
+
+Jobs can get their own Go, npm and pnpm caches with size and age limits (`cache:`, off by default): see [build caches](docs/wiki/build-caches.md).
 
 ### Crash Recovery
 

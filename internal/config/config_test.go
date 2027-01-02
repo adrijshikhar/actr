@@ -257,6 +257,7 @@ driver:
 retention:
   max_runs: 25
   max_disk_mb: 150
+  max_daemon_log_mb: 50
 `
 	err := os.WriteFile(yamlPath, []byte(yamlContent), 0644)
 	require.NoError(t, err)
@@ -278,6 +279,14 @@ retention:
 	assert.Equal(t, "node:20-bookworm", cfg.Driver.Docker.ImageMappings["node-20"])
 	assert.Equal(t, 25, cfg.Retention.MaxRuns)
 	assert.Equal(t, int64(150), cfg.Retention.MaxDiskMB)
+	require.NotNil(t, cfg.Retention.MaxDaemonLogMB)
+	assert.Equal(t, int64(50), *cfg.Retention.MaxDaemonLogMB)
+
+	// Negative max_daemon_log_mb must fail validation.
+	negPath := filepath.Join(tmpDir, "neg.yaml")
+	require.NoError(t, os.WriteFile(negPath, []byte("retention:\n  max_daemon_log_mb: -1\n"), 0644))
+	_, err = LoadYAMLConfig(negPath)
+	assert.Error(t, err)
 
 	// Test ParseLimits
 	limits, err := cfg.ParseLimits()

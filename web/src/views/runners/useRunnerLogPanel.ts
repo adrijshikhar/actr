@@ -22,10 +22,9 @@ export interface RunnerLogProps {
   refreshRef: React.RefObject<(() => void) | null>;
 }
 
-/** What the desktop card and the phone page of the runner log share. */
-export function useRunnerLogPanel({ refreshRef, timeMode }: RunnerLogProps) {
+/** What the desktop card and the phone page of the runner log share. `node` is the scroll area on screen. */
+export function useRunnerLogPanel({ refreshRef, timeMode }: RunnerLogProps, node: HTMLDivElement | null) {
   const [filters, setFilters] = React.useState(EMPTY_RUNNER_FILTERS);
-  const [node, setNode] = React.useState<HTMLDivElement | null>(null);
   const onScreen = useLogOnScreen(node);
   const log = useLog(RUNNER_SOURCE, filters, onScreen);
   const clipboard = useCopy('Runner log');
@@ -43,7 +42,7 @@ export function useRunnerLogPanel({ refreshRef, timeMode }: RunnerLogProps) {
     setFilters((current) => ({ ...current, ...next }));
   }
   return {
-    log, node, setNode, filters, changeFilters, clipboard,
+    log, filters, changeFilters, clipboard,
     dated: needsDate(log.state.entries[0]?.at, timeMode),
     filtered: Object.values(filters).some(Boolean),
     clearFilters: () => changeFilters(EMPTY_RUNNER_FILTERS),

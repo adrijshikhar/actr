@@ -29,7 +29,7 @@ const TooltipContent = React.forwardRef<
       ref={ref}
       sideOffset={mode === 'explanation' ? 8 : sideOffset}
       className={cn(
-        'z-[70] rounded-md bg-gray-1000 px-3 py-2 text-background-100',
+        'z-70 rounded-md bg-gray-1000 px-3 py-2 text-background-100',
         mode === 'explanation'
           ? 'copy-13 w-[360px] max-w-[calc(100vw-32px)] text-left'
           : 'label-13',

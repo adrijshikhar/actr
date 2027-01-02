@@ -3,7 +3,7 @@ import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from 'recharts'
 import type { TelemetrySample } from '@/lib/api';
 import { formatBytes, type LogTimeMode } from '@/lib/format';
 import { axisTickLabel } from '@/components/charts/axisTickLabel';
-import { ChartTooltipBox } from '@/components/charts/VitalsAreaChart';
+import { ChartTooltipBox } from '@/components/charts/ChartTooltipBox';
 import { computeFourStepTicks, computeRunMemoryDomain, extractCpuCoreCount, normalizeStepCpu } from './metrics';
 import { AXIS_PROPS, LINE_PROPS, RunChartCard, tipRows, type ChartSeries } from './RunChartCard';
 import { buildTimeline, type TimedPoint } from './chartTimeline';
@@ -63,7 +63,7 @@ export function CpuMemoryChart({ data, cpuCores, logTimes = 'utc', isPhone = fal
         <XAxis {...AXIS_PROPS} dataKey={xKey} minTickGap={50} />
         <YAxis {...AXIS_PROPS} yAxisId="cpu" width={44} domain={[0, 100]} ticks={halves([0, 25, 50, 75, 100])} tickFormatter={(v: number) => `${Math.round(v)}%`} />
         <YAxis {...AXIS_PROPS} yAxisId="mem" orientation="right" width={56} domain={memDomain} ticks={halves(memTicks)} tickFormatter={(v: number) => axisTickLabel(formatBytes(v, 0))} />
-        <Tooltip content={<CpuMemoryTooltip />} />
+        <Tooltip content={<CpuMemoryTooltip />} isAnimationActive={false} />
         <Line {...LINE_PROPS} yAxisId="cpu" dataKey="cpu" name="CPU %" stroke="var(--ds-blue-700)" />
         <Line {...LINE_PROPS} yAxisId="mem" dataKey="memory" name="RSS" stroke="var(--ds-green-700)" />
       </LineChart>

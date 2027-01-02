@@ -12,19 +12,25 @@ export interface ActrLogoProps {
 export function ActrLogo({ kind = 'mark', size = 20, className }: ActrLogoProps) {
   // A multiple of 5 keeps every pixel of the 5×5 mark sharp.
   const sharpSize = Math.max(15, Math.floor(size / 5) * 5);
+  const mark = (
+    <svg
+      width={sharpSize}
+      height={sharpSize}
+      viewBox="0 0 5 5"
+      role="img"
+      aria-label="actr"
+      className="shrink-0"
+    >
+      <path d={BODY_PATH} className="fill-gray-1000" />
+      <path d={PIXEL_PATH} className="fill-blue-700" />
+    </svg>
+  );
   return (
-    <span className={cn('inline-flex min-w-0 select-none items-center gap-2', className)}>
-      <svg
-        width={sharpSize}
-        height={sharpSize}
-        viewBox="0 0 5 5"
-        role="img"
-        aria-label="actr"
-        className="flex-shrink-0"
-      >
-        <path d={BODY_PATH} className="fill-gray-1000" />
-        <path d={PIXEL_PATH} className="fill-blue-700" />
-      </svg>
+    <span className={cn('inline-flex min-w-0 select-none items-center gap-3', className)}>
+      {kind === 'lockup' ? (
+        // One px more right and below: the mark is heavier on its right side.
+        <span className="flex h-8 w-8 shrink-0 rounded-lg border border-gray-500 bg-background-100 pl-[7px] pt-[7px]">{mark}</span>
+      ) : mark}
       {kind === 'lockup' && <span className="heading-16 text-gray-1000">actr</span>}
     </span>
   );

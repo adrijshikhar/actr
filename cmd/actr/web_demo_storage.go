@@ -15,13 +15,15 @@ type demoStorageManager struct {
 	duration time.Duration
 	items    []web.StorageItem
 	cleanUp  *web.StorageCleanUp
+	separate bool
 }
 
 func newDemoStorageManager() web.StorageManager {
-	return &demoStorageManager{duration: 2 * time.Second, items: []web.StorageItem{
+	return &demoStorageManager{duration: 2 * time.Second, separate: true, items: []web.StorageItem{
 		{ID: web.StorageJobFolders, Bytes: 2_200_000_000},
 		{ID: web.StorageActions, Bytes: 310_000_000},
 		{ID: web.StorageTools, Bytes: 1_500_000_000},
+		{ID: web.StorageBuildCaches, Bytes: 3_400_000_000},
 		{ID: web.StorageDaemonLog, Bytes: 117_000_000},
 	}}
 }
@@ -31,6 +33,8 @@ func (d *demoStorageManager) Status(context.Context) (web.StorageStatus, error) 
 	defer d.mu.Unlock()
 	now := time.Now()
 	status := web.StorageStatus{State: "ready", ScannedAt: &now, Items: slices.Clone(d.items)}
+	separate := d.separate
+	status.SeparateCaches = &separate
 	for _, item := range d.items {
 		status.TotalBytes += item.Bytes
 	}
@@ -39,6 +43,13 @@ func (d *demoStorageManager) Status(context.Context) (web.StorageStatus, error) 
 		status.CleanUp = &c
 	}
 	return status, nil
+}
+
+func (d *demoStorageManager) SetSeparateCaches(_ context.Context, on bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.separate = on
+	return nil
 }
 
 func (d *demoStorageManager) CleanUp(_ context.Context, items []web.StorageItemID) error {

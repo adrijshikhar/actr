@@ -6,8 +6,8 @@ import { runRepo } from './runText';
 
 function Row({ label, value, mono, title }: { label: string; value: string; mono?: boolean; title?: string }) {
   return (
-    <div className="flex h-8 items-center justify-between gap-4">
-      <span className="label-13 flex-shrink-0 text-gray-900">{label}</span>
+    <div className="flex h-6 items-center justify-between gap-4">
+      <span className="label-13 shrink-0 text-gray-900">{label}</span>
       <span className={cn('truncate tabular-nums text-gray-1000', mono ? 'label-13-mono' : 'label-13')} title={title ?? value}>{value}</span>
     </div>
   );
@@ -15,7 +15,7 @@ function Row({ label, value, mono, title }: { label: string; value: string; mono
 
 export function DetailsCard({ runId, run }: { runId: string; run: RunRecord | null }) {
   return (
-    <Card role="group" aria-label="Run details" className="flex-none px-[15px] py-[7px] md:px-[15px] md:py-[7px]">
+    <Card role="group" aria-label="Run details" className="flex-none px-4 py-[7px] md:px-4 md:py-[7px]">
       <Row label="Duration" value={run ? formatRunDuration(run) : '--'} />
       <Row label="Started" value={formatRelativeTime(run?.started_at)} />
       <Row label="Repository" value={runRepo(run)} />

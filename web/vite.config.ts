@@ -1,13 +1,14 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   server: {
@@ -23,18 +24,14 @@ export default defineConfig({
   build: {
     outDir: '../internal/web/dist',
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/lucide-react')) {
-            return 'lucide';
-          }
-          if (id.includes('node_modules/recharts')) {
-            return 'recharts';
-          }
-          if (id.includes('node_modules/@radix-ui')) {
-            return 'radix';
-          }
+        codeSplitting: {
+          groups: [
+            { name: 'lucide', test: /node_modules[\\/]lucide-react[\\/]/ },
+            { name: 'recharts', test: /node_modules[\\/]recharts[\\/]/ },
+            { name: 'radix', test: /node_modules[\\/](@radix-ui|radix-ui)[\\/]/ },
+          ],
         },
       },
     },

@@ -24,6 +24,13 @@ describe('UI display components', () => {
     expect(screen.getByText('--')).toBeInTheDocument();
   });
 
+  it('the small SlotsRing has no text, only its name', () => {
+    const { rerender } = render(<SlotsRing used={1} max={4} small />);
+    expect(screen.getByRole('img', { name: '1 of 4 slots in use' })).toHaveTextContent('');
+    rerender(<SlotsRing used={0} max={0} small />);
+    expect(screen.getByRole('img', { name: 'Slots unknown' })).toHaveTextContent('');
+  });
+
   it('AccessTokenBanner uses dynamic browser location rather than hardcoded loopback', () => {
     render(<AccessTokenBanner origin="https://runner.example.com:18490" />);
     expect(screen.getByText('https://runner.example.com:18490/?token=YOUR_TOKEN')).toBeInTheDocument();

@@ -31,7 +31,7 @@ beforeEach(() => {
   sessionStorage.clear();
   reload.mockClear();
   setHidden(false);
-  vi.stubGlobal('location', { origin: 'http://127.0.0.1:18490', reload });
+  vi.stubGlobal('location', { pathname: '/', origin: 'http://127.0.0.1:18490', reload });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 

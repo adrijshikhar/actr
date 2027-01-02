@@ -17,8 +17,7 @@ export function DashboardCountTiles({
   onOpenFailed: () => void;
 }) {
   return (
-    // Left out on a low window, so that the runs stay visible.
-    <div className="grid shrink-0 grid-cols-2 gap-4 xl:grid-cols-4 [@media(max-height:799px)]:hidden">
+    <div className="grid shrink-0 grid-cols-2 gap-4 xl:grid-cols-4">
       <CountTile label="Active jobs" figure={<RollingCount value={counts.active} />} icon={icon(Activity)} loading={isLoading} />
       <CountTile
         label="Failed in 24 hours"

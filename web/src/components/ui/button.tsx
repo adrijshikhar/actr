@@ -43,6 +43,7 @@ const buttonVariants = cva(
         phone: LARGE,
         icon: 'h-8 w-8 rounded-md p-0',
         'icon-phone': 'h-10 w-10 rounded-lg p-0',
+        'icon-tiny': 'h-7 w-7 rounded-md p-0',
       },
     },
     defaultVariants: { variant: 'primary', size: 'medium' },
@@ -66,7 +67,7 @@ function PendingContent({ label, children }: { label?: string; children: React.R
         {children}
       </span>
       <span className={layer}>
-        <LoaderCircle animate loop size={16} strokeWidth={1.5} className="flex-shrink-0" aria-hidden="true" />
+        <LoaderCircle animate loop size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
         {label ? <span>{label}</span> : children}
       </span>
     </span>
@@ -119,7 +120,7 @@ export interface IconButtonProps
   label: string;
   icon: ButtonIcon;
   variant?: ButtonProps['variant'];
-  size?: 'default' | 'phone';
+  size?: 'default' | 'phone' | 'tiny';
   pending?: boolean;
 }
 
@@ -131,11 +132,11 @@ const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
         <Button
           ref={ref}
           variant={variant}
-          size={size === 'phone' ? 'icon-phone' : 'icon'}
+          size={size === 'default' ? 'icon' : `icon-${size}`}
           aria-label={label}
           aria-busy={pending || undefined}
           disabled={disabled || pending}
-          className={cn('flex-shrink-0', className)}
+          className={cn('shrink-0', className)}
           {...props}
         >
           {pending ? (

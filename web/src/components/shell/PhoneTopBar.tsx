@@ -10,17 +10,20 @@ import { useTopBarSlots } from './TopBarSlots';
 export function PhoneTopBar() {
   const { activeTab, openSettings, isLoading, refreshAll, updateAvailable } = useAppContext();
   const { options } = useTopBarSlots();
-  const { title, onBack, onReload } = options;
+  const { title, sub, onBack, onReload } = options;
 
   return (
-    <header className="shrink-0 border-b bg-background-200 pt-[env(safe-area-inset-top)] select-none">
-      <div className={cn('flex h-14 items-center pr-1', onBack ? 'pl-1' : 'pl-4')}>
+    <header className="shrink-0 bg-background-200 pt-[env(safe-area-inset-top)] select-none">
+      <div className={cn('flex h-14 items-center border-b pr-1 pt-px', onBack ? 'pl-1' : 'pl-4')}>
         {onBack && (
           <IconButton label="Back" icon={ArrowLeft} variant="tertiary" size="phone" onClick={onBack} />
         )}
-        <h1 className={cn('min-w-0 flex-1 truncate text-gray-1000', onBack ? 'heading-16' : 'heading-20')}>
-          {title ?? PAGE_TITLES[activeTab]}
-        </h1>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h1 className={cn('truncate text-gray-1000', sub ? 'heading-14' : 'heading-16')}>
+            {title ?? PAGE_TITLES[activeTab]}
+          </h1>
+          {sub && <p className="label-12 truncate text-gray-900">{sub}</p>}
+        </div>
         <ReloadButton variant="tertiary" size="phone" disabled={isLoading} onReload={onReload ?? refreshAll} />
         {!onBack && (
           <span className="relative">
