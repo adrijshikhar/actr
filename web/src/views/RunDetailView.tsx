@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Note } from '@/components/ui/note';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 import { TopBarExtra, useTopBar } from '@/components/shell/TopBarSlots';
 import { DetailsCard } from './run-detail/DetailsCard';
 import { formatFailedStepSummary } from './run-detail/metrics';
@@ -14,6 +15,7 @@ import { PhoneRunHead } from './run-detail/PhoneRunHead';
 import { RunLogs } from './run-detail/RunLogs';
 import { RunMetricsTab } from './run-detail/RunMetricsTab';
 import { StepBar, StepsPanel } from './run-detail/StepsPanel';
+import { runFacts } from './run-detail/runText';
 import { useRunDetail } from './run-detail/useRunDetail';
 
 export interface RunDetailViewProps {
@@ -25,9 +27,10 @@ type RunTab = 'logs' | 'metrics';
 
 const PANEL = 'flex min-h-0 min-w-0 flex-1 flex-col data-[state=inactive]:hidden';
 
-function RunTabs() {
+function RunTabs({ isPhone = false }: { isPhone?: boolean }) {
   return (
-    <TabsList className="flex-none">
+    // Edge to edge of the page: the desktop takes back the padding of `main`.
+    <TabsList className={cn('flex-none', !isPhone && '-mx-4')}>
       <TabsTrigger value="logs">Logs</TabsTrigger>
       <TabsTrigger value="metrics">Metrics</TabsTrigger>
     </TabsList>
@@ -57,18 +60,22 @@ function useRunScreen(runId: string | null, tab: RunTab) {
     <RunMetricsTab run={detail.run} metrics={detail.metrics} isPhone={isPhone} logTimes={logTimes}
       cpuCores={status?.cpu_cores} hostMemTotal={status?.host_mem_total} />
   );
-  return { detail, isPhone, logs, metrics };
+  return { detail, isPhone, logTimes, logs, metrics };
 }
 
 type RunScreen = ReturnType<typeof useRunScreen>;
 
-function PhoneRun({ screen: { detail, logs, metrics }, tab, onTab }: { screen: RunScreen; tab: RunTab; onTab: (tab: RunTab) => void }) {
+function PhoneRun({ screen: { detail, logTimes, logs, metrics }, tab, onTab }: { screen: RunScreen; tab: RunTab; onTab: (tab: RunTab) => void }) {
   return (
     <Tabs value={tab} onValueChange={(v) => onTab(v as RunTab)} className="flex min-h-[480px] flex-1 flex-col contain-[size]">
       <PhoneRunHead run={detail.run} steps={detail.steps} isLive={detail.isStreamOpen} />
-      <RunTabs />
+      <div className="relative flex flex-none flex-col">
+        <RunTabs isPhone />
+        {tab === 'logs' && <span className="label-13 absolute inset-y-0 right-4 flex items-center text-gray-900">{logTimes === 'utc' ? 'UTC' : 'Local'}</span>}
+      </div>
       <TabsContent value="logs" className={PANEL}>
-        <StepBar run={detail.run} steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} />
+        <StepBar run={detail.run} steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep}
+          shownLines={detail.shownLines} />
         {logs}
       </TabsContent>
       <TabsContent value="metrics" className={`${PANEL} overflow-y-auto`}>{metrics}</TabsContent>
@@ -84,9 +91,9 @@ function DesktopRun({ runId, screen: { detail, logs, metrics }, tab, onTab }: {
     <Tabs value={tab} onValueChange={(v) => onTab(v as RunTab)} className="flex flex-1 flex-col gap-4">
       <RunTabs />
       <div className="flex min-h-[640px] flex-1 flex-col gap-4 contain-[size] lg:min-h-[420px] lg:flex-row">
-        <div className="flex flex-none flex-col gap-4 lg:min-h-0 lg:w-[312px]">
+        <div className="flex flex-none flex-col gap-4 lg:min-h-0 lg:w-[312px] xl:w-[360px]">
           <DetailsCard runId={runId} run={detail.run} />
-          <StepsPanel steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} />
+          <StepsPanel steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} shownLines={detail.shownLines} />
         </div>
         <TabsContent value="logs" className={`${PANEL} gap-4`}>
           {failed && <Note tone="red" filled className="flex-none">{failed}</Note>}
@@ -111,7 +118,11 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   const screen = useRunScreen(runId, tab);
   const { detail, isPhone } = screen;
   const run = detail.run;
-  useTopBar({ title: runId ? run?.workflow || run?.name || runId.slice(0, 8) : undefined, onBack });
+  useTopBar({
+    title: runId ? run?.workflow || run?.name || runId.slice(0, 8) : undefined,
+    sub: runId ? runFacts(run) : undefined,
+    onBack,
+  });
 
   if (!runId) return <NoRunSelected onBack={onBack} />;
 
@@ -120,7 +131,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
     <div className={isPhone ? '-m-4 flex flex-1 flex-col' : '-mt-4 flex flex-1 flex-col gap-4'}>
       {!isPhone && run && <TopBarExtra><StatusBadge status={run.status} /></TopBarExtra>}
       {detail.error && (
-        <Note tone="red" filled className={isPhone ? 'm-4 mb-0 flex-none' : 'flex-none'}
+        <Note tone="red" filled className={isPhone ? 'm-4 mb-0 flex-none' : 'mt-4 flex-none'}
           action={<Button variant="secondary" size="small" onClick={onBack}>Back to History</Button>}>
           {detail.error}
         </Note>

@@ -21,7 +21,7 @@ function NetworkLegend({ spec, latest }: { spec: ChartSpec; latest?: VitalsPoint
   return (
     <div className="flex items-center gap-4">
       {spec.series.map((s) => (
-        <span key={s.key} className="label-14 inline-flex items-center gap-1.5">
+        <span key={s.key} className="label-13 inline-flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full" style={{ background: s.color }} aria-hidden="true" />
           <span className="text-gray-900">{s.label}</span>
           <span className="tabular-nums text-gray-1000">{formatRate(latest?.[s.key])}</span>
@@ -51,7 +51,7 @@ function DesktopChart({ spec, points, head }: { spec: ChartSpec; points: VitalsP
         {showLegend ? (
           <NetworkLegend spec={spec} latest={points[points.length - 1]} />
         ) : (
-          <span className="label-14 tabular-nums text-gray-1000">{head}</span>
+          <span className="label-13 tabular-nums text-gray-1000">{head}</span>
         )}
       </div>
       {/* Absolute, so the plot takes the height of the grid row and never sets it. */}
@@ -73,20 +73,22 @@ function PhoneChart({ spec, points, reading, isLoading }: {
   // Without a job the text stands in place of the plot, not twice.
   const caption = spec.empty ? undefined : reading.phoneCaption;
   return (
-    <Card className="flex flex-col gap-3 p-4 md:p-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <h3 className="label-14 text-gray-900">{spec.phoneTitle}</h3>
+    <Card className="flex flex-col gap-2 px-4 py-3 md:px-4 md:py-3">
+      <div className="flex h-[34px] items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="label-14 truncate font-medium text-gray-1000 leading-[18px]!">{spec.phoneTitle}</h3>
+          {caption && <p className="label-12 truncate text-gray-900">{caption}</p>}
+        </div>
         {isLoading ? (
-          <Skeleton className="h-8 w-24" />
+          <Skeleton className="h-8 w-24 shrink-0" />
         ) : (
-          <div className="flex items-baseline gap-1 tabular-nums">
+          <div className="flex shrink-0 items-baseline gap-1 tabular-nums">
             <span className="heading-24 text-gray-1000">{reading.value}</span>
             {reading.phoneUnit && <span className="label-14 text-gray-900">{reading.phoneUnit}</span>}
           </div>
         )}
-        {caption && <p className="label-12 truncate text-gray-900">{caption}</p>}
       </div>
-      <div className="h-32">
+      <div className="h-[84px]">
         <PlotArea spec={spec} points={points} phone />
       </div>
     </Card>
@@ -109,7 +111,7 @@ export function VitalsCharts(props: VitalsChartsProps) {
     );
   }
   return (
-    <div className="grid flex-1 auto-rows-[minmax(200px,1fr)] grid-cols-1 gap-x-4 gap-y-6 lg:grid-cols-2">
+    <div className="grid flex-1 auto-rows-[minmax(200px,1fr)] grid-cols-1 gap-4 xl:grid-cols-2">
       {specs.map((spec) => (
         // A job that is not running has no value, whatever the last sample said.
         <DesktopChart key={spec.id} spec={spec} points={points} head={spec.empty ? '--' : readings[spec.id].head} />

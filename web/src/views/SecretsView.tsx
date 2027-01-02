@@ -24,6 +24,7 @@ const EMPTY_SECRETS: SecretMetadata[] = [];
 function useSecretsData(initialSecrets: SecretMetadata[], isUnauthorized: boolean) {
   const [secretsList, setSecretsList] = React.useState<SecretMetadata[]>(initialSecrets);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [state, setState] = React.useState<'loading' | 'known' | 'failed'>(initialSecrets.length > 0 ? 'known' : 'loading');
   // The view reads the list itself: only its newest request may change it.
   const newestRef = React.useRef(0);
 
@@ -34,16 +35,18 @@ function useSecretsData(initialSecrets: SecretMetadata[], isUnauthorized: boolea
       const data = await fetchSecrets();
       if (seq !== newestRef.current) return;
       setSecretsList(data || []);
+      setState('known');
       setErrorMessage(null);
     } catch (err) {
       if (seq !== newestRef.current || isUnauthorizedError(err)) return;
+      setState('failed');
       setErrorMessage(extractErrorMessage(err, 'Failed to fetch secrets'));
     }
   }, [isUnauthorized]);
 
   React.useEffect(() => { void loadData(); }, [loadData]);
 
-  return { secretsList, errorMessage, setErrorMessage, loadData };
+  return { secretsList, state, errorMessage, setErrorMessage, loadData };
 }
 
 function useSecretsContextSync(loadData: () => Promise<void>, anyDialogOpen: boolean) {
@@ -99,25 +102,34 @@ function useSecretsController(initialSecrets: SecretMetadata[]) {
 
 type Controller = ReturnType<typeof useSecretsController>;
 
+/** What stands in place of the list. */
+function NoList({ s, action }: { s: Controller; action?: React.ReactNode }) {
+  if (s.state === 'failed') return <p className="label-13 py-4 text-center text-gray-900">--</p>;
+  return <EmptyState title="No secrets stored" action={action} />;
+}
+
+const hasList = (s: Controller) => s.state === 'loading' || (s.state === 'known' && s.secretsList.length > 0);
+
 function DesktopSecrets({ s }: { s: Controller }) {
   const count = s.secretsList.length;
   const tools = (
     <div className="flex items-center gap-2">
       <ReloadButton onReload={s.loadData} />
       <span ref={s.addWrapRef} className="contents">
-        <Button onClick={s.openAdd}>
+        <Button size="small" onClick={s.openAdd}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           Add secret
         </Button>
       </span>
     </div>
   );
+  const title = s.state === 'known' ? `${count} ${count === 1 ? 'secret' : 'secrets'}` : '--';
   return (
     <Card className="overflow-hidden p-0 md:p-0">
-      <CardHead title={`${count} ${count === 1 ? 'secret' : 'secrets'}`} right={tools} />
-      {count === 0
-        ? <EmptyState title="No secrets stored" action={<Button variant="secondary" onClick={s.openAdd}>Add secret</Button>} />
-        : <SecretsTable secrets={s.secretsList} onDeleteClick={s.openDelete} />}
+      <CardHead title={title} right={tools} />
+      {hasList(s)
+        ? <SecretsTable secrets={s.secretsList} loading={s.state === 'loading'} onDeleteClick={s.openDelete} />
+        : <NoList s={s} action={<Button variant="secondary" onClick={s.openAdd}>Add secret</Button>} />}
     </Card>
   );
 }
@@ -126,9 +138,9 @@ function PhoneSecrets({ s }: { s: Controller }) {
   useTopBar({ onReload: s.loadData });
   return (
     <div className="pb-[88px]">
-      {s.secretsList.length === 0
-        ? <EmptyState title="No secrets stored" />
-        : <SecretsList secrets={s.secretsList} onDeleteClick={s.openDelete} />}
+      {hasList(s)
+        ? <SecretsList secrets={s.secretsList} loading={s.state === 'loading'} onDeleteClick={s.openDelete} />
+        : <NoList s={s} />}
       <span ref={s.addWrapRef} className="contents">
         <FloatingButton label="Add secret" onClick={s.openAdd} />
       </span>

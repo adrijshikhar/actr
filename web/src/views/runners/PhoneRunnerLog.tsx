@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useTopBar } from '@/components/shell/TopBarSlots';
 import { LogBody } from './LogBody';
 import { PhoneLogTools } from './PhoneLogTools';
+import { zoneLine } from './logFormat';
 import { phoneRunnerRow } from './runnerRows';
 import { RUNNER_TEXTS, useRunnerLogPanel, type RunnerLogProps } from './useRunnerLogPanel';
 
@@ -18,7 +19,7 @@ export function PhoneRunnerLog(props: PhoneRunnerLogProps) {
   const panel = useRunnerLogPanel(props, node);
   const { log, filters, changeFilters } = panel;
   const { state } = log;
-  useTopBar({ onBack, onReload });
+  useTopBar({ onBack, onReload, sub: zoneLine(timeMode) });
   const count = `${state.entries.length}${state.hasOlder ? '+' : ''}`;
 
   return (
@@ -29,7 +30,7 @@ export function PhoneRunnerLog(props: PhoneRunnerLogProps) {
         runner={{ value: filters.runner, names: runners, onChange: (runner) => changeFilters({ runner }) }}
         title="Filter entries" showLabel={state.loading ? 'Show entries' : `Show ${count} ${state.entries.length === 1 ? 'entry' : 'entries'}`}
         onClear={() => changeFilters({ level: '', runner: '' })} />
-      <div className="flex min-h-0 flex-1 flex-col bg-background-100">
+      <div className="flex min-h-0 flex-1 flex-col border-t bg-background-100">
         <LogBody log={log} node={node} setNode={setNode} texts={RUNNER_TEXTS} labelledBy={titleId} phone
           renderRow={(event) => phoneRunnerRow(event, timeMode, panel.dated)} filtered={panel.filtered}
           onClearFilters={panel.clearFilters} />

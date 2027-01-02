@@ -124,7 +124,7 @@ export function StorageCleanUp({ storage, isPhone }: { storage: Storage; isPhone
     <div>
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h4 className="heading-14 text-gray-1000">Clean up files</h4>
-        <span className="label-14 tabular-nums text-gray-900">
+        <span className="label-13 tabular-nums text-gray-900">
           {measuring ? 'Measuring…' : `${formatBytes(status.total_bytes)} in use`}
         </span>
       </div>

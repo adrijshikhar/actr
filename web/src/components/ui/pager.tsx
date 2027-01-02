@@ -23,7 +23,7 @@ export function Pager({ page, pageSize, total, itemLabel = 'runs', onPageChange,
   return (
     <div
       className={cn(
-        'label-14 flex h-14 select-none items-center justify-between border-t px-4 tabular-nums text-gray-900 md:px-6',
+        'label-13 flex h-10 shrink-0 select-none items-center justify-between border-t px-4 pb-px tabular-nums text-gray-900',
         className
       )}
     >
@@ -31,8 +31,8 @@ export function Pager({ page, pageSize, total, itemLabel = 'runs', onPageChange,
       <div className="flex items-center gap-4">
         <span>Page {safePage} of {totalPages}</span>
         <div className="flex items-center gap-2">
-          <IconButton label="Previous" icon={ChevronLeft} disabled={safePage <= 1} onClick={() => onPageChange(safePage - 1)} />
-          <IconButton label="Next" icon={ChevronRight} disabled={safePage >= totalPages} onClick={() => onPageChange(safePage + 1)} />
+          <IconButton size="tiny" label="Previous" icon={ChevronLeft} disabled={safePage <= 1} onClick={() => onPageChange(safePage - 1)} />
+          <IconButton size="tiny" label="Next" icon={ChevronRight} disabled={safePage >= totalPages} onClick={() => onPageChange(safePage + 1)} />
         </div>
       </div>
     </div>

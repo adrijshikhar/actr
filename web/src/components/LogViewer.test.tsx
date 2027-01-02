@@ -20,8 +20,24 @@ describe('log search scrolling', () => {
     expect(screen.queryByText(/endgroup/)).not.toBeInTheDocument();
     expect(screen.getByText('Set up job')).toBeInTheDocument();
     expect(screen.getByText('Toolchain ready')).toBeInTheDocument();
-    expect(screen.getByText('✓')).toHaveClass('text-green-900');
+    expect(screen.getByRole('img', { name: 'Passed' })).toHaveClass('text-green-900');
+    expect(screen.queryByText('✓')).not.toBeInTheDocument();
     expect(screen.getByText('13:27:26')).toBeInTheDocument();
+  });
+
+  it('names the log time zone beside the line count', () => {
+    const { rerender } = render(<LogViewer logs={['a line']} />);
+    expect(screen.getByText('UTC')).toBeInTheDocument();
+    rerender(<LogViewer logs={['a line']} logTimes="local" />);
+    expect(screen.getByText('Local')).toBeInTheDocument();
+  });
+
+  it('draws desktop rows as high as the list counts them, numbered in one column', () => {
+    render(<LogViewer logs={Array.from({ length: 1000 }, (_, i) => `line ${i}`)} />);
+    const row = document.getElementById('log-line-0')!;
+    expect(row).toHaveClass('h-5');
+    expect(row.parentElement!.parentElement).toHaveStyle({ height: '20000px' });
+    expect((row.firstElementChild as HTMLElement).style.width).toBe('4ch');
   });
 
   it('scrolls to a phone match after changing pages', () => {
@@ -143,7 +159,7 @@ describe('log search scrolling', () => {
     const viewport = screen.getByRole('region', { name: 'Run log output' }).querySelector('.overflow-y-auto')!;
     viewport.scrollTop = 500;
     rerender(<LogViewer logs={['needle', 'recent line', 'new line']} />);
-    expect(viewport.scrollTop).toBe(478);
+    expect(viewport.scrollTop).toBe(480);
   });
 
   it('keeps the phone page of the selected match when lines arrive', () => {

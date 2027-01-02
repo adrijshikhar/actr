@@ -9,6 +9,8 @@ import { formatRelativeTime, formatRunDuration } from '@/lib/format';
 function PhoneRunRow({ run, onSelectRun }: { run: RunRecord; onSelectRun: (id: string) => void }) {
   return (
     <ListRow
+      // The line between rows is inside the 56.
+      className="h-[55px]"
       icon={<StatusIcon status={run.status} />}
       name={run.workflow || run.name || '--'}
       sub={run.repo_alias || run.repo || '--'}
@@ -23,7 +25,7 @@ export function PhoneRunSkeleton({ rows }: { rows: number }) {
   return (
     <div aria-busy="true">
       {Array.from({ length: rows }).map((_, idx) => (
-        <div key={idx} className="flex h-[68px] items-center gap-3 border-t px-4 first:border-t-0">
+        <div key={idx} className="flex h-14 items-center gap-3 border-t px-4 first:border-t-0">
           <Skeleton className="h-4 w-4 rounded-full" />
           <Skeleton className="h-4 w-40" />
         </div>
@@ -61,7 +63,7 @@ export function PhoneRunList({ runs, newIds, loadingMore, onReachEnd, onSelectRu
     <div className="-mx-4 border-y bg-background-100">
       {runs.map((run) => {
         const row = (
-          <div key={run.id} className="border-t first:border-t-0 [contain-intrinsic-size:auto_68px] [content-visibility:auto]">
+          <div key={run.id} className="border-t first:border-t-0 [contain-intrinsic-size:auto_56px] [content-visibility:auto]">
             <PhoneRunRow run={run} onSelectRun={onSelectRun} />
           </div>
         );

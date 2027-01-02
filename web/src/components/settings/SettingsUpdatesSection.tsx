@@ -67,7 +67,7 @@ export function SettingsUpdatesSection({ isPhone }: { isPhone: boolean }) {
 
   if (!app) return null;
   return (
-    <div {...focus} className="flex flex-col gap-8">
+    <div {...focus} className="flex flex-col gap-6">
       {app.updateError && <Note tone="red" filled>{app.updateError}</Note>}
       {update
         ? <Content app={app} update={update} isPhone={isPhone} />

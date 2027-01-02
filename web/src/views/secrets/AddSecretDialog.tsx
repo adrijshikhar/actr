@@ -105,7 +105,7 @@ function AddSecretFields({ form, isPhone }: { form: AddSecretState; isPhone: boo
           readOnly={form.submitting}
           onChange={(e) => form.setSecretValue(e.target.value)}
           placeholder="Paste the value"
-          className="font-mono"
+          className="block font-mono"
         />
       </div>
     </div>

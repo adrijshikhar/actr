@@ -1,7 +1,5 @@
 import type * as React from 'react';
-import { ChevronRight } from '@/components/animate-ui/icons/chevron-right';
 import { CircleX } from '@/components/animate-ui/icons/circle-x';
-import { Info } from '@/components/animate-ui/icons/info';
 import { cn } from '@/lib/utils';
 import { Card } from './card';
 import { Skeleton } from './controls';
@@ -14,17 +12,11 @@ export interface CountTileProps {
   figure: React.ReactNode;
   icon?: React.ReactNode;
   highlightError?: boolean;
-  /** A chevron in place of the icon: the phone tile that opens a list. */
+  /** No longer drawn. */
   chevron?: boolean;
   loading?: boolean;
   onClick?: () => void;
   className?: string;
-}
-
-function CountTileIcon({ icon, highlightError, chevron }: Pick<CountTileProps, 'icon' | 'highlightError' | 'chevron'>) {
-  if (chevron) return <ChevronRight size={16} strokeWidth={1.5} className="text-gray-900" />;
-  if (highlightError) return <CircleX size={16} strokeWidth={1.5} className="text-red-900" />;
-  return <span className="text-gray-900">{icon ?? <Info size={16} strokeWidth={1.5} />}</span>;
 }
 
 export function CountTile({
@@ -32,7 +24,6 @@ export function CountTile({
   figure,
   icon,
   highlightError = false,
-  chevron = false,
   loading = false,
   onClick,
   className,
@@ -44,24 +35,22 @@ export function CountTile({
       disabled={onClick ? loading : undefined}
       onClick={onClick}
       className={cn(
-        'block w-full rounded-md border bg-background-100 px-4 py-3 text-left md:px-6 md:py-4',
+        'flex h-12 w-full items-center gap-2 rounded-md border bg-background-100 px-4 text-left',
         onClick && 'cursor-pointer hover:bg-gray-100',
         className
       )}
     >
-      <span className="label-14 block truncate text-gray-900">{label}</span>
-      <span className="mt-1 flex h-8 items-center justify-between gap-2">
-        {loading ? (
-          <Skeleton className="h-6 w-12" />
-        ) : (
-          <span className={cn('heading-24 tabular-nums', highlightError ? 'text-red-900' : 'text-gray-1000')}>
-            {figure}
-          </span>
-        )}
-        <span className="shrink-0" aria-hidden="true">
-          <CountTileIcon icon={icon} highlightError={highlightError} chevron={chevron} />
-        </span>
+      <span className={cn('flex shrink-0', highlightError ? 'text-red-900' : 'text-gray-900')} aria-hidden="true">
+        {highlightError ? <CircleX size={16} strokeWidth={1.5} /> : icon}
       </span>
+      <span className="label-13 line-clamp-2 min-w-0 flex-1 text-gray-900 md:line-clamp-1">{label}</span>
+      {loading ? (
+        <Skeleton className="h-4 w-8" />
+      ) : (
+        <span className={cn('heading-16 shrink-0 tabular-nums', highlightError ? 'text-red-900' : 'text-gray-1000')}>
+          {figure}
+        </span>
+      )}
     </Tag>
   );
 }
@@ -78,17 +67,23 @@ export interface RunnerCardProps {
 }
 
 const slotWord = (count: number) => (count === 1 ? 'slot' : 'slots');
+const shortRepo = (repo: string) => repo.split('/').filter(Boolean).pop() ?? repo;
 
-function PhoneRunnerCard({ name, usedSlots, maxSlots, freeSlots, status, className }: RunnerCardProps) {
+function RepoName({ repo }: { repo: string }) {
+  return <div className="label-13 truncate text-gray-900" title={repo}>{shortRepo(repo)}</div>;
+}
+
+function PhoneRunnerCard({ name, repo, usedSlots, maxSlots, freeSlots, status, className }: RunnerCardProps) {
   const known = maxSlots > 0;
   return (
-    <Card className={cn('flex items-center gap-4', className)}>
+    <Card className={cn('flex min-h-[90px] items-center gap-4 py-3', className)}>
       <SlotsRing used={usedSlots} max={maxSlots} unknown={!known} />
-      <div className="min-w-0 flex-1">
-        <div className="label-16 truncate font-medium text-gray-1000" title={name}>{name}</div>
-        <div className="label-14 mt-1 tabular-nums text-gray-900">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="label-14 truncate font-medium text-gray-1000" title={name}>{name}</div>
+        <div className="label-13 tabular-nums text-gray-900">
           {known ? <><RollingCount value={freeSlots} /> free of {maxSlots} {slotWord(maxSlots)}</> : '--'}
         </div>
+        <RepoName repo={repo} />
       </div>
       <StatusIcon status={status} size={20} />
     </Card>
@@ -100,21 +95,19 @@ export function RunnerCard(props: RunnerCardProps) {
   const { name, repo, usedSlots, maxSlots, freeSlots, status, className } = props;
   const known = maxSlots > 0;
   return (
-    <Card className={cn('flex flex-col gap-4', className)}>
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="heading-14 truncate text-gray-1000" title={name}>{name}</div>
-          <div className="label-13 mt-1 truncate text-gray-900" title={repo}>{repo}</div>
-        </div>
+    <Card className={cn('flex min-h-[126px] flex-col gap-2', className)}>
+      <div className="flex h-5 items-center gap-2">
+        <div className="heading-14 min-w-0 flex-1 truncate text-gray-1000" title={name}>{name}</div>
         <StatusIcon status={status} />
       </div>
       <div className="flex items-center gap-4">
         <SlotsRing used={usedSlots} max={maxSlots} unknown={!known} />
         <div className="min-w-0">
-          <div className="heading-20 tabular-nums text-gray-1000">{known ? `${freeSlots} free` : '--'}</div>
-          <div className="label-13 mt-1 tabular-nums text-gray-900">
+          <div className="heading-16 tabular-nums text-gray-1000">{known ? `${freeSlots} free` : '--'}</div>
+          <div className="label-13 tabular-nums text-gray-900">
             {known ? `of ${maxSlots} ${slotWord(maxSlots)}` : '--'}
           </div>
+          <RepoName repo={repo} />
         </div>
       </div>
     </Card>

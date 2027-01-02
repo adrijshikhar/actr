@@ -127,16 +127,16 @@ function CloseButton({ b }: { b: Bindings }) {
   return <IconButton label="Close settings" icon={X} variant="tertiary" size={b.isPhone ? 'phone' : 'default'} onClick={b.closeSettings} />;
 }
 
-const PANE = 'flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto';
+const PANE = 'flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto';
 
 function PhoneLayout({ b }: { b: Bindings }) {
   return (
     <>
       <div className="flex h-14 shrink-0 items-center justify-between pl-4 pr-2">
-        <DialogTitle>Settings</DialogTitle>
+        <DialogTitle className="heading-16">Settings</DialogTitle>
         <CloseButton b={b} />
       </div>
-      <TabsList aria-label="Settings sections" className="shrink-0 gap-4 overflow-x-auto [scrollbar-width:none]">
+      <TabsList aria-label="Settings sections" className="shrink-0 overflow-x-auto [scrollbar-width:none]">
         {PHONE_SECTIONS.map(({ id, label }) => <TabsTrigger key={id} value={id}>{label}<UpdateMark b={b} section={id} /></TabsTrigger>)}
       </TabsList>
       {PHONE_SECTIONS.map(({ id }) => (
@@ -152,8 +152,8 @@ function DesktopLayout({ b }: { b: Bindings }) {
   return (
     <>
       <div className="flex w-[200px] shrink-0 flex-col border-r bg-background-200 px-3">
-        <DialogTitle className="heading-16 flex h-14 shrink-0 items-center px-3">Settings</DialogTitle>
-        <TabsList aria-label="Settings sections" className="flex-col gap-1 border-b-0 md:px-0">
+        <DialogTitle className="heading-16 flex h-16 shrink-0 items-center px-3">Settings</DialogTitle>
+        <TabsList aria-label="Settings sections" className="flex-col gap-1 border-b-0 px-0 pt-1 md:px-0">
           {DESKTOP_SECTIONS.map(({ id, label, icon: Icon }) => (
             <TabsTrigger
               key={id}
@@ -169,8 +169,8 @@ function DesktopLayout({ b }: { b: Bindings }) {
       </div>
       {DESKTOP_SECTIONS.map(({ id, label }) => (
         <TabsContent key={id} value={id} className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-14 shrink-0 items-center justify-between gap-4 pl-6 pr-4">
-            <h3 className="heading-20">{label}</h3>
+          <div className="flex h-16 shrink-0 items-center justify-between gap-4 pl-6 pr-4">
+            <h3 className="heading-16">{label}</h3>
             <CloseButton b={b} />
           </div>
           <div className={cn(PANE, 'px-6 pb-6 pt-2')}>

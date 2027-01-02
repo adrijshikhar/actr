@@ -43,7 +43,7 @@ interface LogBodyProps<E extends LogEntry> {
 }
 
 function Notice({ children }: { children: React.ReactNode }) {
-  return <div className="label-14 flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2 md:px-6">{children}</div>;
+  return <div className="label-14 flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2">{children}</div>;
 }
 
 function EmptyLog<E extends LogEntry>({ log, texts, phone, filtered, onClearFilters, skeletons }:

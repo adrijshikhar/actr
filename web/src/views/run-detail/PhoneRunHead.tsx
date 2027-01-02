@@ -1,11 +1,11 @@
 import type { RunRecord, StepMetadata } from '@/lib/api';
-import { formatRelativeTime, formatRunDuration } from '@/lib/format';
+import { formatRunDuration } from '@/lib/format';
 import { StatusBadge } from '@/components/ui/badge';
 import { Dot } from '@/components/ui/controls';
 import { Note } from '@/components/ui/note';
+import { isRunningStatus } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import { formatFailedStepSummary } from './metrics';
-import { runRepo } from './runText';
 
 export function LiveMark({ className = 'label-14' }: { className?: string }) {
   return (
@@ -16,23 +16,18 @@ export function LiveMark({ className = 'label-14' }: { className?: string }) {
   );
 }
 
-/** A failed run says why first; every other run has its badge. */
+/** A failed run says why; every other run has its badge. The facts are in the top bar. */
 export function PhoneRunHead({ run, steps, isLive }: { run: RunRecord | null; steps: StepMetadata[]; isLive: boolean }) {
   const failed = formatFailedStepSummary(run?.status, steps);
-  const duration = run ? formatRunDuration(run) : '--';
-  const where = [runRepo(run), run?.driver || '--'];
-  const started = formatRelativeTime(run?.started_at);
-  const facts = failed ? [...where, duration, started] : [...where, `started ${started}`];
   return (
-    <div className="flex flex-none flex-col gap-2 p-4">
+    <div className="flex flex-none flex-col px-4 pb-2 pt-3">
       {failed ? <Note tone="red" filled>{failed}</Note> : (
         <div className="flex items-center gap-3">
           <StatusBadge status={run?.status} />
           {isLive && <LiveMark />}
-          <span className="label-14 ml-auto tabular-nums text-gray-1000">{duration}</span>
+          {run && isRunningStatus(run.status) && <span className="label-14 ml-auto tabular-nums text-gray-1000">{formatRunDuration(run)}</span>}
         </div>
       )}
-      <p className="label-14 truncate text-gray-900">{facts.join(' · ')}</p>
     </div>
   );
 }
