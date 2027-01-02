@@ -23,7 +23,7 @@ func TestRunnerEventLogRemainsReadableWithCustomRunHistory(t *testing.T) {
 	require.NoError(t, previous.Close())
 
 	server := monitor.NewServer(filepath.Join(configDir, "daemon.sock"), "test")
-	events, closeHistory := startRunnerHistory(configDir, runsDir, server, config.RetentionYAMLConfig{}, 200*1024*1024)
+	events, closeHistory := startRunnerHistory(configDir, runsDir, server, config.RetentionYAMLConfig{})
 	require.NotNil(t, events)
 	events.Connected("test")
 	closeHistory()

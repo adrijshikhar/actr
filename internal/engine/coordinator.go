@@ -659,17 +659,7 @@ func (c *Coordinator) prepareJobWorkspace(
 	if rawDirName == "" {
 		rawDirName = "workspace"
 	}
-	sanitizedName := sanitizeJobDirComponent(rawDirName)
-	sanitizedID := sanitizeJobDirComponent(meta.jobID)
-	shortSuffix := sanitizedID
-	if len(shortSuffix) > 16 {
-		sum := sha256.Sum256([]byte(meta.jobID))
-		shortSuffix = hex.EncodeToString(sum[:4])
-	}
-	jobDirName := sanitizedName
-	if shortSuffix != "" && sanitizedName != sanitizedID && !strings.HasSuffix(jobDirName, shortSuffix) {
-		jobDirName = fmt.Sprintf("%s-%s", sanitizedName, shortSuffix)
-	}
+	jobDirName := JobDirName(rawDirName, meta.jobID)
 
 	jobWorkspace := filepath.Join(baseWorkDir, jobDirName)
 	if !platform.HasPathPrefix(jobWorkspace, baseWorkDir) || filepath.Clean(jobWorkspace) == filepath.Clean(baseWorkDir) {
@@ -2320,6 +2310,27 @@ func (c *Coordinator) executeSinglePostHook(ctx context.Context, jobID string, h
 		return execErr
 	}
 	return nil
+}
+
+// JobDirName is the name of a job's folder inside the work folder.
+func JobDirName(jobName, jobID string) string {
+	if jobName == "" {
+		jobName = jobID
+	}
+	if jobName == "" {
+		jobName = "workspace"
+	}
+	name := sanitizeJobDirComponent(jobName)
+	id := sanitizeJobDirComponent(jobID)
+	suffix := id
+	if len(suffix) > 16 {
+		sum := sha256.Sum256([]byte(jobID))
+		suffix = hex.EncodeToString(sum[:4])
+	}
+	if suffix != "" && name != id && !strings.HasSuffix(name, suffix) {
+		return name + "-" + suffix
+	}
+	return name
 }
 
 // sanitizeJobDirComponent converts an arbitrary job name or ID into a safe single path segment.

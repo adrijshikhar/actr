@@ -1,0 +1,56 @@
+package main
+
+import (
+	"context"
+	"sync"
+
+	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/web"
+)
+
+// demoDeletedRuns is what the demo says a lower limit would delete.
+const demoDeletedRuns = 39
+
+type demoLimitsManager struct {
+	mu     sync.Mutex
+	limits web.RetentionLimits
+}
+
+func newDemoLimitsManager() web.LimitsManager {
+	return &demoLimitsManager{limits: web.RetentionLimits{
+		MaxRuns: config.DefaultMaxRuns, MaxLogMB: config.DefaultMaxDiskMBMultiRepo, MaxMetricDays: config.DefaultMaxTelemetryDays,
+	}}
+}
+
+func (m *demoLimitsManager) Limits(context.Context) (web.RetentionLimits, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.limits, nil
+}
+
+func (m *demoLimitsManager) Preview(_ context.Context, limits web.RetentionLimits) (int, error) {
+	if err := validateLimits(limits); err != nil {
+		return 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.previewLocked(limits), nil
+}
+
+func (m *demoLimitsManager) previewLocked(limits web.RetentionLimits) int {
+	if limits.MaxRuns < m.limits.MaxRuns || limits.MaxLogMB < m.limits.MaxLogMB {
+		return demoDeletedRuns
+	}
+	return 0
+}
+
+func (m *demoLimitsManager) Save(_ context.Context, limits web.RetentionLimits) (web.SavedLimits, error) {
+	if err := validateLimits(limits); err != nil {
+		return web.SavedLimits{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	deleted := m.previewLocked(limits)
+	m.limits = limits
+	return web.SavedLimits{RetentionLimits: limits, DeletedRuns: deleted}, nil
+}

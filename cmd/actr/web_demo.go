@@ -39,6 +39,11 @@ func configureDemoWeb(ctx context.Context, cfg *web.ServerConfig, masker web.Mas
 		cleanup()
 		return nil, fmt.Errorf("seed demo runner events: %w", err)
 	}
+	cfg.DaemonLogPath = filepath.Join(dir, "daemon.log")
+	if err := seedDemoDaemonLog(cfg.DaemonLogPath); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("seed demo daemon log: %w", err)
+	}
 	if err := daemon.Start(); err != nil {
 		cleanup()
 		return nil, err
@@ -53,6 +58,9 @@ func configureDemoWeb(ctx context.Context, cfg *web.ServerConfig, masker web.Mas
 	cfg.RunStore = &historyRunStoreAdapter{store: store, demoMode: true}
 	cfg.RunnerProvider = &demoRunnerProvider{daemon: daemon}
 	cfg.DaemonController = daemon
+	cfg.Storage = newDemoStorageManager()
+	cfg.Limits = newDemoLimitsManager()
+	cfg.Updates = newDemoUpdateManager()
 	secrets := newDemoSecretManager()
 	cfg.SecretManager = secrets
 	for _, secret := range secrets.listSecretsInternal() {

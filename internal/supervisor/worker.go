@@ -91,6 +91,10 @@ func NewRepoWorker(alias string, repoCfg config.RepoConfig, resMgr *ResourceMana
 		maxJobs = 1
 	}
 
+	if monServer != nil {
+		monServer.SetHolder(&resMgr.gate)
+	}
+
 	w := &RepoWorker{
 		repoAlias: alias,
 		repoCfg:   repoCfg,
@@ -455,13 +459,14 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		}
 
 		// Wait until global execution capacity is available before polling
-		if err := w.resMgr.WaitAvailable(pollingCtx); err != nil {
+		if err := w.enterPoll(pollingCtx); err != nil {
 			<-w.repoSem
 			return
 		}
 
 		msg, err := broker.GetMessage(pollingCtx, runnerVersion, osName, archName)
 		if err != nil {
+			w.resMgr.gate.Leave(false)
 			<-w.repoSem
 			if pollingCtx.Err() != nil || ctx.Err() != nil {
 				return
@@ -493,6 +498,7 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		backoff = minBackoff
 
 		if msg == nil || (!strings.EqualFold(msg.MessageType, "RunnerJobRequest") && !strings.EqualFold(msg.MessageType, "PipelineAgentJobRequest")) {
+			w.resMgr.gate.Leave(false)
 			<-w.repoSem
 			if msg == nil {
 				select {
@@ -516,9 +522,12 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 			reqRef.RunnerRequestID = strconv.FormatInt(msg.MessageID, 10)
 		}
 
+		w.resMgr.gate.Leave(true)
+
 		// Acquire global execution permit after receiving job and before acknowledging
 		permit, err := w.resMgr.Acquire(ctx)
 		if err != nil {
+			w.resMgr.gate.Finish()
 			<-w.repoSem
 			return
 		}
@@ -527,12 +536,29 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		w.jobWg.Add(1)
 		go func(ref protocol.JobRequestReference, p Permit) {
 			defer w.jobWg.Done()
+			defer w.resMgr.gate.Finish()
 			defer w.executingJobs.Add(-1)
 			defer func() { <-w.repoSem }()
 			_ = w.executeWithPermit(p, func() error {
 				return w.dispatchJob(ctx, ref)
 			})
 		}(reqRef, permit)
+	}
+}
+
+// enterPoll waits for free capacity and an open gate, then counts the poll.
+func (w *RepoWorker) enterPoll(ctx context.Context) error {
+	gate := &w.resMgr.gate
+	for {
+		if err := gate.Wait(ctx); err != nil {
+			return err
+		}
+		if err := w.resMgr.WaitAvailable(ctx); err != nil {
+			return err
+		}
+		if gate.TryEnter() {
+			return nil
+		}
 	}
 }
 

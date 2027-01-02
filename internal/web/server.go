@@ -124,6 +124,7 @@ type ServerConfig struct {
 	DevProxyURL       string
 	Version           string
 	ConfigDir         string
+	DaemonLogPath     string // empty: the service's log file for ConfigDir
 	DaemonSocket      string
 	MaxConcurrentJobs int
 	RunStore          RunStore
@@ -135,6 +136,9 @@ type ServerConfig struct {
 	MetricsProvider   MetricsProvider
 	UptimeProvider    UptimeProvider
 	Masker            Masker
+	Storage           StorageManager
+	Limits            LimitsManager
+	Updates           UpdateManager
 }
 
 // Server represents the web dashboard HTTP server.
@@ -234,6 +238,10 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.Host = "127.0.0.1"
 	}
 
+	if cfg.DaemonLogPath == "" && cfg.ConfigDir != "" {
+		cfg.DaemonLogPath = service.DaemonLogPath(cfg.ConfigDir)
+	}
+
 	s := &Server{
 		cfg:             cfg,
 		mux:             http.NewServeMux(),
@@ -263,6 +271,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/runners", s.handleRunners)
 	s.mux.HandleFunc("GET /api/runner-events", s.handleRunnerEvents)
 	s.mux.HandleFunc("GET /api/runner-events/stream", s.handleRunnerEventStream)
+	s.mux.HandleFunc("GET /api/daemon-log", s.handleDaemonLog)
+	s.mux.HandleFunc("GET /api/daemon-log/stream", s.handleDaemonLogStream)
 	s.mux.HandleFunc("GET /api/runs", s.handleRuns)
 	s.mux.HandleFunc("GET /api/runs/{id}", s.handleRunDetail)
 	s.mux.HandleFunc("GET /api/runs/{id}/logs", s.handleRunLogs)
@@ -283,6 +293,18 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/service", s.handleServiceStatus)
 	s.mux.HandleFunc("POST /api/service/start", s.handleServiceStart)
 	s.mux.HandleFunc("POST /api/service/stop", s.handleServiceStop)
+
+	// Settings: storage, history limits and updates
+	s.mux.HandleFunc("GET /api/storage", s.handleStorage)
+	s.mux.HandleFunc("POST /api/storage/cleanup", s.handleStorageCleanUp)
+	s.mux.HandleFunc("GET /api/storage/limits", s.handleLimits)
+	s.mux.HandleFunc("GET /api/storage/limits/preview", s.handleLimitsPreview)
+	s.mux.HandleFunc("PUT /api/storage/limits", s.handleLimitsSave)
+	s.mux.HandleFunc("GET /api/update", s.handleUpdate)
+	s.mux.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
+	s.mux.HandleFunc("POST /api/update/install", s.handleUpdateInstall)
+	s.mux.HandleFunc("DELETE /api/update/install", s.handleUpdateCancel)
+	s.mux.HandleFunc("PUT /api/update/policy", s.handleUpdatePolicy)
 
 	// Catch-all API 404 to ensure API routes never return HTML SPA fallback
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

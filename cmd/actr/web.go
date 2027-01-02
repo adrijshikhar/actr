@@ -730,15 +730,26 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	return nil
 }
 
-func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
+func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
+	// After an update this process turns into the new program. Registered first, so that it
+	// runs last: the lock, the PID file and the database are released by then.
+	var runNewProgram func(token string) error
+	var token string
+	defer func() {
+		if retErr == nil && runNewProgram != nil {
+			retErr = runNewProgram(token)
+		}
+	}()
+
 	port, host, devMode, noOpen, demoMode, cfgDir, sockPath := opts.port, opts.host, opts.devMode, opts.noOpen, opts.demoMode, opts.cfgDir, opts.sockPath
 	if host == "" {
 		host = service.DefaultWebHost
 	}
-	token, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
+	resolvedToken, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
 	if err != nil {
 		return err
 	}
+	token = resolvedToken
 
 	if info, err := readWebPID(cfgDir); err == nil && isProcessAlive(info.PID) {
 		displayHost := webDisplayHost(info.Host)
@@ -768,6 +779,9 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 
 	masker := engine.NewSecretMasker()
 
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	if demoMode {
 		cleanup, err := configureDemoWeb(cmd.Context(), &serverCfg, masker)
 		if err != nil {
@@ -795,7 +809,10 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 		if store, err := history.NewSQLiteStore(dbPath); err == nil && store != nil {
 			defer func() { _ = store.Close() }()
 			serverCfg.RunStore = newHistoryRunStoreAdapter(store)
+			serverCfg.Limits = newLimitsManager(cfgDir, store, mClient)
 		}
+		serverCfg.Storage = newStorageManager(cfgDir, mClient)
+		serverCfg.Updates, runNewProgram = newUpdateManager(ctx, cfgDir, mClient, stop)
 
 		// 3. SecretManager & Masker
 		if vProvider, err := resolveVaultForDir(cfgDir); err == nil && vProvider != nil {
@@ -816,9 +833,6 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) error {
 	serverCfg.Masker = masker
 
 	srv := web.NewServer(serverCfg)
-
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	if err := srv.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start web dashboard on port %d: %w", port, err)

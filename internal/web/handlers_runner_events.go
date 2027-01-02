@@ -32,6 +32,10 @@ func runnerEventNumber(params url.Values, name string, fallback, minimum, maximu
 	return 0, fmt.Errorf("invalid %s", name)
 }
 
+func validEventLevel(level string) bool {
+	return level == "" || level == "info" || level == "warning" || level == "error"
+}
+
 func runnerEventQuery(params url.Values) (history.RunnerEventQuery, error) {
 	const maxID = 1<<63 - 1
 	limit, err := runnerEventNumber(params, "limit", 150, 1, 500)
@@ -50,7 +54,7 @@ func runnerEventQuery(params url.Values) (history.RunnerEventQuery, error) {
 		return history.RunnerEventQuery{}, fmt.Errorf("choose either before or after")
 	}
 	level := params.Get("level")
-	if level != "" && level != "warning" && level != "error" {
+	if !validEventLevel(level) {
 		return history.RunnerEventQuery{}, fmt.Errorf("invalid level")
 	}
 	return history.RunnerEventQuery{

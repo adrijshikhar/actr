@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/daemonlog"
 	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/web"
@@ -60,4 +62,16 @@ func TestWebDemoJobCountsAndServiceControls(t *testing.T) {
 	require.NoError(t, cfg.DaemonController.Start())
 	read("/api/status", &status)
 	assert.True(t, status.DaemonConnected)
+}
+
+func TestSeedDemoDaemonLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daemon.log")
+	require.NoError(t, seedDemoDaemonLog(path))
+	page, err := daemonlog.Read(t.Context(), path, daemonlog.Query{Limit: 500})
+	require.NoError(t, err)
+	require.Greater(t, len(page.Events), 50)
+	for _, entry := range page.Events {
+		assert.NotEmpty(t, entry.Level, entry.Message)
+		assert.NotEmpty(t, entry.Time, entry.Message)
+	}
 }

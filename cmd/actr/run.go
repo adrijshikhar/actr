@@ -264,7 +264,7 @@ func newRunCmd() *cobra.Command {
 					sup.WithTracer(otelMgr)
 				}
 
-				runnerEvents, closeHistory := startRunnerHistory(cfgDir, runsDirFlag, sup.MonitorServer(), supCfg.Global.Retention, 500*1024*1024)
+				runnerEvents, closeHistory := startRunnerHistory(cfgDir, runsDirFlag, sup.MonitorServer(), supCfg.Global.Retention)
 				defer closeHistory()
 				sup.WithRunnerEvents(runnerEvents)
 
@@ -454,7 +454,7 @@ func newRunCmd() *cobra.Command {
 			if yamlCfg != nil {
 				retentionCfg = yamlCfg.Retention
 			}
-			runnerEvents, closeHistory := startRunnerHistory(cfgDir, runsDirFlag, monServer, retentionCfg, 200*1024*1024)
+			runnerEvents, closeHistory := startRunnerHistory(cfgDir, runsDirFlag, monServer, retentionCfg)
 			defer closeHistory()
 
 			telemetryCtx, cancelTelemetry := context.WithCancel(ctx)
@@ -463,6 +463,8 @@ func newRunCmd() *cobra.Command {
 				startIdleHostTelemetry(telemetryCtx, monServer, otelMgr, hostTelemetryIntervalFlag, cfgDir)
 			}
 
+			var gate supervisor.Gate
+			monServer.SetHolder(&gate)
 			if err := monServer.Start(); err != nil {
 				logger.Warn("failed to start monitor server, continuing without monitor", "error", err)
 			} else {
@@ -521,7 +523,12 @@ func newRunCmd() *cobra.Command {
 				default:
 				}
 
+				if err := enterPoll(ctx, &gate); err != nil {
+					logger.Info("shutting down runner daemon")
+					return nil
+				}
 				msg, err := brokerClient.GetMessage(ctx, runnerVersion, osName, archName)
+				gate.Leave(err == nil && isJobMessage(msg))
 				if err != nil {
 					if ctx.Err() != nil {
 						logger.Info("shutting down runner daemon")
@@ -566,7 +573,7 @@ func newRunCmd() *cobra.Command {
 					continue
 				}
 
-				if !strings.EqualFold(msg.MessageType, "RunnerJobRequest") && !strings.EqualFold(msg.MessageType, "PipelineAgentJobRequest") {
+				if !isJobMessage(msg) {
 					logger.Debug("ignoring non-job message", "type", msg.MessageType, "id", msg.MessageID)
 					continue
 				}
@@ -614,6 +621,7 @@ func newRunCmd() *cobra.Command {
 					runnerEvents,
 					cfg.AgentName,
 				)
+				gate.Finish()
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -649,6 +657,21 @@ func newRunCmd() *cobra.Command {
 	_ = cmd.MarkFlagDirname("runs-dir")
 
 	return cmd
+}
+
+func isJobMessage(msg *protocol.BrokerMessage) bool {
+	return msg != nil && (strings.EqualFold(msg.MessageType, "RunnerJobRequest") ||
+		strings.EqualFold(msg.MessageType, "PipelineAgentJobRequest"))
+}
+
+// enterPoll waits until no hold is in force, then counts the poll.
+func enterPoll(ctx context.Context, gate *supervisor.Gate) error {
+	for !gate.TryEnter() {
+		if err := gate.Wait(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func executeSingleTenantJob(

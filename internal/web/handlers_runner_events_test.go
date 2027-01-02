@@ -95,8 +95,15 @@ func TestRunnerEventListFiltersAndValidation(t *testing.T) {
 	require.Len(t, page.Events, 1)
 	assert.Equal(t, "warning", page.Events[0].Level)
 	page = requestRunnerEvents(t, server, "runner=runner&level=warning&q="+url.QueryEscape("%_full"))
-	require.Len(t, page.Events, 2)
-	assert.Equal(t, "error", page.Events[1].Level)
+	require.Len(t, page.Events, 1)
+	assert.Equal(t, "warning", page.Events[0].Level)
+	for _, level := range []string{"info", "error"} {
+		page = requestRunnerEvents(t, server, "runner=runner&level="+level)
+		require.NotEmpty(t, page.Events, level)
+		for _, event := range page.Events {
+			assert.Equal(t, level, event.Level)
+		}
+	}
 	for _, params := range []string{"limit=0", "limit=501", "limit=", "limit=1&limit=2", "before=bad", "after=-1", "before=3&after=1", "level=verbose", "q=%invalid"} {
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://localhost/api/runner-events?"+params, nil))
@@ -168,7 +175,7 @@ func TestRunnerEventStreamReplaysNewAndRepeatedRows(t *testing.T) {
 
 	cancel, first := openEventStream(t, server, nil)
 	defer cancel()
-	insertRunnerEvent(t, store, "two", "error", "unreachable")
+	insertRunnerEvent(t, store, "two", "warning", "unreachable")
 	cursor, event := readEventFrame(t, first)
 	assert.Equal(t, int64(2), event.ID)
 	cancel()

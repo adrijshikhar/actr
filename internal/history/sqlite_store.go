@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1499,79 +1500,50 @@ func (s *SQLiteStore) RecoverInterruptedRuns() (int, error) {
 	return len(interrupted), nil
 }
 
-// Prune removes oldest completed runs keeping only maxRuns and enforcing maxDiskBytes (satisfies Pruner interface).
-// Active runs (running, queued) are never pruned.
+// Prune deletes the oldest finished runs above the limits and returns how many it deleted.
+// It works in small batches with no time limit, so that a large clean-up finishes and the
+// daemon can write in between. On an error the count holds what is already deleted.
 func (s *SQLiteStore) Prune(maxRuns int, maxDiskBytes ...int64) (int, error) {
+	var diskLimit int64
+	if len(maxDiskBytes) > 0 {
+		diskLimit = maxDiskBytes[0]
+	}
+	ctx := context.Background()
+	s.mu.RLock()
+	ids, err := s.prunableRuns(ctx, maxRuns, diskLimit)
+	s.mu.RUnlock()
+	if err != nil {
+		return 0, err
+	}
+
+	deleted := 0
+	for batch := range slices.Chunk(ids, 100) {
+		n, err := s.deleteFinishedRuns(ctx, batch)
+		deleted += n
+		if err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
+}
+
+func (s *SQLiteStore) deleteFinishedRuns(ctx context.Context, ids []string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	ctx, cancel := withQueryTimeout(context.Background())
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	// Only placeholders are put into the statement; steps and logs go with their run.
+	res, err := s.db.ExecContext(ctx, `DELETE FROM runs WHERE status NOT IN ('running', 'queued') AND ended_at IS NOT NULL AND id IN (?`+
+		strings.Repeat(",?", len(ids)-1)+`)`, args...)
 	if err != nil {
-		return 0, fmt.Errorf("begin prune tx: %w", err)
+		return 0, fmt.Errorf("delete pruned runs: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	prunedCount := 0
-
-	// 1. Count pruning: remove oldest completed runs beyond maxRuns limit
-	if maxRuns > 0 {
-		res, err := tx.ExecContext(ctx, `
-			DELETE FROM runs
-			WHERE id IN (
-				SELECT id FROM runs
-				WHERE status NOT IN ('running', 'queued') AND ended_at IS NOT NULL
-				ORDER BY started_at DESC
-				LIMIT -1 OFFSET ?
-			)
-		`, maxRuns)
-		if err != nil {
-			return 0, fmt.Errorf("prune runs by count: %w", err)
-		}
-		rows, err := res.RowsAffected()
-		if err != nil {
-			return 0, fmt.Errorf("prune runs rows affected: %w", err)
-		}
-		prunedCount += int(rows)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count pruned runs: %w", err)
 	}
-
-	// 2. Disk size retention: prune oldest completed runs until total tracked log bytes <= maxDiskBytes[0]
-	if len(maxDiskBytes) > 0 && maxDiskBytes[0] > 0 {
-		diskLimit := maxDiskBytes[0]
-		var totalBytes int64
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(log_bytes), 0) FROM runs`).Scan(&totalBytes)
-		if err != nil {
-			return 0, fmt.Errorf("query total run log bytes: %w", err)
-		}
-		for totalBytes > diskLimit {
-			// Delete oldest completed run
-			var oldestID string
-			var runBytes int64
-			err = tx.QueryRowContext(ctx, `
-				SELECT id, log_bytes FROM runs
-				WHERE status NOT IN ('running', 'queued') AND ended_at IS NOT NULL
-				ORDER BY started_at ASC
-				LIMIT 1
-			`).Scan(&oldestID, &runBytes)
-			if err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					break
-				}
-				return 0, fmt.Errorf("query oldest completed run for prune: %w", err)
-			}
-
-			if _, err := tx.ExecContext(ctx, "DELETE FROM runs WHERE id = ?", oldestID); err != nil {
-				return 0, fmt.Errorf("delete pruned run %s: %w", oldestID, err)
-			}
-			totalBytes -= runBytes
-			prunedCount++
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit prune tx: %w", err)
-	}
-	return prunedCount, nil
+	return int(n), nil
 }

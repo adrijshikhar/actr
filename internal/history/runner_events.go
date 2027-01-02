@@ -217,11 +217,9 @@ func runnerEventFilters(q RunnerEventQuery) (string, []any) {
 		parts = append(parts, "runner = ?")
 		args = append(args, q.Runner)
 	}
-	switch q.Level {
-	case "warning":
-		parts = append(parts, "level IN ('warning', 'error')")
-	case "error":
-		parts = append(parts, "level = 'error'")
+	if q.Level != "" {
+		parts = append(parts, "level = ?")
+		args = append(args, q.Level)
 	}
 	if q.Search != "" {
 		parts = append(parts, "instr(search_text, ?) > 0")

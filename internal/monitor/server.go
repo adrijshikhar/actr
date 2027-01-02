@@ -30,6 +30,7 @@ type Server struct {
 	telemetry             *TelemetrySample
 	supervisorStatus      *SupervisorStatus
 	reloadFn              func() error
+	holder                Holder
 	historyStore          HistoryStore
 	maxRuns               int
 	maxDiskBytes          int64
@@ -455,6 +456,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("GET /stream", s.handleStream)
 	mux.HandleFunc("GET /runs/{runID}/steps/{stepID}/logs", s.handleHistoricalStepLogs)
 	mux.HandleFunc("POST /reload", s.handleReload)
+	mux.HandleFunc("POST /retention", s.handleRetention)
+	s.registerHold(mux)
 
 	s.httpServer = &http.Server{
 		Handler:           mux,

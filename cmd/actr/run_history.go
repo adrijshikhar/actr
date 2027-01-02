@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/history"
@@ -10,7 +11,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/runnerlog"
 )
 
-func startRunnerHistory(cfgDir, runsDirFlag string, srv *monitor.Server, retention config.RetentionYAMLConfig, defaultMaxDiskBytes int64) (*runnerlog.Recorder, func()) {
+func startRunnerHistory(cfgDir, runsDirFlag string, srv *monitor.Server, retention config.RetentionYAMLConfig) (*runnerlog.Recorder, func()) {
 	if srv == nil {
 		return nil, func() {}
 	}
@@ -26,16 +27,12 @@ func startRunnerHistory(cfgDir, runsDirFlag string, srv *monitor.Server, retenti
 		logger.Info("recovered interrupted runs from prior crash", "count", recovered)
 	}
 	srv.WithHistoryStore(store)
-	maxRuns := 50
-	if retention.MaxRuns > 0 {
-		maxRuns = retention.MaxRuns
-	}
-	maxDiskBytes := defaultMaxDiskBytes
-	if retention.MaxDiskMB > 0 {
-		maxDiskBytes = retention.MaxDiskMB * 1024 * 1024
-	}
-	srv.WithRetention(maxRuns, maxDiskBytes)
-	applyTelemetryRetention(srv, retention)
+	// The same test as the daemon start uses, so the page and the daemon get the same defaults.
+	multiRepo := config.IsMultiRepoConfig(filepath.Join(cfgDir, "config.yaml")) ||
+		config.IsMultiRepoConfig(filepath.Join(cfgDir, "config.yml"))
+	limits := retention.WithDefaults(multiRepo)
+	srv.WithRetention(limits.MaxRuns, limits.MaxDiskMB*1024*1024)
+	applyTelemetryRetention(srv, limits)
 
 	events, closeEvents := startRunnerEventLog(cfgDir, recovered)
 	return events, func() {

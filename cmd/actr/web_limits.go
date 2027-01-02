@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/history"
+	"github.com/adrijshikhar/actr/internal/logger"
+	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/web"
+)
+
+type limitsManager struct {
+	mu     sync.Mutex // one save at a time
+	cfgDir string
+	store  *history.SQLiteStore
+	daemon *monitor.Client
+}
+
+func newLimitsManager(cfgDir string, store *history.SQLiteStore, daemon *monitor.Client) web.LimitsManager {
+	return &limitsManager{cfgDir: cfgDir, store: store, daemon: daemon}
+}
+
+func validateLimits(l web.RetentionLimits) error {
+	if l.MaxRuns < 1 || l.MaxRuns > 10_000 || l.MaxLogMB < 1 || l.MaxLogMB > 1_000_000 ||
+		l.MaxMetricDays < 1 || l.MaxMetricDays > 3650 {
+		return web.ErrLimitsInvalid
+	}
+	return nil
+}
+
+func (m *limitsManager) Limits(context.Context) (web.RetentionLimits, error) {
+	retention, _, err := config.LoadRetention(m.cfgDir)
+	if err != nil {
+		return web.RetentionLimits{}, fmt.Errorf("load history limits: %w", err)
+	}
+	return web.RetentionLimits{
+		MaxRuns: retention.MaxRuns, MaxLogMB: retention.MaxDiskMB, MaxMetricDays: retention.MaxTelemetryDays,
+	}, nil
+}
+
+func (m *limitsManager) Preview(_ context.Context, limits web.RetentionLimits) (int, error) {
+	if err := validateLimits(limits); err != nil {
+		return 0, err
+	}
+	count, err := m.store.PreviewPrune(limits.MaxRuns, limits.MaxLogMB*1024*1024)
+	if err != nil {
+		return 0, fmt.Errorf("preview history limits: %w", err)
+	}
+	return count, nil
+}
+
+func (m *limitsManager) Save(ctx context.Context, limits web.RetentionLimits) (web.SavedLimits, error) {
+	if err := validateLimits(limits); err != nil {
+		return web.SavedLimits{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := config.SaveRetention(m.cfgDir, limits.MaxRuns, limits.MaxLogMB, limits.MaxMetricDays); err != nil {
+		return web.SavedLimits{}, fmt.Errorf("save history limits: %w", err)
+	}
+	saved := web.SavedLimits{RetentionLimits: limits, RestartNeeded: m.tellDaemon(ctx, limits)}
+
+	deleted, err := m.store.Prune(limits.MaxRuns, limits.MaxLogMB*1024*1024)
+	if err != nil {
+		return web.SavedLimits{}, fmt.Errorf("delete old runs after %d: %w", deleted, err)
+	}
+	saved.DeletedRuns = deleted
+
+	retention, _, err := config.LoadRetention(m.cfgDir)
+	if err != nil {
+		return web.SavedLimits{}, fmt.Errorf("load saved history limits: %w", err)
+	}
+	rows := defaultMaxTelemetryRows
+	if retention.MaxTelemetryRows > 0 {
+		rows = retention.MaxTelemetryRows
+	}
+	if _, err := m.store.PruneTelemetry(rows, time.Duration(limits.MaxMetricDays)*24*time.Hour); err != nil {
+		return web.SavedLimits{}, fmt.Errorf("delete old metrics: %w", err)
+	}
+	return saved, nil
+}
+
+// tellDaemon reports whether a daemon runs that did not take the new limits.
+func (m *limitsManager) tellDaemon(ctx context.Context, limits web.RetentionLimits) bool {
+	// The file is already written: a closed browser tab must not keep the daemon on old limits.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	err := m.daemon.SetRetention(ctx, monitor.RetentionLimits{
+		MaxRuns: limits.MaxRuns, MaxDiskBytes: limits.MaxLogMB * 1024 * 1024, MaxTelemetryDays: limits.MaxMetricDays,
+	})
+	if err == nil || errors.Is(err, monitor.ErrNoDaemon) {
+		return false
+	}
+	logger.Warn("the daemon did not take the new history limits", "error", err)
+	return true
+}

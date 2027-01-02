@@ -18,10 +18,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/telemetry"
 )
 
-const (
-	defaultMaxTelemetryRows = 250_000
-	defaultMaxTelemetryDays = 30
-)
+const defaultMaxTelemetryRows = 250_000
 
 func applyTelemetryRetention(srv *monitor.Server, ret config.RetentionYAMLConfig) {
 	if srv == nil {
@@ -31,10 +28,7 @@ func applyTelemetryRetention(srv *monitor.Server, ret config.RetentionYAMLConfig
 	if ret.MaxTelemetryRows > 0 {
 		maxRows = ret.MaxTelemetryRows
 	}
-	maxDays := defaultMaxTelemetryDays
-	if ret.MaxTelemetryDays > 0 {
-		maxDays = ret.MaxTelemetryDays
-	}
+	maxDays := ret.WithDefaults(false).MaxTelemetryDays
 	srv.WithTelemetryRetention(maxRows, time.Duration(maxDays)*24*time.Hour)
 }
 

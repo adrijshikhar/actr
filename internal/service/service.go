@@ -26,6 +26,8 @@ const (
 	DefaultWebHost = "127.0.0.1"
 	// DefaultWebPort is the default TCP port for the managed web service.
 	DefaultWebPort = 18490
+	// daemonLogFile receives the daemon's output in the config directory (launchd and systemd).
+	daemonLogFile = "daemon.log"
 )
 
 var (
@@ -243,7 +245,7 @@ func GenerateDarwinPlist(binPath, workDir string) string {
 		"com.github.actr",
 		binPath,
 		workDir,
-		"daemon.log",
+		daemonLogFile,
 		[]string{"run", "--config-dir", workDir},
 	)
 }
@@ -304,7 +306,7 @@ func GenerateLinuxUnit(binPath, workDir string) string {
 		"actr GitHub Actions Runner",
 		binPath,
 		workDir,
-		"daemon.log",
+		daemonLogFile,
 		[]string{"run", "--config-dir", workDir},
 	)
 }
