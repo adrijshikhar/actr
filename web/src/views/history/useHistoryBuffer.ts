@@ -39,6 +39,8 @@ function useHistoryRequests(filters: HistoryFilters, disabled: boolean) {
   const cache = React.useRef(new Map<number, RunRecord[]>());
   const currentPage = React.useRef(1);
   const ready = React.useRef(false);
+  // The filters and total of the rows on screen.
+  const shown = React.useRef<{ key: string; total: number | null }>({ key: '', total: null });
   const foreground = React.useRef<AbortController | null>(null);
   const background = React.useRef<AbortController | null>(null);
 
@@ -72,14 +74,14 @@ function useHistoryRequests(filters: HistoryFilters, disabled: boolean) {
     }
   }, []);
 
-  return { source, cache, currentPage, ready, foreground, cancel, prefetch };
+  return { source, cache, currentPage, ready, shown, foreground, cancel, prefetch };
 }
 
 function useLoadPage(
   requests: ReturnType<typeof useHistoryRequests>,
   setState: React.Dispatch<React.SetStateAction<HistoryState>>
 ) {
-  const { source, cache, currentPage, ready, foreground, cancel, prefetch } = requests;
+  const { source, cache, currentPage, ready, shown, foreground, cancel, prefetch } = requests;
   return React.useCallback(async (target: number, pageCount: number, showLoading: boolean) => {
     if (source.current.disabled) return;
     foreground.current?.abort();
@@ -87,18 +89,24 @@ function useLoadPage(
     foreground.current = ctrl;
     if (showLoading) setState((state) => ({ ...state, loading: true, error: null }));
 
+    const key = JSON.stringify(source.current.filters);
     try {
       const result = await readPage(source.current.filters, target, pageCount, ctrl.signal);
       if (ctrl.signal.aborted) return;
       const { page, total, runs, offset } = result;
-      if (page !== target) cache.current.clear();
+      const before = cache.current.get(page);
+      // A new or removed run shifts every page boundary, so the other buffered pages are out of date.
+      const moved = ready.current && (total !== shown.current.total
+        || (before !== undefined && (before.length !== runs.length || before.some((run, i) => run.id !== runs[i].id))));
+      if (page !== target || (moved && pageCount === 1)) cache.current.clear();
+      shown.current = { key, total };
       for (const [cachedPage, pageRuns] of splitRunsIntoPages(runs, offset)) {
         cache.current.set(cachedPage, pageRuns);
       }
       ready.current = true;
       currentPage.current = page;
       setState({ page, total, runs: cache.current.get(page) ?? [], loading: false, error: null });
-      if (pageCount > 1 || page !== target) void prefetch(page, total);
+      if (pageCount > 1 || page !== target || moved) void prefetch(page, total);
     } catch (err) {
       if (ctrl.signal.aborted) return;
       const unauthorized = isUnauthorizedError(err);
@@ -107,26 +115,31 @@ function useLoadPage(
         cache.current.clear();
         ready.current = false;
       }
+      const stale = shown.current.key !== key;
       setState((state) => ({
         ...state,
-        ...(unauthorized ? { runs: [], total: null } : {}),
+        ...(unauthorized || stale ? { runs: [], total: null } : {}),
         loading: false,
         error: unauthorized ? 'unauthorized' : 'request',
       }));
     } finally {
       if (foreground.current === ctrl) foreground.current = null;
     }
-  }, [source, cache, currentPage, ready, foreground, cancel, prefetch, setState]);
+  }, [source, cache, currentPage, ready, shown, foreground, cancel, prefetch, setState]);
 }
 
 export function useHistoryBuffer(filters: HistoryFilters, initialRuns: RunRecord[], disabled: boolean) {
   const { q, status, repo, endedSince } = filters;
   const requests = useHistoryRequests(filters, disabled);
-  const { cache, currentPage, ready, foreground, cancel, prefetch } = requests;
-  const [state, setState] = React.useState<HistoryState>(() => ({
-    page: 1, total: null, runs: status === 'all' ? initialRuns.slice(0, HISTORY_PAGE_SIZE) : [],
-    loading: !disabled, error: null,
-  }));
+  const { cache, currentPage, ready, shown, foreground, cancel, prefetch } = requests;
+  const [state, setState] = React.useState<HistoryState>(() => {
+    const unfiltered = status === 'all' && !endedSince;
+    if (unfiltered) shown.current.key = JSON.stringify(filters);
+    return {
+      page: 1, total: null, runs: unfiltered ? initialRuns.slice(0, HISTORY_PAGE_SIZE) : [],
+      loading: !disabled, error: null,
+    };
+  });
   const loadPage = useLoadPage(requests, setState);
 
   React.useEffect(() => {

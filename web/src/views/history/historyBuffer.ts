@@ -4,6 +4,9 @@ export const HISTORY_PAGE_SIZE = 25;
 export const BUFFER_BACK_PAGES = 1;
 export const BUFFER_AHEAD_PAGES = 2;
 
+/** Words for the time limits that failure toasts set; any other limit is the Dashboard's 24 hours. */
+export const toastCutoffLabels = new Map<string, string>();
+
 export interface HistoryFilters {
   q: string;
   status: string;

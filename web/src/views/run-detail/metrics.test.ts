@@ -8,7 +8,9 @@ import {
   computeRunMemoryDomain,
   formatFailedStepSummary,
   formatMetricBytesParts,
+  isStepFailed,
 } from './metrics';
+import { stepStatus } from './runText';
 
 function makeSample(overrides: Partial<TelemetrySample> = {}): TelemetrySample {
   return {
@@ -179,3 +181,14 @@ describe('formatFailedStepSummary', () => {
     expect(computeDiskWritten(run, [])).toBeNull();
   });
 });
+
+describe('stopped steps', () => {
+  it('does not call a cancelled or interrupted step failed', () => {
+    for (const status of ['cancelled', 'interrupted']) {
+      const step = { id: 's', number: 1, name: 'x', status, exit_code: 130 } as StepMetadata;
+      expect(isStepFailed(step)).toBe(false);
+      expect(stepStatus(step)).toBe(status);
+    }
+  });
+});
+

@@ -5,6 +5,7 @@ import type { RunRecord } from '@/lib/api';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AppProvider, useAppContext } from '@/context/AppContext';
 import { HistoryView } from '../HistoryView';
+import { toastCutoffLabels } from './historyBuffer';
 
 function makeRun(idx: number, overrides?: Partial<RunRecord>): RunRecord {
   return {
@@ -236,5 +237,75 @@ describe('HistoryView AppContext integration', () => {
 
     await user.click(screen.getByRole('button', { name: 'Clear 24-hour filter' }));
     expect(fetchMock).toHaveBeenCalledWith('/api/runs?limit=75&offset=0&status=failed', expect.any(Object));
+  });
+});
+
+describe('HistoryView repairs', () => {
+  it('offers Cancelled after Failed', () => {
+    vi.stubGlobal('fetch', vi.fn(() => jsonRes(makeSlice(0, 75, 1))));
+    renderHistory();
+    const options = within(screen.getByLabelText('Status')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
+    expect(options.indexOf('cancelled')).toBe(options.indexOf('failed') + 1);
+  });
+
+  it('drops rows of the old filters when the new request fails', async () => {
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => jsonRes(makeSlice(0, 75, 1)))
+      .mockImplementation(() => jsonRes({ error: 'Unavailable' }, 503));
+    vi.stubGlobal('fetch', fetchMock);
+    renderHistory();
+    expect(await screen.findByRole('row', { name: /Workflow 1\b/i })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'failed' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load run history');
+    expect(screen.queryByRole('row', { name: /Workflow 1\b/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('drops the other buffered pages when a refresh of page one moves the rows', async () => {
+    let shift = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.startsWith('/api/runners')) return jsonRes([]);
+      if (!url.startsWith('/api/runs')) return jsonRes({});
+      const query = new URL(url, 'http://localhost').searchParams;
+      const offset = Number(query.get('offset'));
+      const count = Math.min(Number(query.get('limit')), 100 + shift - offset);
+      const runs = Array.from({ length: count }, (_, i) => makeRun(offset + i + 1 - shift));
+      return jsonRes({ runs, total: 100 + shift, offset });
+    }));
+    let reload!: () => void | Promise<void>;
+    function Harness() {
+      const { refreshHandlerRef } = useAppContext();
+      reload = () => refreshHandlerRef.current?.();
+      return <TooltipProvider><HistoryView onSelectRun={vi.fn()} /></TooltipProvider>;
+    }
+    render(<AppProvider><Harness /></AppProvider>);
+    expect(await screen.findByText('1 to 25 of 100 runs')).toBeInTheDocument();
+    shift = 1;
+    await act(async () => { await reload(); });
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('row', { name: /Workflow 25\b/i })).toBeInTheDocument();
+  });
+
+  it('opens a toast preset with clean filters and the true name of its time limit', async () => {
+    const user = userEvent.setup();
+    toastCutoffLabels.set(DAY_CUTOFF, 'Since last visit');
+    const fetchMock = vi.fn((url: string) => {
+      if (url.startsWith('/api/runs')) return jsonRes(makeSlice(0, 75, 2));
+      if (url.startsWith('/api/runners')) return jsonRes([]);
+      return jsonRes({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AppProvider><InitialStatusHarness /></AppProvider>);
+    await user.click(screen.getByRole('button', { name: 'Open failed' }));
+    await screen.findByRole('row', { name: /Workflow 1\b/i });
+    await user.selectOptions(screen.getByLabelText('Repository'), 'adrijshikhar/aim');
+    await user.type(screen.getByLabelText('Search by workflow or run ID'), 'zzz');
+    await user.click(screen.getByRole('button', { name: 'Open failed' }));
+    await waitFor(() => expect(screen.getByLabelText('Search by workflow or run ID')).toHaveValue(''));
+    expect(screen.getByLabelText('Repository')).toHaveValue('');
+    await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/runs?limit=75&offset=0&status=failed&ended_since=${encodeURIComponent(DAY_CUTOFF)}`, expect.any(Object)));
+    expect(screen.getByRole('button', { name: 'Clear time filter' })).toHaveTextContent('Since last visit');
+    toastCutoffLabels.clear();
   });
 });

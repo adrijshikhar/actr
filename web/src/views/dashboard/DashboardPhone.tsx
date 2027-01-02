@@ -21,6 +21,7 @@ export interface DashboardPhoneProps {
   daemonRunning: boolean;
   isLoading: boolean;
   isFirstStart: boolean;
+  runsUnknown: boolean;
   lastRefreshed: Date | null;
   onSelectRun: (id: string) => void;
   onOpenRunners: () => void;
@@ -33,9 +34,10 @@ const LIST_CARD = 'shrink-0 overflow-hidden p-0 md:p-0';
 
 function slotsText({ status, slotSummary, runnerCount, daemonRunning }: DashboardPhoneProps) {
   if (!status) return { head: '--', sub: '--' };
-  if (!slotSummary.hasRunners) return { head: '--', sub: 'No runners' };
+  if (!runnerCount) return { head: '--', sub: 'No runners' };
   const on = `on ${runnerCount} ${runnerCount === 1 ? 'runner' : 'runners'}`;
   if (!daemonRunning) return { head: 'Not running', sub: on };
+  if (!slotSummary.hasRunners) return { head: '--', sub: on };
   return {
     head: <><RollingCount value={slotSummary.freeSlots} /> free</>,
     sub: `${on} · ${slotSummary.busyRunners} busy`,
@@ -129,14 +131,16 @@ function RunRows({ runs, onSelectRun }: Pick<DashboardPhoneProps, 'runs' | 'onSe
   );
 }
 
-function RecentRuns({ runs, isLoading, onSelectRun, onViewAll, onGetStarted }: DashboardPhoneProps) {
+function RecentRuns({ runs, isLoading, runsUnknown, onSelectRun, onViewAll, onGetStarted }: DashboardPhoneProps) {
   const hasRuns = !isLoading && runs.length > 0;
   return (
     <Card className={LIST_CARD}>
       <CardHead title="Recent runs" right={hasRuns && <ActionLink label="View all" onClick={onViewAll} />} />
       {isLoading && <LoadingRunRows />}
       {hasRuns && <RunRows runs={runs} onSelectRun={onSelectRun} />}
-      {!isLoading && !hasRuns && <NoRunsState onGetStarted={onGetStarted} />}
+      {!isLoading && !hasRuns && (runsUnknown
+        ? <p className="label-14 p-4 text-center text-gray-900">--</p>
+        : <NoRunsState onGetStarted={onGetStarted} />)}
     </Card>
   );
 }
@@ -182,6 +186,7 @@ function HostRow({ icon: Icon, name, value, bar, loading }: HostRowProps) {
 function HostCard({ status, daemonRunning, isLoading }: DashboardPhoneProps) {
   const cpu = cpuPercent(status);
   const memory = memoryUse(status);
+  const usedUnit = memory && !memory.total.endsWith(` ${memory.unit}`) ? ` ${memory.unit}` : '';
   const daemon = status ? (
     <>
       <Dot tone={daemonRunning ? 'green' : 'red'} />
@@ -203,7 +208,7 @@ function HostCard({ status, daemonRunning, isLoading }: DashboardPhoneProps) {
       <HostRow
         icon={MemoryStick}
         name="Memory"
-        value={memory ? `${memory.value} of ${memory.total}` : '--'}
+        value={memory ? `${memory.value}${usedUnit} of ${memory.total}` : '--'}
         bar={memory ? { percent: memory.percent, className: 'bg-green-700' } : undefined}
         loading={isLoading}
       />

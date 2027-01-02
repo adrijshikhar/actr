@@ -28,6 +28,8 @@ export interface LogState<E extends LogEntry> extends LogRows<E> {
   loading: boolean;
   failed: boolean;
   connected: boolean;
+  /** The filters that the entries belong to. */
+  filterKey?: string;
   reset: number;
   newCount: number;
   /** Entries that just arrived at the bottom; only these fade in. */
@@ -85,12 +87,17 @@ export class LogSession<E extends LogEntry, F> {
       this.update({
         entries: page.events, hasOlder: page.has_more, hasNewer: false,
         olderNext: page.next, newerNext: undefined, stalled: false,
-        loading: false, reset: this.state.reset + 1,
+        loading: false, reset: this.state.reset + 1, filterKey: JSON.stringify(this.filters),
       });
       this.connect();
       if (page.next) await this.loadPage('older');
     } catch {
-      if (!signal.aborted) this.update({ failed: true, loading: false });
+      if (signal.aborted) return;
+      const otherFilters = this.state.filterKey !== JSON.stringify(this.filters);
+      this.update({
+        failed: true, loading: false,
+        ...(otherFilters ? { entries: [], hasOlder: false, hasNewer: false, olderNext: undefined, stalled: false } : {}),
+      });
     }
   }
 
@@ -199,13 +206,16 @@ export class LogSession<E extends LogEntry, F> {
   private receive(entries: E[]) {
     if (!entries.length) return;
     const previousLatest = this.latestId;
-    const newEntries = entries.filter((event) => event.id > previousLatest);
+    const first = this.state.entries[0]?.id ?? Infinity;
+    const known = (event: E) => this.state.entries.some((row) => row.id === event.id);
+    // A warning that repeats gets a new revision, so it can arrive after a newer entry.
+    const unseen = (event: E) => event.id > previousLatest || (event.id > first && !known(event));
+    const newEntries = entries.filter(unseen);
     this.latestId = Math.max(previousLatest, entries.at(-1)!.id);
     const keepOlder = !this.following;
-    const known = (event: E) => this.state.entries.some((row) => row.id === event.id);
     const visibleRows = this.state.hasNewer
       ? entries.filter(known)
-      : entries.filter((event) => event.id > previousLatest || known(event));
+      : entries.filter((event) => unseen(event) || known(event));
     const rows = mergeLogRows(this.state, visibleRows, 'newer', keepOlder);
     this.update({
       ...rows,

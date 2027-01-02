@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { StatusResponse, TelemetrySample } from '@/lib/api';
 import * as api from '@/lib/api';
@@ -170,5 +170,35 @@ describe('vitals axes', () => {
     expect(labels(buildAxis(14 * MB, '/s'))).toEqual(['0 B/s', '5 MB/s', '10 MB/s', '15 MB/s', '20 MB/s']);
     expect(labels(buildAxis(0, '/s'))).toEqual(['0 B/s', '256 KB/s', '512 KB/s', '768 KB/s', '1024 KB/s']);
     expect(labels(buildAxis(3000, '/s')).at(-1)).toBe('4 KB/s');
+  });
+});
+
+describe('HostVitalsView live values and long windows', () => {
+  beforeEach(() => { vi.stubGlobal('ResizeObserver', ResizeObserverMock); });
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('says when the live values stop, until the next one arrives', async () => {
+    vi.spyOn(api, 'fetchMetricsHistory').mockResolvedValue([makeSample()]);
+    const subscribe = vi.spyOn(sse, 'subscribeMetrics').mockReturnValue(vi.fn());
+    render(<HostVitalsView status={ACTIVE_STATUS} />);
+    const [onMetrics, options] = subscribe.mock.calls[0];
+    act(() => options?.onError?.(new Event('error')));
+    expect(screen.getByText(/Live values stopped/)).toBeInTheDocument();
+    act(() => onMetrics(makeSample() as never));
+    expect(screen.queryByText(/Live values stopped/)).not.toBeInTheDocument();
+  });
+
+  it('loads more history for a longer window', async () => {
+    const history = vi.spyOn(api, 'fetchMetricsHistory').mockResolvedValue([makeSample()]);
+    const subscribe = vi.spyOn(sse, 'subscribeMetrics').mockReturnValue(vi.fn());
+    render(<HostVitalsView status={ACTIVE_STATUS} />);
+    const select = screen.getByRole('combobox', { name: 'Time window range' });
+    await userEvent.selectOptions(select, '3600');
+    expect(history).toHaveBeenLastCalledWith(3600, undefined, expect.any(AbortSignal));
+    await userEvent.selectOptions(select, '604800');
+    expect(history).toHaveBeenLastCalledWith(10000, undefined, expect.any(AbortSignal));
+    await userEvent.selectOptions(select, '60');
+    expect(history).toHaveBeenCalledTimes(3);
+    expect(subscribe).toHaveBeenCalledTimes(1);
   });
 });

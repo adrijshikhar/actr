@@ -335,4 +335,43 @@ describe('RunDetailView redesign & interactions', () => {
     expect(screen.getByRole('button', { name: /Set up job/ })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('step_id=s1'))).toBe(true);
   });
+
+  it('tells each step status in the step button name', async () => {
+    setupBrowserStubs(false);
+    const run = makeFailedRun();
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, [], []));
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    expect(await screen.findByRole('button', { name: /Succeeded.*Set up job/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Failed.*Run tests/ })).toBeInTheDocument();
+  });
+
+  it('says loading, then no output, for a finished step of a running run', async () => {
+    setupBrowserStubs(false);
+    const run = { ...makeFailedRun(), status: 'running' };
+    const base = mockRunDetailFetch(run, [], []);
+    let resolveStep: ((response: Response) => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.includes('step_id=s1')
+      ? new Promise<Response>((resolve) => { resolveStep = resolve; })
+      : base(url)));
+    vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: /Set up job/ }));
+    expect(screen.getByText('Loading logs...')).toBeInTheDocument();
+    await act(async () => resolveStep!(await jsonRes({ logs: [] })));
+    expect(screen.getByText('No output received for this step.')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for runner process output...')).not.toBeInTheDocument();
+  });
+
+  it('shows metric times in the chosen log time zone', async () => {
+    setupBrowserStubs(false);
+    vi.stubEnv('TZ', 'Asia/Kolkata');
+    localStorage.setItem('actr.logTimes', 'utc');
+    const run = makeFailedRun();
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, [], [makeSample()]));
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Metrics' }));
+    await waitFor(() => expect(rechartsCalls.lastVitalsData[0]?.clock).toBe('13:59:12'));
+    vi.unstubAllEnvs();
+    localStorage.clear();
+  });
 });

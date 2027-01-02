@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { fetchRuns, isUnauthorizedError, type RunRecord } from '@/lib/api';
+import { fetchRun, fetchRuns, isUnauthorizedError, type RunRecord } from '@/lib/api';
+import { normalizeStatus } from '@/lib/status';
 import { buildRunsQueryParams, HISTORY_PAGE_SIZE, type HistoryFilters } from './historyBuffer';
 
 const FIRST_LOAD = HISTORY_PAGE_SIZE * 3;
@@ -26,6 +27,13 @@ function mergeNewest(previous: RunRecord[], newest: RunRecord[], total: number):
   return at < 0 ? newest : [...newest, ...unique(previous.slice(at + 1), newest)];
 }
 
+/** Asks one by one for the active runs that the newest page no longer holds. */
+async function readOlderActive(loaded: RunRecord[], newest: RunRecord[], signal: AbortSignal) {
+  const older = unique(loaded, newest).filter((run) => ['running', 'queued', 'waiting'].includes(normalizeStatus(run.status)));
+  const answers = await Promise.allSettled(older.map((run) => fetchRun(run.id, signal)));
+  return new Map(answers.flatMap((a) => (a.status === 'fulfilled' ? [[a.value.id, a.value] as const] : [])));
+}
+
 function failed(state: ListState, err: unknown, kind: 'request' | 'more'): ListState {
   if (isUnauthorizedError(err)) {
     return { runs: [], total: null, loading: false, loadingMore: false, error: 'unauthorized' };
@@ -46,6 +54,9 @@ export function useHistoryList(filters: HistoryFilters, disabled: boolean) {
   latest.current = { filters, state };
   const request = React.useRef(new AbortController());
   const busy = React.useRef(false);
+  // The request generation that a poll is running for: polls never overlap.
+  const polling = React.useRef<AbortSignal | null>(null);
+  const shownKey = React.useRef('');
 
   const load = React.useCallback(async (offset: number, limit: number) => {
     const { signal } = request.current;
@@ -57,12 +68,16 @@ export function useHistoryList(filters: HistoryFilters, disabled: boolean) {
   const loadFirst = React.useCallback(async (quiet = false) => {
     const { signal } = request.current;
     busy.current = true;
+    const key = JSON.stringify(latest.current.filters);
     if (!quiet) setState((s) => ({ ...s, total: null, loading: true, loadingMore: false, error: null }));
     try {
       const result = await load(0, FIRST_LOAD);
-      if (result) setState({ runs: result.runs, total: result.total, loading: false, loadingMore: false, error: null });
+      if (!result) return;
+      shownKey.current = key;
+      setState({ runs: result.runs, total: result.total, loading: false, loadingMore: false, error: null });
     } catch (err) {
-      if (!signal.aborted) setState((s) => failed(s, err, 'request'));
+      const stale = shownKey.current !== key;
+      if (!signal.aborted) setState((s) => failed(stale ? { ...s, runs: [] } : s, err, 'request'));
     } finally {
       if (!signal.aborted) busy.current = false;
     }
@@ -102,12 +117,23 @@ export function useHistoryList(filters: HistoryFilters, disabled: boolean) {
     if (disabled || busy.current) return;
     if (latest.current.state.total === null) return loadFirst(true);
     const { signal } = request.current;
+    if (polling.current === signal) return;
+    polling.current = signal;
     try {
       const result = await load(0, HISTORY_PAGE_SIZE);
       if (!result) return;
-      setState((s) => ({ ...s, runs: mergeNewest(s.runs, result.runs, result.total), total: result.total, error: null }));
+      const updated = await readOlderActive(latest.current.state.runs, result.runs, signal);
+      if (signal.aborted) return;
+      setState((s) => ({
+        ...s,
+        runs: mergeNewest(s.runs, result.runs, result.total).map((run) => updated.get(run.id) ?? run),
+        total: result.total,
+        error: s.error === 'more' ? 'more' : null,
+      }));
     } catch (err) {
-      if (!signal.aborted) setState((s) => failed(s, err, 'request'));
+      if (!signal.aborted) setState((s) => failed(s, err, s.error === 'more' ? 'more' : 'request'));
+    } finally {
+      if (polling.current === signal) polling.current = null;
     }
   }, [disabled, load, loadFirst]);
 

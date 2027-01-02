@@ -2,8 +2,10 @@ import * as React from 'react';
 import { canSendFailNotification, getStoredLastVisit, setStoredLastVisit } from '@/components/settings/preferences';
 import { useAppContext } from '@/context/AppContext';
 import { fetchRuns, type RunRecord } from '@/lib/api';
-import type { CanonicalStatus } from '@/lib/status';
+import { normalizeStatus, type CanonicalStatus } from '@/lib/status';
 import type { ToastItemInput } from '@/lib/toast-queue';
+import { formatClockTime } from '@/lib/format';
+import { toastCutoffLabels } from '@/views/history/historyBuffer';
 import {
   buildFailureNotificationPayload,
   buildMultiRunFailureToast,
@@ -28,6 +30,8 @@ export interface UseRunFailureToastsOptions {
 
 const EMPTY_RUNS: RunRecord[] = [];
 const noop = () => {};
+// A run can be stored a moment after its end time, so each read goes back this far.
+const END_TIME_OVERLAP_MS = 60_000;
 
 function useOptionalAppContext() {
   try {
@@ -86,6 +90,17 @@ function notifyFailureBatch(batch: RunRecord[]): boolean {
   }
 }
 
+/** What History must show so that it holds the runs of one toast. */
+function historyPreset(batch: RunRecord[], lastVisit?: number): [string, string?] {
+  const statuses = new Set(batch.map((run) => normalizeStatus(run.status)));
+  const status = statuses.size === 1 ? [...statuses][0] : 'all';
+  const since = lastVisit ?? Math.min(...batch.map((run) => Date.parse(run.ended_at)).filter(Number.isFinite));
+  if (!Number.isFinite(since)) return [status];
+  const endedSince = new Date(since).toISOString();
+  toastCutoffLabels.set(endedSince, lastVisit === undefined ? `Since ${formatClockTime(since)}` : 'Since last visit');
+  return [status, endedSince];
+}
+
 function useDispatchFailures(latest: React.RefObject<ToastDeps>): DispatchFailures {
   const reported = React.useRef(new Set<string>());
   return React.useCallback((runs, lastVisit) => {
@@ -101,10 +116,8 @@ function useDispatchFailures(latest: React.RefObject<ToastDeps>): DispatchFailur
       pushToast(buildSingleRunFailureToast(batch[0], openRunDetail));
       return;
     }
-    const endedSince = lastVisit === undefined ? undefined : new Date(lastVisit).toISOString();
     pushToast(buildMultiRunFailureToast(batch, lastVisit !== undefined, () => {
-      if (endedSince === undefined) openHistoryWithStatus('failed');
-      else openHistoryWithStatus('failed', endedSince);
+      openHistoryWithStatus(...historyPreset(batch, lastVisit));
     }));
   }, [latest]);
 }
@@ -153,31 +166,52 @@ function useLiveFailureBatches(
   dispatch: DispatchFailures,
   rememberVisit: () => void,
 ) {
-  const { ready, runs, snapshotAt, batchWindowMs } = latest.current;
+  const { ready, runs, snapshotAt } = latest.current;
   const statuses = React.useRef(new Map<string, CanonicalStatus>());
   const pending = React.useRef<RunRecord[]>([]);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reading = React.useRef<AbortController | null>(null);
+  const flush = React.useCallback(() => {
+    if (pending.current.length === 0 || timer.current !== null) return;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      dispatch(pending.current.splice(0));
+      rememberVisit();
+    }, latest.current.batchWindowMs);
+  }, [latest, dispatch, rememberVisit]);
   React.useEffect(() => () => {
+    reading.current?.abort();
+    reading.current = null;
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
     pending.current = [];
   }, [ready]);
   React.useEffect(() => {
     if (!ready) return;
-    observedAt.current = snapshotAt;
     if (openedAt.current === null) {
+      observedAt.current = snapshotAt;
       openedAt.current = snapshotAt ?? Date.now();
       seedRunStatuses(runs, statuses.current);
       return;
     }
     pending.current.push(...detectLiveFailureTransitions(runs, statuses.current, openedAt.current));
-    if (pending.current.length === 0 || timer.current !== null) return;
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      dispatch(pending.current.splice(0));
-      rememberVisit();
-    }, batchWindowMs);
-  }, [ready, runs, snapshotAt, batchWindowMs, dispatch, openedAt, observedAt, rememberVisit]);
+    flush();
+    if (snapshotAt === null || reading.current || snapshotAt <= (observedAt.current ?? 0)) return;
+    // The newest runs miss one that started long ago, so failures are also read by end time.
+    const from = Math.max(openedAt.current, (observedAt.current ?? 0) - END_TIME_OVERLAP_MS);
+    const request = new AbortController();
+    reading.current = request;
+    void latest.current.fetchFailedRuns(from, request.signal).then((fetched) => {
+      if (request.signal.aborted) return;
+      pending.current.push(...collectSinceLastVisitFailures([], fetched, from));
+      observedAt.current = snapshotAt;
+      flush();
+    }).catch(() => {
+      // observedAt stays, so the next poll reads the same time again.
+    }).finally(() => {
+      if (reading.current === request) reading.current = null;
+    });
+  }, [ready, runs, snapshotAt, latest, openedAt, observedAt, flush]);
   return pending;
 }
 

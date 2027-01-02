@@ -117,7 +117,9 @@ export function useLimits(pushToast: (toast: ToastItemInput) => void, refreshAll
       const answer = await saveLimits(change);
       take({ max_runs: answer.max_runs, max_log_mb: answer.max_log_mb, max_metric_days: answer.max_metric_days });
       setRestartNeeded(answer.restart_needed);
-      tell({ id, kind: 'success', title: savedTitle(answer) });
+      tell(answer.prune_failed
+        ? { id, kind: 'error', title: 'Limits saved', description: 'Old runs could not be deleted.' }
+        : { id, kind: 'success', title: savedTitle(answer) });
       // Its own failures show in the views that it reloads.
       void refreshAll();
     } catch {

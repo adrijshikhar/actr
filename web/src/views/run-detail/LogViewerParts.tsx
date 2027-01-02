@@ -57,6 +57,7 @@ export function LogSearchBar({
         <input
           ref={inputRef}
           type="text"
+          autoFocus
           value={query}
           onChange={(e) => onChangeQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -159,7 +160,6 @@ export function useLogViewerShortcuts(
   setIsFullscreen: React.Dispatch<React.SetStateAction<boolean>>
 ) {
   useEffect(() => {
-    let focusTimer: ReturnType<typeof setTimeout> | undefined;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"][data-state="open"]')) return;
       const target = e.target as HTMLElement | null;
@@ -171,8 +171,7 @@ export function useLogViewerShortcuts(
         if (!focusInsidePanel) return;
         e.preventDefault();
         setIsSearchOpen(true);
-        if (focusTimer) clearTimeout(focusTimer);
-        focusTimer = setTimeout(() => searchInputRef.current?.focus(), 0);
+        searchInputRef.current?.focus();
         return;
       }
       if (e.key === 'Escape') {
@@ -186,6 +185,6 @@ export function useLogViewerShortcuts(
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => { window.removeEventListener('keydown', handleKeyDown); if (focusTimer) clearTimeout(focusTimer); };
+    return () => { window.removeEventListener('keydown', handleKeyDown); };
   }, [panelRef, searchInputRef, isSearchOpen, isFullscreen, setIsSearchOpen, setSearchQuery, setIsFullscreen]);
 }

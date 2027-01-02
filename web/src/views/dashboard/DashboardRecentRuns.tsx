@@ -16,6 +16,7 @@ export interface DashboardRecentRunsProps {
   isLoading: boolean;
   isUnauthorized: boolean;
   isFirstStart: boolean;
+  runsUnknown?: boolean;
   onSelectRun: (runId: string) => void;
   onViewAll: () => void;
   onGetStarted: () => void;
@@ -140,7 +141,7 @@ function RunsTable({ runs, isLoading, onSelectRun }: Pick<DashboardRecentRunsPro
 
 function RunsBody(props: DashboardRecentRunsProps) {
   const { runs, isLoading, isUnauthorized, isFirstStart, onGetStarted } = props;
-  if (isUnauthorized) {
+  if (isUnauthorized || (props.runsUnknown && !isLoading && runs.length === 0)) {
     return <div className="label-14 flex flex-1 items-center justify-center text-gray-900">--</div>;
   }
   if (!isLoading && runs.length === 0) {
@@ -157,7 +158,7 @@ function RunsBody(props: DashboardRecentRunsProps) {
 
 export function DashboardRecentRuns(props: DashboardRecentRunsProps) {
   const runs = props.runs.slice(0, 10);
-  const showTools = !props.isUnauthorized && (props.isLoading || runs.length > 0);
+  const showTools = !props.isUnauthorized && (props.isLoading || props.runsUnknown || runs.length > 0);
   return (
     <Card className="flex min-h-[200px] flex-1 flex-col overflow-hidden p-0 md:p-0 [contain:size]">
       <CardHead

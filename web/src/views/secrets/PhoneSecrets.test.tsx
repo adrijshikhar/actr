@@ -10,7 +10,10 @@ function stubPhone() {
     matches: true, media: query, addEventListener() {}, removeEventListener() {},
   }));
   vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) =>
-    Promise.resolve(Response.json(url === '/api/secrets' ? [{ key: 'NPM_TOKEN', provider: 'keychain' }] : []))
+    Promise.resolve(Response.json(
+      url === '/api/secrets' ? [{ key: 'NPM_TOKEN', provider: 'keychain' }]
+        : url.startsWith('/api/runs') ? { runs: [], total: 0 } : []
+    ))
   ));
 }
 

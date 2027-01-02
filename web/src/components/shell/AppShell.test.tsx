@@ -80,6 +80,10 @@ describe('AppShell desktop', () => {
 
     expect(await screen.findByText('Access token needed')).toBeInTheDocument();
     expect(screen.getByText(`${window.location.origin}/?token=YOUR_TOKEN`)).toBeInTheDocument();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('auth_token');
+    expect(alert).toHaveTextContent('ACTR_WEB_TOKEN');
+    expect(alert).toHaveTextContent('If you set neither');
     expect(screen.getByText('Not authorized')).toBeInTheDocument();
     expect(screen.queryByText('v0.5.0')).not.toBeInTheDocument();
     expect(navButton(/Runners/)).toHaveTextContent(/^Runners$/);

@@ -232,3 +232,17 @@ describe('RunnersView', () => {
   });
 
 });
+
+describe('RunnersView without runner details', () => {
+  it('does not say there are no runners when the status counts some, or is missing', () => {
+    useApp({ status: { total_runners: 2, daemon_connected: true } });
+    const { rerender } = render(<RunnersView runners={[]} onRefresh={vi.fn()} />);
+    expect(screen.queryByText('No runners configured')).not.toBeInTheDocument();
+    useApp({ status: null });
+    rerender(<RunnersView runners={[]} onRefresh={vi.fn()} />);
+    expect(screen.queryByText('No runners configured')).not.toBeInTheDocument();
+    useApp({ status: { total_runners: 0, daemon_connected: true } });
+    rerender(<RunnersView runners={[]} onRefresh={vi.fn()} />);
+    expect(screen.getByText('No runners configured')).toBeInTheDocument();
+  });
+});

@@ -10,6 +10,7 @@ import { RollingCount } from '@/components/ui/rolling-count';
 import { AccessTokenBanner } from '@/components/ui/banner';
 import { useOptionalAppContext } from '../runners/useOptionalAppContext';
 import { HistoryFilterDrawer, STATUS_OPTIONS } from './HistoryFilterDrawer';
+import { toastCutoffLabels } from './historyBuffer';
 import { PhoneRunList, PhoneRunSkeleton } from './PhoneRunList';
 import type { HistoryFilterState } from './useHistoryFilters';
 import { useHistoryList } from './useHistoryList';
@@ -29,7 +30,7 @@ function FilterChips({ state, total }: { state: PhoneHistoryProps; total: number
     <div className="flex flex-wrap items-center gap-2">
       {status !== 'all' && <Chip onRemove={() => state.setStatus('all')}>{statusLabel}</Chip>}
       {repo && <Chip onRemove={() => state.setRepo('')}>{repo}</Chip>}
-      {endedSince && <Chip onRemove={state.clearEndedSince}>Last 24 hours</Chip>}
+      {endedSince && <Chip onRemove={state.clearEndedSince}>{toastCutoffLabels.get(endedSince) ?? 'Last 24 hours'}</Chip>}
       {total !== null && (
         <span data-testid="history-count" className="label-13 ml-auto tabular-nums text-gray-900">
           <RollingCount value={total} /> {total === 1 ? 'run' : 'runs'}

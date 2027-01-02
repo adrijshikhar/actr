@@ -140,4 +140,87 @@ describe('Run detail reconnect recovery', () => {
       vi.useRealTimers();
     }
   });
+
+  async function openRunning(run: ReturnType<typeof makeFailedRun>, fetchMock: (url: string) => Promise<Response>) {
+    vi.stubGlobal('fetch', vi.fn(fetchMock));
+    const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    vi.useFakeTimers();
+    const hook = renderHook(() => useRunDetail(run.id));
+    await act(async () => {});
+    const [, onEvent, options] = subscribe.mock.calls[0];
+    return { ...hook, onEvent, options: options! };
+  }
+
+  it('updates the step with the same id when two steps share a name', async () => {
+    const base = makeFailedRun();
+    const run = { ...base, status: 'running', steps: base.steps!.map((s) => ({ ...s, name: 'Checkout', status: 'queued' })) };
+    const { result, onEvent } = await openRunning(run, mockRunDetailFetch(run, [], []));
+    act(() => onEvent({ type: 'step_start', step: { id: 's2', name: 'Checkout', status: 'running' } }));
+    expect(result.current.steps.map((s) => [s.id, s.status])).toEqual([['s1', 'queued'], ['s2', 'running']]);
+    vi.useRealTimers();
+  });
+
+  it('takes over lines the connected stream dropped, once each', async () => {
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    const stored = ['a'];
+    const base = mockRunDetailFetch(run, stored, []);
+    const urls: string[] = [];
+    const { result, onEvent, options } = await openRunning(run, (url) => { urls.push(url); return base(url); });
+    act(() => options.onOpen?.());
+    stored.push('b', 'c', 'd');
+    act(() => onEvent({ type: 'log', line: 'c' }));
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(result.current.logLines).toEqual(['a', 'b', 'c', 'd']);
+    expect(urls.filter((u) => u.includes('/logs')).at(-1)).toContain('max_lines=200');
+    // The stream can still deliver a line the stored log already gave.
+    act(() => onEvent({ type: 'log', line: 'd' }));
+    expect(result.current.logLines).toEqual(['a', 'b', 'c', 'd']);
+    vi.useRealTimers();
+  });
+
+  it('does not repeat a line the stored log keeps in another place', async () => {
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    const stored = ['a'];
+    const { result, onEvent } = await openRunning(run, mockRunDetailFetch(run, stored, []));
+    act(() => { onEvent({ type: 'log', line: 'b' }); onEvent({ type: 'log', line: 'post' }); });
+    // A post step line is saved with its own step, before later steps.
+    stored.push('post', 'b');
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(result.current.logLines).toEqual(['a', 'b', 'post']);
+    vi.useRealTimers();
+  });
+
+  it('keeps showing stored lines while the stream cannot reconnect', async () => {
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    const stored = ['a'];
+    const { result, options } = await openRunning(run, mockRunDetailFetch(run, stored, []));
+    act(() => options.onError?.(new Event('error')));
+    stored.push('b');
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(result.current.logLines).toEqual(['a', 'b']);
+    vi.useRealTimers();
+  });
+
+  it('keeps a run error when a step log request succeeds, and drops a step error on another step', async () => {
+    const run = makeFailedRun();
+    const base = mockRunDetailFetch(run, ['a'], []);
+    let failRun = false;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (failRun && url === `/api/runs/${run.id}`) return jsonRes({}, 500);
+      if (url.includes('step_id=s1')) return jsonRes({}, 500);
+      return base(url);
+    }));
+    const { result } = renderHook(() => useRunDetail(run.id));
+    await waitFor(() => expect(result.current.stepLogs.current?.lines).toEqual(['a']));
+    act(() => result.current.selectStep('s1'));
+    await waitFor(() => expect(result.current.error).toBe('Could not load step logs. Try refreshing.'));
+    act(() => result.current.selectStep(null));
+    expect(result.current.error).toBeNull();
+    act(() => result.current.selectStep('s2'));
+    await waitFor(() => expect(result.current.stepLogs.current?.lines).toEqual(['a']));
+    failRun = true;
+    await act(() => result.current.loadRunData());
+    await act(() => result.current.stepLogs.refresh());
+    expect(result.current.error).toBe('Could not load this run. Try refreshing.');
+  });
 });

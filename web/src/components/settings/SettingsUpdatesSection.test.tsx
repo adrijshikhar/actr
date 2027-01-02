@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '@/components/shell/AppShell';
@@ -32,10 +32,10 @@ describe('Updates section', () => {
     expect(link).toHaveAttribute('rel', 'noreferrer');
     expect(link).toHaveAttribute('target', '_blank');
 
+    // A job can have started since the last count, so no confirmation means: never interrupt.
     await userEvent.click(screen.getByRole('button', { name: 'Update now' }));
-    expect(await screen.findByText('Updating to v0.6.0')).toBeInTheDocument();
-    expect(screen.getByText('The dashboard comes back by itself.')).toBeInTheDocument();
-    expect(server.calls).toContain('POST /api/update/install {"when":"now"}');
+    expect(await screen.findByText('Starts in a moment. New jobs wait.')).toBeInTheDocument();
+    expect(server.calls).toContain('POST /api/update/install {"when":"idle"}');
     await waitFor(() => expect(screen.getByRole('status')).toHaveFocus());
   });
 
@@ -66,6 +66,25 @@ describe('Updates section', () => {
     expect(await screen.findByText(server.update.error)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(server.calls).toContain('POST /api/update/install {"when":"idle"}');
+  });
+
+  it('says inside Settings that the update could not start', async () => {
+    const server = fakeServer();
+    server.installCode = 409;
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Update now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not start the update. nope');
+  });
+
+  it('shows the running update after Update now is confirmed', async () => {
+    const server = fakeServer({ jobs_running: 1 });
+    server.activeJobs = 1;
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Update now' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Update now?' })).getByRole('button', { name: 'Update now' }));
+    expect(await screen.findByText('Updating to v0.6.0')).toBeInTheDocument();
+    expect(screen.getByText('The dashboard comes back by itself.')).toBeInTheDocument();
+    expect(server.calls).toContain('POST /api/update/install {"when":"now"}');
   });
 
   it('checks again when up to date and says when that fails', async () => {

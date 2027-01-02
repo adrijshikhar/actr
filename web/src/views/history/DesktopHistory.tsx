@@ -53,7 +53,8 @@ export function DesktopHistory(props: DesktopHistoryProps) {
         repoFilter={props.filters.repo}
         onRepoChange={props.setRepo}
         repositories={repositories}
-        onClearEndedSince={props.filters.endedSince ? props.clearEndedSince : undefined}
+        endedSince={props.filters.endedSince}
+        onClearEndedSince={props.clearEndedSince}
         onReload={reload}
       />
       {buffer.error === 'request' && (

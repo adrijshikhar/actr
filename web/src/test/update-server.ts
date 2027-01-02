@@ -17,6 +17,7 @@ export function fakeServer(update: Partial<UpdateStatus> = {}) {
     updateCode: 200,
     checkCode: 200,
     policyCode: 200,
+    installCode: 200,
     activeJobs: 0,
     update: { ...UPDATE, ...update } as UpdateStatus,
     calls: [] as string[],
@@ -34,6 +35,7 @@ export function fakeServer(update: Partial<UpdateStatus> = {}) {
       return json(server.update);
     }
     if (url === '/api/update/install') {
+      if (server.installCode !== 200) return json({ error: 'nope' }, server.installCode);
       const idle = String(init?.body).includes('idle');
       server.update = { ...server.update, state: method === 'DELETE' ? 'idle' : idle ? 'waiting' : 'installing' };
       return json(server.update);

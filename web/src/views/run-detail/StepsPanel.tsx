@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
 import { Drawer } from '@/components/ui/drawer';
 import { StatusIcon } from '@/components/ui/status-icon';
+import { getStatusMeta } from '@/lib/status';
 import { stepDuration, stepName, stepStatus } from './runText';
 
 export interface StepsProps {
@@ -16,6 +17,7 @@ export interface StepsProps {
 
 interface StepRowProps {
   icon: React.ReactNode;
+  status?: string;
   name: string;
   duration?: string;
   selected: boolean;
@@ -24,7 +26,7 @@ interface StepRowProps {
   onClick: () => void;
 }
 
-function StepRow({ icon, name, duration, selected, isPhone, oomKilled, onClick }: StepRowProps) {
+function StepRow({ icon, status, name, duration, selected, isPhone, oomKilled, onClick }: StepRowProps) {
   return (
     <button
       type="button"
@@ -37,6 +39,7 @@ function StepRow({ icon, name, duration, selected, isPhone, oomKilled, onClick }
       )}
     >
       {icon}
+      {status && <span className="sr-only">{getStatusMeta(status).accessibleLabel}</span>}
       <span className={cn('min-w-0 flex-1 truncate text-gray-1000', isPhone ? 'label-16 font-medium' : 'label-14')} title={name}>{name}</span>
       {oomKilled && <span className="label-12 flex-shrink-0 text-red-900">OOM killed</span>}
       {duration && <span className={cn('flex-shrink-0 tabular-nums text-gray-900', isPhone ? 'label-14' : 'label-13')}>{duration}</span>}
@@ -53,7 +56,7 @@ function StepRows({ steps, selectedStepId, onSelectStep, isPhone, total }: Steps
         selected={selectedStepId === null} onClick={() => onSelectStep(null)} />
       {steps.map((step, index) => (
         <StepRow key={step.id || index} icon={<StatusIcon status={stepStatus(step)} decorative />}
-          name={stepName(step, index)} duration={stepDuration(step)} oomKilled={step.oom_killed}
+          status={stepStatus(step)} name={stepName(step, index)} duration={stepDuration(step)} oomKilled={step.oom_killed}
           isPhone={isPhone} selected={selectedStepId === step.id} onClick={() => onSelectStep(step.id)} />
       ))}
       {steps.length === 0 && <p className="copy-14 p-4 text-center text-gray-900">No step metadata reported yet.</p>}
@@ -84,6 +87,7 @@ export function StepBar({ run, steps, selectedStepId, onSelectStep }: StepsProps
       <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}
         className="flex h-[52px] flex-none cursor-pointer items-center gap-3 border-b px-4 text-left focus-visible:-outline-offset-2">
         {chosen ? <StatusIcon status={stepStatus(chosen)} decorative /> : ALL_ICON}
+        {chosen && <span className="sr-only">{getStatusMeta(stepStatus(chosen)).accessibleLabel}</span>}
         <span className="label-14 min-w-0 flex-1 truncate font-medium text-gray-1000">{chosen ? stepName(chosen, index) : 'All steps'}</span>
         <span className="label-14 tabular-nums text-gray-900">{chosen ? stepDuration(chosen) : total}</span>
         <ChevronDown className="h-4 w-4 flex-shrink-0 text-gray-900" aria-hidden="true" />

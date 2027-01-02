@@ -24,23 +24,19 @@ const EMPTY_SECRETS: SecretMetadata[] = [];
 function useSecretsData(initialSecrets: SecretMetadata[], isUnauthorized: boolean) {
   const [secretsList, setSecretsList] = React.useState<SecretMetadata[]>(initialSecrets);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
-  const prevInitialRef = React.useRef(initialSecrets);
-
-  React.useEffect(() => {
-    if (prevInitialRef.current !== initialSecrets) {
-      prevInitialRef.current = initialSecrets;
-      setSecretsList(initialSecrets);
-    }
-  }, [initialSecrets]);
+  // The view reads the list itself: only its newest request may change it.
+  const newestRef = React.useRef(0);
 
   const loadData = React.useCallback(async () => {
     if (isUnauthorized) return;
+    const seq = ++newestRef.current;
     try {
       const data = await fetchSecrets();
+      if (seq !== newestRef.current) return;
       setSecretsList(data || []);
       setErrorMessage(null);
     } catch (err) {
-      if (isUnauthorizedError(err)) return;
+      if (seq !== newestRef.current || isUnauthorizedError(err)) return;
       setErrorMessage(extractErrorMessage(err, 'Failed to fetch secrets'));
     }
   }, [isUnauthorized]);

@@ -155,7 +155,7 @@ export function formatMetricBytesParts(
 export function isStepFailed(step: StepMetadata): boolean {
   const canonical = normalizeStatus(step.status);
   if (canonical === 'failed') return true;
-  if (canonical === 'running' || canonical === 'waiting' || canonical === 'queued') return false;
+  if (['running', 'waiting', 'queued', 'cancelled', 'interrupted'].includes(canonical)) return false;
   return typeof step.exit_code === 'number' && step.exit_code !== 0;
 }
 

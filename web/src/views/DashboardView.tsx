@@ -91,12 +91,13 @@ function useDashboardModel(props: DashboardViewProps, ctx: ReturnType<typeof use
   );
   useRefreshBinding(ctx?.refreshHandlerRef, refreshFailedRuns);
 
+  const runsKnown = ctx?.runsSnapshotReady ?? true;
   const derived = deriveDashboardState({
-    status, runs, runners, serviceStatus,
+    status, runs, runners, serviceStatus, runsKnown,
     totalRunsCount: resolvedTotalRuns,
   });
   const shownStatus = isUnauthorized ? null : status;
-  const counts = deriveCounts(derived, failedRuns?.total, shownStatus !== null);
+  const counts = deriveCounts(derived, failedRuns?.total, shownStatus !== null, runsKnown);
   const shared = {
     status: shownStatus, slotSummary: derived.slotSummary, runnerCount: derived.runnerCount,
     daemonRunning: derived.daemonRunning, isLoading,
@@ -104,7 +105,7 @@ function useDashboardModel(props: DashboardViewProps, ctx: ReturnType<typeof use
   const reloadRuns = async () => {
     await Promise.all([(ctx?.refreshRuns ?? props.onRefresh)?.(), refreshFailedRuns()]);
   };
-  return { runs, isLoading, isUnauthorized, derived, counts, shared, failedRuns, reloadRuns };
+  return { runs, runsUnknown: !runsKnown, isLoading, isUnauthorized, derived, counts, shared, failedRuns, reloadRuns };
 }
 
 function UpdateWaitingNote() {
@@ -130,7 +131,7 @@ function UpdateWaitingNote() {
 
 export function DashboardView(props: DashboardViewProps) {
   const ctx = useOptionalAppContext();
-  const { runs, isLoading, isUnauthorized, derived, counts, shared, failedRuns, reloadRuns } =
+  const { runs, runsUnknown, isLoading, isUnauthorized, derived, counts, shared, failedRuns, reloadRuns } =
     useDashboardModel(props, ctx);
   const nav = useDashboardNavigation(props, ctx);
   const actions = {
@@ -151,7 +152,7 @@ export function DashboardView(props: DashboardViewProps) {
         <UpdateWaitingNote />
         <DashboardPhone
           {...shared} {...actions} runs={runs} counts={counts}
-          isFirstStart={derived.isFirstStart} lastRefreshed={ctx.lastRefreshed}
+          isFirstStart={derived.isFirstStart} runsUnknown={runsUnknown} lastRefreshed={ctx.lastRefreshed}
         />
       </FadeIn>
     );
@@ -167,7 +168,7 @@ export function DashboardView(props: DashboardViewProps) {
       <DashboardCountTiles counts={counts} isLoading={isLoading} onOpenFailed={actions.onOpenFailed} />
       <DashboardRecentRuns
         runs={runs} isLoading={isLoading} isUnauthorized={isUnauthorized}
-        isFirstStart={derived.isFirstStart} onSelectRun={actions.onSelectRun}
+        isFirstStart={derived.isFirstStart} runsUnknown={runsUnknown} onSelectRun={actions.onSelectRun}
         onViewAll={actions.onViewAll} onGetStarted={actions.onGetStarted} onReload={reloadRuns}
       />
     </FadeIn>

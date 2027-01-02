@@ -109,3 +109,11 @@ describe('formatAppVersion', () => {
     });
   });
 });
+
+describe('a step or run without a real start time', () => {
+  it('shows two hyphens for the Go zero time', () => {
+    expect(formatRunDuration({ status: 'running', started_at: '0001-01-01T00:00:00Z' })).toBe('--');
+    expect(formatRelativeTime('0001-01-01T00:00:00Z')).toBe('--');
+  });
+});
+

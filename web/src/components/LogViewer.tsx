@@ -173,6 +173,12 @@ function useLogViewerController(rawLogs: string[], logTimes: LogTimeMode, isPhon
         // Matches are numbered from the top, so evicted ones shift the selected number, not the selected line.
         const index = Math.max(0, activeMatchIndex - previous.matches.filter((line) => line < evicted).length);
         previousMatch.current = searchMatches.length ? { ...selected, index } : null;
+        const before = previous.matches[previous.index];
+        // Keep the selected line in view while it survives, unless the reader went elsewhere.
+        if (before !== undefined && before >= evicted) {
+          if (!isPhone) { if (containerRef.current) containerRef.current.scrollTop -= evicted * LINE_HEIGHT; }
+          else if (Math.floor((previous.logs.length - 1 - before) / 500) === phonePage) setPhonePage(Math.floor((logs.length - 1 - before + evicted) / 500));
+        }
         setActiveMatchIndex(index);
         return;
       }
@@ -230,8 +236,7 @@ export function LogViewer({
   const startIndex = Math.max(0, Math.floor(c.scrollTop / LINE_HEIGHT) - OVERSCAN);
   const endIndex = Math.min(c.parsedLines.length, Math.ceil((c.scrollTop + c.containerHeight) / LINE_HEIGHT) + OVERSCAN);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); if (focusTimer.current) clearTimeout(focusTimer.current); }, []);
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const matchSet = useMemo(() => new Set(c.searchMatches), [c.searchMatches]);
   const matchCount = Math.max(1, c.searchMatches.length);
 
@@ -246,12 +251,11 @@ export function LogViewer({
   const toggleSearch = () => {
     c.setIsSearchOpen((p) => !p);
     if (c.isSearchOpen) c.setSearchQuery('');
-    if (focusTimer.current) clearTimeout(focusTimer.current);
-    if (!c.isSearchOpen) focusTimer.current = setTimeout(() => c.searchInputRef.current?.focus(), 0);
   };
   const closeSearch = () => { c.setIsSearchOpen(false); c.setSearchQuery(''); c.panelRef.current?.focus(); };
   const resume = () => {
     if (!c.containerRef.current) return;
+    c.setPhonePage(0);
     c.containerRef.current.scrollTop = c.containerRef.current.scrollHeight;
     c.setIsStickyPinned(true);
   };

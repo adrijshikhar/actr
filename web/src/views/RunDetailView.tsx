@@ -54,7 +54,7 @@ function useRunScreen(runId: string | null) {
   const isRunning = isRunningStatus(detail.run?.status);
   const logs = <RunLogs detail={detail} isPhone={isPhone} isRunning={isRunning} logTimes={logTimes} onReload={reload} />;
   const metrics = (
-    <RunMetricsTab run={detail.run} metrics={detail.metrics} isPhone={isPhone} logTimes="local"
+    <RunMetricsTab run={detail.run} metrics={detail.metrics} isPhone={isPhone} logTimes={logTimes}
       cpuCores={status?.cpu_cores} hostMemTotal={status?.host_mem_total} />
   );
   return { detail, isPhone, logs, metrics };

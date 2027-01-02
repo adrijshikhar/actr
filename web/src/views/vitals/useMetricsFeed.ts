@@ -17,6 +17,14 @@ export interface MetricsFeedOptions {
   status: StatusResponse | null;
 }
 
+const MIN_HISTORY = 500;
+// The server returns no more. Samples are at most one per second for each job.
+const MAX_HISTORY = 10_000;
+
+function historyLimit(timeWindowSec: number): number {
+  return Math.min(MAX_HISTORY, Math.max(MIN_HISTORY, timeWindowSec));
+}
+
 function useInitialStatusSample(
   status: StatusResponse | null,
   bufferRef: React.MutableRefObject<TelemetrySample[]>,
@@ -45,12 +53,14 @@ function useMetricsStreamSubscription(params: {
   cadenceRef: React.MutableRefObject<RefreshCadence>;
   lastRenderRef: React.MutableRefObject<number>;
   syncVisible: () => void;
+  setDisconnected: (disconnected: boolean) => void;
 }) {
-  const { isUnauthorized, loadHistory, bufferRef, hasRealDataRef, isPausedRef, cadenceRef, lastRenderRef, syncVisible } = params;
+  const { setDisconnected, isUnauthorized, loadHistory, bufferRef, hasRealDataRef, isPausedRef, cadenceRef, lastRenderRef, syncVisible } = params;
   React.useEffect(() => {
     if (isUnauthorized) return;
     void loadHistory();
     return subscribeMetrics((m: RunnerMetrics) => {
+      setDisconnected(false);
       const base = hasRealDataRef.current ? bufferRef.current : [];
       hasRealDataRef.current = true;
       bufferRef.current = appendTelemetrySample(base, mapTelemetrySample(m));
@@ -61,8 +71,8 @@ function useMetricsStreamSubscription(params: {
         lastRenderRef.current = now;
         syncVisible();
       }
-    });
-  }, [isUnauthorized, loadHistory, bufferRef, hasRealDataRef, isPausedRef, cadenceRef, lastRenderRef, syncVisible]);
+    }, { onError: () => setDisconnected(true) });
+  }, [isUnauthorized, loadHistory, bufferRef, hasRealDataRef, isPausedRef, cadenceRef, lastRenderRef, syncVisible, setDisconnected]);
 }
 
 export function useMetricsFeed({
@@ -79,6 +89,8 @@ export function useMetricsFeed({
   const cadenceRef = React.useRef(refreshCadence);
   const windowRef = React.useRef(timeWindow);
   const lastRenderRef = React.useRef(0);
+  const loadedLimitRef = React.useRef(MIN_HISTORY);
+  const [disconnected, setDisconnected] = React.useState(false);
   const historyControllerRef = React.useRef<AbortController | null>(null);
   React.useEffect(() => () => historyControllerRef.current?.abort(), [isUnauthorized]);
 
@@ -95,9 +107,11 @@ export function useMetricsFeed({
     historyControllerRef.current?.abort();
     const controller = new AbortController();
     historyControllerRef.current = controller;
+    const limit = historyLimit(windowRef.current);
     try {
-      const history = await fetchMetricsHistory(500, undefined, controller.signal);
+      const history = await fetchMetricsHistory(limit, undefined, controller.signal);
       if (controller.signal.aborted) return;
+      loadedLimitRef.current = limit;
       if (history.length > 0) {
         const existing = hasRealDataRef.current ? bufferRef.current : [];
         hasRealDataRef.current = true;
@@ -109,11 +123,14 @@ export function useMetricsFeed({
     }
   }, [isUnauthorized, syncVisible]);
 
-  React.useEffect(() => { syncVisible(); }, [timeWindow, syncVisible]);
+  React.useEffect(() => {
+    syncVisible();
+    if (historyLimit(timeWindow) > loadedLimitRef.current) void loadHistory().then(syncVisible);
+  }, [timeWindow, syncVisible, loadHistory]);
   useInitialStatusSample(status, bufferRef, syncVisible);
   useMetricsStreamSubscription({
-    isUnauthorized, loadHistory, bufferRef, hasRealDataRef, isPausedRef, cadenceRef, lastRenderRef, syncVisible,
+    isUnauthorized, loadHistory, bufferRef, hasRealDataRef, isPausedRef, cadenceRef, lastRenderRef, syncVisible, setDisconnected,
   });
 
-  return { visibleMetrics, loadHistory, syncVisible, lastRenderRef };
+  return { visibleMetrics, disconnected, loadHistory, syncVisible, lastRenderRef };
 }

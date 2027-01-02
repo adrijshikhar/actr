@@ -2,6 +2,7 @@ import * as React from 'react';
 import type { RunnerInfo, StatusResponse } from '@/lib/api';
 import { useAppContext } from '@/context/AppContext';
 import { TopBarActions } from '@/components/shell/TopBarSlots';
+import { Note } from '@/components/ui/note';
 import { VitalsCards } from './vitals/VitalsCards';
 import { VitalsCharts } from './vitals/VitalsCharts';
 import { VitalsToolbar } from './vitals/VitalsToolbar';
@@ -65,7 +66,7 @@ function useVitalsToolbarState(
     if (!paused) { feed.lastRenderRef.current = Date.now(); feed.syncVisible(); }
   };
 
-  return { timeWindow, setTimeWindow, refreshCadence, isPaused, visibleMetrics: feed.visibleMetrics, handleTogglePause, handleCadenceChange };
+  return { timeWindow, setTimeWindow, refreshCadence, isPaused, visibleMetrics: feed.visibleMetrics, disconnected: feed.disconnected, handleTogglePause, handleCadenceChange };
 }
 
 export function HostVitalsView(props: HostVitalsViewProps) {
@@ -94,6 +95,9 @@ export function HostVitalsView(props: HostVitalsViewProps) {
   return (
     <div className={isPhone ? 'flex flex-col gap-4' : 'flex flex-1 flex-col gap-6'}>
       {isPhone ? toolbar : <TopBarActions>{toolbar}</TopBarActions>}
+      {state.disconnected && !isUnauthorized && (
+        <Note tone="amber">Live values stopped. Trying again. The figures may be old.</Note>
+      )}
       {!isPhone && <VitalsCards readings={readings} isLoading={isLoading} />}
       <VitalsCharts
         samples={state.visibleMetrics}

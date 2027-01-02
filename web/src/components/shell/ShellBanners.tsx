@@ -1,4 +1,5 @@
 import { Play } from '@/components/animate-ui/icons/play';
+import { AccessTokenBanner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
 import { useAppContext } from '@/context/AppContext';
@@ -6,20 +7,6 @@ import { isStoppedServiceState } from '@/lib/daemon';
 
 function Command({ children }: { children: React.ReactNode }) {
   return <code className="label-13-mono break-all text-gray-1000">{children}</code>;
-}
-
-function AccessTokenNote() {
-  return (
-    <Note tone="red" filled title="Access token needed">
-      <p>
-        Open the dashboard once as{' '}
-        <span className="block md:inline"><Command>{`${window.location.origin}/?token=YOUR_TOKEN`}</Command></span>
-      </p>
-      <p className="mt-2 md:mt-0">
-        No token? On that computer, run <Command>actr web stop</Command> and then <Command>actr web start</Command>
-      </p>
-    </Note>
-  );
 }
 
 function StoppedNote() {
@@ -69,7 +56,7 @@ export function ShellBanners() {
   const { isUnauthorized, requestError } = useAppContext();
   const showStopped = useShowStopped();
 
-  if (isUnauthorized) return <AccessTokenNote />;
+  if (isUnauthorized) return <AccessTokenBanner />;
   return (
     <>
       {showStopped && <StoppedNote />}

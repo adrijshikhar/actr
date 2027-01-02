@@ -103,7 +103,7 @@ function InstallRow({ app, update, isPhone }: ViewProps) {
       <Row name={name} caption={caption} stack={isPhone}>
         <div className={isPhone ? 'flex flex-col gap-3' : 'flex gap-2'}>
           <Action isPhone={isPhone} variant={jobs > 0 ? 'secondary' : 'primary'} disabled={pending}
-            onClick={() => (jobs > 0 ? setConfirm(true) : void install('now'))}>
+            onClick={() => (jobs > 0 ? setConfirm(true) : void install('idle'))}>
             Update now
           </Action>
           {jobs > 0 && (

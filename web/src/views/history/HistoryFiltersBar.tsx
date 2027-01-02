@@ -2,6 +2,7 @@ import { Search, X } from 'lucide-react';
 import { Button, ReloadButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { toastCutoffLabels } from './historyBuffer';
 
 export interface HistoryFiltersBarProps {
   searchQuery: string;
@@ -11,14 +12,16 @@ export interface HistoryFiltersBarProps {
   repoFilter: string;
   onRepoChange: (next: string) => void;
   repositories: string[];
-  onClearEndedSince?: () => void;
+  endedSince?: string;
+  onClearEndedSince: () => void;
   onReload: () => Promise<void>;
 }
 
 export function HistoryFiltersBar({
   searchQuery, onSearchChange, statusFilter, onStatusChange, repoFilter, onRepoChange,
-  repositories, onClearEndedSince, onReload,
+  repositories, endedSince, onClearEndedSince, onReload,
 }: HistoryFiltersBarProps) {
+  const toastLabel = endedSince ? toastCutoffLabels.get(endedSince) : undefined;
   return (
     <div className="flex shrink-0 items-center gap-2">
       <div className="min-w-0 flex-1">
@@ -38,6 +41,7 @@ export function HistoryFiltersBar({
           <option value="running">Running</option>
           <option value="success">Succeeded</option>
           <option value="failed">Failed</option>
+          <option value="cancelled">Cancelled</option>
           <option value="interrupted">Interrupted</option>
         </Select>
       </div>
@@ -47,9 +51,9 @@ export function HistoryFiltersBar({
           {repositories.map((repo) => <option key={repo} value={repo}>{repo}</option>)}
         </Select>
       </div>
-      {onClearEndedSince && (
-        <Button variant="secondary" size="small" onClick={onClearEndedSince} aria-label="Clear 24-hour filter">
-          Last 24 hours <X className="h-4 w-4" aria-hidden="true" />
+      {endedSince && (
+        <Button variant="secondary" size="small" onClick={onClearEndedSince} aria-label={toastLabel ? 'Clear time filter' : 'Clear 24-hour filter'}>
+          {toastLabel ?? 'Last 24 hours'} <X className="h-4 w-4" aria-hidden="true" />
         </Button>
       )}
       <ReloadButton onReload={onReload} />

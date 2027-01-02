@@ -5,6 +5,7 @@ import { getStoredLastVisit, LAST_VISIT_STORAGE_KEY, setStoredFailAlerts, setSto
 import { ToastProvider } from '@/components/ui/toast';
 import { AppProvider, useAppContext } from '@/context/AppContext';
 import type { RunRecord } from '@/lib/api';
+import { toastCutoffLabels } from '@/views/history/historyBuffer';
 import { AppToastViewport } from './AppToastViewport';
 import { useRunFailureToasts, type UseRunFailureToastsOptions } from './useRunFailureToasts';
 
@@ -100,10 +101,11 @@ describe('useRunFailureToasts on open', () => {
     expect(getStoredLastVisit()).toBeGreaterThan(previousVisit);
   });
 
-  it('remembers the successful run snapshot time when the tab hides', () => {
-    const { rerender } = render(<HookHarness runs={[]} runsSnapshotAt={previousVisit} />);
+  it('remembers the successful run snapshot time when the tab hides', async () => {
+    const fetchFailedRuns = () => Promise.resolve([]);
+    const { rerender } = render(<HookHarness runs={[]} runsSnapshotAt={previousVisit} fetchFailedRuns={fetchFailedRuns} />);
     const nextSnapshot = previousVisit + 5000;
-    rerender(<HookHarness runs={[]} runsSnapshotAt={nextSnapshot} />);
+    await act(async () => rerender(<HookHarness runs={[]} runsSnapshotAt={nextSnapshot} fetchFailedRuns={fetchFailedRuns} />));
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     document.dispatchEvent(new Event('visibilitychange'));
     expect(getStoredLastVisit()).toBe(nextSnapshot);
@@ -216,6 +218,58 @@ describe('useRunFailureToasts live transitions and notifications', () => {
     await act(async () => completeCatchUp([failure]));
     await vi.advanceTimersByTimeAsync(2100);
     expect(pushToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useRunFailureToasts View runs and old runs', () => {
+  beforeEach(() => { localStorage.clear(); vi.useFakeTimers({ shouldAdvanceTime: true }); vi.setSystemTime(new Date('2027-01-01T10:00:00Z')); });
+  afterEach(() => { toastCutoffLabels.clear(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it.each([
+    [['failed', 'failed'], 'failed'],
+    [['interrupted', 'interrupted'], 'interrupted'],
+    [['failed', 'interrupted'], 'all'],
+  ])('opens History for %j with status %s and the time of the batch', async (statuses, filter) => {
+    const pushToast = vi.fn();
+    const openHistoryWithStatus = vi.fn();
+    const props = { pushToast, openHistoryWithStatus, fetchFailedRuns: () => Promise.resolve([]) };
+    const { rerender } = render(<HookHarness runs={[]} {...props} />);
+    rerender(<HookHarness {...props} runs={statuses.map((status, i) => makeRun({ id: `r${i}`, status, ended_at: `2027-01-01T10:0${2 - i}:00Z` }))} />);
+    await vi.advanceTimersByTimeAsync(2100);
+    pushToast.mock.calls[0][0].action.onClick();
+    expect(openHistoryWithStatus).toHaveBeenCalledWith(filter, '2027-01-01T10:01:00.000Z');
+    expect(toastCutoffLabels.get('2027-01-01T10:01:00.000Z')).toMatch(/^Since \d\d:\d\d:00$/);
+  });
+
+  it('names the catch-up time limit after the last visit', async () => {
+    setStoredLastVisit(previousVisit - 3600000);
+    const pushToast = vi.fn();
+    const fetchFailedRuns = () => Promise.resolve(['a', 'b'].map((id) => makeRun({ id, status: 'failed', ended_at: '2027-01-01T09:30:00Z' })));
+    render(<HookHarness runs={[]} pushToast={pushToast} openHistoryWithStatus={vi.fn()} fetchFailedRuns={fetchFailedRuns} />);
+    await waitFor(() => expect(pushToast).toHaveBeenCalledTimes(1));
+    pushToast.mock.calls[0][0].action.onClick();
+    expect(toastCutoffLabels.get('2027-01-01T09:00:00.000Z')).toBe('Since last visit');
+  });
+
+  it('reports a long-running failure that is not among the newest runs, once', async () => {
+    const opened = Date.parse('2027-01-01T10:00:00Z');
+    setStoredLastVisit(opened - 1000);
+    const pushToast = vi.fn();
+    const old = makeRun({ id: 'old', status: 'failed', ended_at: '2027-01-01T10:00:03Z' });
+    const fetchFailedRuns = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline')).mockResolvedValue([old]);
+    const props = { pushToast, fetchFailedRuns, runs: [] };
+    const { rerender } = render(<HookHarness {...props} runsSnapshotAt={opened} />);
+    await act(async () => rerender(<HookHarness {...props} runsSnapshotAt={opened + 5000} />));
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(getStoredLastVisit()).toBe(opened);
+    await act(async () => rerender(<HookHarness {...props} runsSnapshotAt={opened + 10000} />));
+    await vi.advanceTimersByTimeAsync(2100);
+    await act(async () => rerender(<HookHarness {...props} runsSnapshotAt={opened + 15000} />));
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(pushToast).toHaveBeenCalledTimes(1);
+    expect(pushToast.mock.calls[0][0].id).toBe('run-failed-old');
+    expect(fetchFailedRuns.mock.calls[2][0]).toBe(opened);
   });
 });
 

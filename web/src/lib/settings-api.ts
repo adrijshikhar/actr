@@ -36,6 +36,8 @@ export interface RetentionLimits {
 export interface SavedLimits extends RetentionLimits {
   deleted_runs: number;
   restart_needed: boolean;
+  /** The limits are saved, but old runs or metrics could not be deleted. */
+  prune_failed?: boolean;
 }
 
 export type UpdatePolicy = 'ask' | 'idle' | 'nightly';

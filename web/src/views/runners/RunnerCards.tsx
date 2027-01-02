@@ -8,6 +8,7 @@ import type { RunnerInfo } from '@/lib/api';
 import { formatClockTime, type LogTimeMode } from '@/lib/format';
 import { calculateSlotSummary } from '@/lib/slots';
 import { EMPTY_RUNNER_FILTERS, fetchRunnerEvents } from './runnerEventsApi';
+import { useOptionalAppContext } from './useOptionalAppContext';
 
 function cardProps(runner: RunnerInfo, stopped: boolean): RunnerCardProps {
   const used = Math.max(0, runner.active_slots ?? 0);
@@ -34,11 +35,16 @@ interface RunnerCardsProps {
 }
 
 export function RunnerCards({ runners, loading, stopped, phone }: RunnerCardsProps) {
+  const context = useOptionalAppContext();
   const grid = 'grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-4';
   if (loading && runners.length === 0) {
     return <div className={grid}>{Array.from({ length: 4 }, (_, index) => <SkeletonCard key={index} className="min-h-[168px]" />)}</div>;
   }
   if (runners.length === 0) {
+    // Only an answer of the server can say that there are none.
+    if (context && context.status?.total_runners !== 0) {
+      return <Card className="label-14 shrink-0 text-center text-gray-900">--</Card>;
+    }
     return (
       <Card className="shrink-0 p-0 md:p-0">
         <EmptyState title="No runners configured"

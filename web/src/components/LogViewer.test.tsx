@@ -96,4 +96,48 @@ describe('log search scrolling', () => {
     rerender(<LogViewer logs={[...logs, 'new line', 'newer line']} />);
     expect(viewport.scrollTop).toBe(100_000);
   });
+
+  const search = (text: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Search logs' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search logs input' }), { target: { value: text } });
+  };
+
+  it('puts the cursor in the search field after the shortcut and after the search button', () => {
+    render(<LogViewer logs={['a line']} />);
+    const region = screen.getByRole('region', { name: 'Run log output' });
+    region.focus();
+    fireEvent.keyDown(region, { key: 'f', ctrlKey: true });
+    expect(screen.getByRole('textbox', { name: 'Search logs input' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search logs' }));
+    expect(screen.getByRole('textbox', { name: 'Search logs input' })).toHaveFocus();
+  });
+
+  it('shows the latest phone page again on resume', () => {
+    render(<LogViewer logs={Array.from({ length: 1200 }, (_, i) => `line ${i}`)} isPhone />);
+    const viewport = screen.getByRole('region', { name: 'Run log output' }).querySelector('.overflow-y-auto')!;
+    Object.defineProperties(viewport, { scrollHeight: { value: 100_000 }, clientHeight: { value: 500 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier lines' }));
+    viewport.scrollTop = 0;
+    fireEvent.scroll(viewport);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume autoscroll to bottom' }));
+    expect(screen.getByText('line 1199')).toBeInTheDocument();
+  });
+
+  it('moves the desktop view up with the selected match when the tail drops a line', () => {
+    const { rerender } = render(<LogViewer logs={['old line', 'needle', 'recent line']} />);
+    search('needle');
+    const viewport = screen.getByRole('region', { name: 'Run log output' }).querySelector('.overflow-y-auto')!;
+    viewport.scrollTop = 500;
+    rerender(<LogViewer logs={['needle', 'recent line', 'new line']} />);
+    expect(viewport.scrollTop).toBe(478);
+  });
+
+  it('keeps the phone page of the selected match when lines arrive', () => {
+    const lines = Array.from({ length: 1200 }, (_, i) => i === 700 ? 'needle' : `line ${i}`);
+    const { rerender } = render(<LogViewer logs={lines} isPhone />);
+    search('needle');
+    rerender(<LogViewer logs={[...lines, 'new line']} isPhone />);
+    expect(screen.getByText('needle')).toBeInTheDocument();
+  });
 });

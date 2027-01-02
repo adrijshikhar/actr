@@ -267,3 +267,33 @@ describe('SecretsView Delete dialog and AppShell integration', () => {
     expect(await screen.findByText('Secret API_KEY saved')).toBeInTheDocument();
   });
 });
+
+describe('SecretsView older answers', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('does not bring a deleted secret back from a late answer', async () => {
+    const user = userEvent.setup();
+    const old = [{ key: 'NPM_TOKEN', provider: 'keychain' }];
+    let finishSlow!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => { finishSlow = resolve; });
+    let lists = 0;
+    let deleted = false;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') { deleted = true; return jsonRes({ status: 'deleted', key: 'NPM_TOKEN' }); }
+      lists += 1;
+      if (lists === 2) return slow;
+      return jsonRes(deleted ? [] : old);
+    }));
+    const { rerender } = renderWithTooltip(<SecretsView />);
+    await screen.findByText('1 secret');
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    await user.click(screen.getByRole('button', { name: 'Delete NPM_TOKEN' }));
+    await user.click(screen.getByRole('button', { name: 'Delete secret' }));
+    await screen.findByText('0 secrets');
+
+    finishSlow(await jsonRes(old));
+    rerender(<TooltipProvider><SecretsView secrets={[...old]} /></TooltipProvider>);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByText('0 secrets')).toBeInTheDocument();
+  });
+});

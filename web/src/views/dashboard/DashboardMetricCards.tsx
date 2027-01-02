@@ -47,10 +47,11 @@ function icon(Icon: typeof Power) {
 function slotsBody(props: DashboardMetricGridProps): Partial<MetricCardProps> {
   const { status, slotSummary, runnerCount, daemonRunning, onOpenRunners } = props;
   if (!status) return { figure: '--' };
-  if (!slotSummary.hasRunners) return { figure: '--', caption: 'No runners' };
+  if (!runnerCount) return { figure: '--', caption: 'No runners' };
   const caption = `on ${runnerCount} ${runnerCount === 1 ? 'runner' : 'runners'}`;
   const footLink = { label: 'Runners', onClick: onOpenRunners };
   if (!daemonRunning) return { figure: '--', caption, footLeft: 'No jobs run', footLink };
+  if (!slotSummary.hasRunners) return { figure: '--', caption, footLink };
   return {
     figure: <RollingCount value={slotSummary.freeSlots} />,
     unit: 'free',

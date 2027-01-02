@@ -147,3 +147,16 @@ describe('new version toast', () => {
     expect(screen.queryByText('actr v0.6.0 is available')).not.toBeInTheDocument();
   });
 });
+
+describe('browser without storage', () => {
+  it('still shows the dashboard and the new version', async () => {
+    const denied = () => { throw new DOMException('denied', 'SecurityError'); };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(denied);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied);
+    fakeServer();
+    app();
+    await pass(0);
+    expect(screen.getByText('actr v0.6.0 is available')).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+});

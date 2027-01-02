@@ -12,16 +12,17 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 }
 
 /** Status comes preset when the Dashboard opens History. */
-function useStatusFilter(ctx: AppContextValue | null) {
+function useStatusFilter(ctx: AppContextValue | null, onPreset: () => void) {
   const pendingStatus = ctx?.historyInitialStatus;
   const pendingEndedSince = ctx?.historyInitialEndedSince ?? undefined;
   const openHistoryWithStatus = ctx?.openHistoryWithStatus;
   const [filter, setFilter] = React.useState({ status: pendingStatus || 'all', endedSince: pendingEndedSince });
   React.useEffect(() => {
     if (!pendingStatus) return;
+    onPreset();
     setFilter({ status: pendingStatus, endedSince: pendingEndedSince });
     openHistoryWithStatus?.(null);
-  }, [pendingStatus, pendingEndedSince, openHistoryWithStatus]);
+  }, [pendingStatus, pendingEndedSince, openHistoryWithStatus, onPreset]);
   return [filter, setFilter] as const;
 }
 
@@ -30,8 +31,13 @@ export function useHistoryFilters(ctx: AppContextValue | null) {
   const debounced = useDebouncedValue(search, 250);
   // Set by Clear filters, which must not wait for the debounce.
   const [immediate, setImmediate] = React.useState<string | null>(null);
-  const [{ status, endedSince }, setStatusFilter] = useStatusFilter(ctx);
   const [repo, setRepo] = React.useState('');
+  const clearSearchAndRepo = React.useCallback(() => {
+    setSearch('');
+    setImmediate('');
+    setRepo('');
+  }, []);
+  const [{ status, endedSince }, setStatusFilter] = useStatusFilter(ctx, clearSearchAndRepo);
   const q = immediate ?? debounced;
   React.useEffect(() => {
     if (immediate !== null && debounced === immediate) setImmediate(null);
@@ -47,10 +53,8 @@ export function useHistoryFilters(ctx: AppContextValue | null) {
     setRepo,
     clearEndedSince: () => setStatusFilter((prev) => ({ ...prev, endedSince: undefined })),
     clearAll: () => {
-      setSearch('');
-      setImmediate('');
+      clearSearchAndRepo();
       setStatusFilter({ status: 'all', endedSince: undefined });
-      setRepo('');
     },
   };
 }

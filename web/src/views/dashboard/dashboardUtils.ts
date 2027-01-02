@@ -35,8 +35,10 @@ export function deriveDashboardState(params: {
   runners: RunnerInfo[];
   serviceStatus: ServiceStatusResponse | null;
   totalRunsCount?: number;
+  /** false until the server has answered with the history. */
+  runsKnown?: boolean;
 }): DashboardDerivedState {
-  const { status, runs, runners, serviceStatus, totalRunsCount } = params;
+  const { status, runs, runners, serviceStatus, totalRunsCount, runsKnown = true } = params;
   const daemonRunning = resolveDaemonRunning(status, serviceStatus);
   const slotSummary = calculateSlotSummary(
     runners,
@@ -48,7 +50,7 @@ export function deriveDashboardState(params: {
   const activeJobsCount = daemonRunning ? Math.max(status?.active_jobs ?? 0, runningFromList) : 0;
   const resolvedTotal = totalRunsCount ?? runs.length;
   const hasRunners = runnerCount > 0;
-  const isFirstStart = Boolean(status) && !hasRunners && runs.length === 0 && resolvedTotal === 0;
+  const isFirstStart = runsKnown && Boolean(status) && !hasRunners && runs.length === 0 && resolvedTotal === 0;
 
   return {
     daemonRunning,
@@ -72,14 +74,15 @@ export interface DashboardCounts {
 export function deriveCounts(
   derived: DashboardDerivedState,
   failed: number | undefined,
-  hasData: boolean
+  hasData: boolean,
+  runsKnown = true
 ): DashboardCounts {
   if (!hasData) return { active: null, failed: null, runners: null, total: null };
   return {
     active: derived.daemonRunning ? derived.activeJobsCount : null,
     failed: failed ?? null,
     runners: derived.runnerCount,
-    total: derived.totalRunsCount,
+    total: runsKnown ? derived.totalRunsCount : null,
   };
 }
 

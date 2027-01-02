@@ -3,6 +3,7 @@ import { EMPTY_RUNNER_FILTERS, fetchRunnerEvents, openRunnerEventStream, type Ru
 import { RUNNER_SOURCE } from './runnerSource';
 import { captureLogAnchor, mergeLogRows, restoreLogAnchor, shouldLoadLogPage } from './logBuffer';
 import { initialLog, LogSession } from './logSession';
+import { RUNNER_TEXTS } from './useRunnerLogPanel';
 import { visibleLogWindow } from './useLogViewport';
 
 vi.mock('./runnerEventsApi', async (load) => ({
@@ -143,5 +144,38 @@ describe('runner log buffer', () => {
     session.setVisible(false);
     expect(close).toHaveBeenCalledOnce();
     expect(state().connected).toBe(false);
+  });
+});
+
+describe('runner log after a failed filter request', () => {
+  it('drops the lines of the old filter, and keeps them when the same filter fails', async () => {
+    const { session, state } = makeSession();
+    resolvePage(entries(1, 3));
+    await session.start();
+    const again = (filters: typeof EMPTY_RUNNER_FILTERS) => {
+      let next = state();
+      fetchPage.mockRejectedValueOnce(new Error('offline'));
+      return new LogSession(RUNNER_SOURCE, filters, next, (value) => { next = value; }).start().then(() => next);
+    };
+    expect((await again(EMPTY_RUNNER_FILTERS)).entries).toHaveLength(3);
+    expect(await again({ ...EMPTY_RUNNER_FILTERS, level: 'error' })).toMatchObject({ entries: [], failed: true, hasOlder: false });
+  });
+
+  it('shows a repeated warning that arrives after a newer entry', async () => {
+    const { session, state } = makeSession();
+    resolvePage(entries(1, 9), 9);
+    session.setVisible(true);
+    await session.start();
+    const handlers = openStream.mock.calls[0][2];
+    handlers.open();
+    handlers.event(entry(11), 11);
+    handlers.event(entry(10, 2), 12);
+    expect(state().entries.map(({ id }) => id).slice(-3)).toEqual([9, 10, 11]);
+  });
+});
+
+describe('runner log end notice', () => {
+  it('names both limits', () => {
+    expect(RUNNER_TEXTS.endNotice).toBe('The runner log keeps up to 50,000 entries for up to 30 days.');
   });
 });

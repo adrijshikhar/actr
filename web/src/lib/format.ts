@@ -60,7 +60,8 @@ export function formatRunDuration(
   if (normalized === 'running' || normalized === 'in_progress') {
     if (!run.started_at) return '--';
     const started = Date.parse(run.started_at);
-    if (!Number.isFinite(started)) return '--';
+    // The server sends the year 1 for a time it does not have.
+    if (!(started > 0)) return '--';
     const elapsed = Math.max(0, Math.floor((nowMs - started) / 1000));
     return formatDuration(elapsed, { allowZero: true });
   }
@@ -97,7 +98,7 @@ export function formatRelativeTime(
 ): string {
   if (!dateStr) return '--';
   const parsed = Date.parse(dateStr);
-  if (!Number.isFinite(parsed)) return '--';
+  if (!(parsed > 0)) return '--';
   const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
   if (diffSec < 60) return `${diffSec}s ago`;
   const diffMin = Math.floor(diffSec / 60);

@@ -28,6 +28,15 @@ const isStatus = (value: UpdateStatus | null): value is UpdateStatus =>
 
 type Push = (toast: ToastItemInput) => void;
 
+// A browser that denies storage throws on every use of it.
+function stored<T>(use: () => T): T | null {
+  try {
+    return use();
+  } catch {
+    return null;
+  }
+}
+
 /** Reads the status and reloads the page once when the program behind it changed. */
 function useUpdateStatus() {
   const [update, setUpdate] = React.useState<UpdateStatus | null>(null);
@@ -43,7 +52,7 @@ function useUpdateStatus() {
     if (reloading.current) return;
     if (version.current && next.current && next.current !== version.current) {
       reloading.current = true;
-      sessionStorage.setItem(UPDATED_KEY, next.current);
+      stored(() => sessionStorage.setItem(UPDATED_KEY, next.current));
       window.location.reload();
       return;
     }
@@ -118,16 +127,16 @@ function useAway(isRunning: boolean, failed: boolean, answers: number, pushToast
 
 function useUpdateToasts(update: UpdateStatus | null, pushToast: Push, openUpdates: () => void) {
   React.useEffect(() => {
-    const version = sessionStorage.getItem(UPDATED_KEY);
+    const version = stored(() => sessionStorage.getItem(UPDATED_KEY));
     if (!version) return;
-    sessionStorage.removeItem(UPDATED_KEY);
+    stored(() => sessionStorage.removeItem(UPDATED_KEY));
     pushToast({ id: 'updated', kind: 'success', title: `actr was updated to v${version}` });
   }, [pushToast]);
 
   const news = update?.available && update.state === 'idle' && update.policy === 'ask' ? update.latest : '';
   React.useEffect(() => {
-    if (!news || localStorage.getItem(SEEN_KEY) === news) return;
-    localStorage.setItem(SEEN_KEY, news);
+    if (!news || stored(() => localStorage.getItem(SEEN_KEY)) === news) return;
+    stored(() => localStorage.setItem(SEEN_KEY, news));
     pushToast({
       id: `update-${news}`, kind: 'info', title: `actr v${news} is available`,
       action: { label: 'See update', arrow: true, onClick: openUpdates },
@@ -137,16 +146,21 @@ function useUpdateToasts(update: UpdateStatus | null, pushToast: Push, openUpdat
 
 type Status = ReturnType<typeof useUpdateStatus>;
 
-function useUpdateActions({ load, replace, setUpdate }: Status, pushToast: Push) {
-  return React.useMemo(() => {
+function useUpdateActions({ update, load, replace, setUpdate }: Status, pushToast: Push) {
+  // Settings shows no toast, so the section shows this one itself.
+  const [updateError, setUpdateError] = React.useState('');
+  React.useEffect(() => { setUpdateError(''); }, [update?.state]);
+  const actions = React.useMemo(() => {
     const report = (title: string, error: unknown) => pushToast({
       id: `update-error-${Date.now()}`, kind: 'error', title,
       description: error instanceof Error ? error.message : undefined,
     });
     const act = async (request: () => Promise<UpdateStatus>, title: string) => {
+      setUpdateError('');
       try {
         replace(await request());
       } catch (error) {
+        setUpdateError(error instanceof Error ? `${title}. ${error.message}` : title);
         report(title, error);
         void load();
       }
@@ -156,6 +170,7 @@ function useUpdateActions({ load, replace, setUpdate }: Status, pushToast: Push)
       checkUpdate: async () => {
         try {
           replace(await checkForUpdate());
+          setUpdateError('');
           return true;
         } catch {
           return false;
@@ -178,6 +193,7 @@ function useUpdateActions({ load, replace, setUpdate }: Status, pushToast: Push)
       },
     };
   }, [load, replace, setUpdate, pushToast]);
+  return { ...actions, updateError };
 }
 
 export function useUpdate(pushToast: Push, openSettings: (section: 'updates') => void) {

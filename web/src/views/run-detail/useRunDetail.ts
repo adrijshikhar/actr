@@ -23,7 +23,9 @@ function isTerminalStatus(status?: string): boolean {
 }
 
 function applyStepEvent(prev: StepMetadata[], incoming: StepMetadata): StepMetadata[] {
-  const idx = prev.findIndex((s) => s.id === incoming.id || s.name === incoming.name);
+  let idx = prev.findIndex((s) => Boolean(s.id) && s.id === incoming.id);
+  // Two steps can share a name: it counts only when one side has no id.
+  if (idx < 0) idx = prev.findIndex((s) => (!s.id || !incoming.id) && s.name === incoming.name);
   if (idx >= 0) {
     const updated = [...prev];
     updated[idx] = { ...updated[idx], ...incoming };
@@ -58,7 +60,7 @@ function useLiveStreamEffect(
   runId: string | null,
   runStatus: string | undefined,
   appendLog: (line: string, stepId?: string) => void,
-  reloadLogs: () => Promise<void>,
+  checkLogs: () => Promise<void>,
   setRun: React.Dispatch<React.SetStateAction<RunRecord | null>>,
   setSteps: React.Dispatch<React.SetStateAction<StepMetadata[]>>,
   setMetrics: React.Dispatch<React.SetStateAction<TelemetrySample[]>>,
@@ -70,7 +72,6 @@ function useLiveStreamEffect(
     const controller = new AbortController();
     const { signal } = controller;
     let needsRecovery = false;
-    let usePersistedLogs = false;
     let refreshingLogs = false;
     let statusVersion = 0;
     let stepsVersion = 0;
@@ -93,14 +94,14 @@ function useLiveStreamEffect(
     function refreshLogs() {
       if (refreshingLogs) return;
       refreshingLogs = true;
-      void reloadLogs().finally(() => { refreshingLogs = false; });
+      void checkLogs().finally(() => { refreshingLogs = false; });
     }
 
     const unsub = subscribeLogs(runId, (evt: SSELogEvent) => {
       if (signal.aborted) return;
       const text = evt.log_line ?? evt.line;
       if (text !== undefined) {
-        if (!usePersistedLogs) appendLog(text, evt.step_id);
+        appendLog(text, evt.step_id);
         if (evt.step_id && !evt.step) {
           stepsVersion++;
           setSteps((prev) => markStepRunning(prev, evt.step_id!));
@@ -129,14 +130,13 @@ function useLiveStreamEffect(
       onError: () => {
         if (signal.aborted) return;
         needsRecovery = true;
-        // The snapshot and stream have no shared cursor for deduplicating recovered lines.
-        usePersistedLogs = true;
         setStreamOpen(null);
       },
     });
 
     const interval = setInterval(() => {
-      if (usePersistedLogs && !needsRecovery) refreshLogs();
+      // The stream drops lines under load without an error: the stored log is the truth.
+      refreshLogs();
       if (!pollingRun) {
         pollingRun = true;
         void refreshRun().finally(() => { pollingRun = false; });
@@ -154,7 +154,7 @@ function useLiveStreamEffect(
       unsub();
       clearInterval(interval);
     };
-  }, [runId, live, appendLog, reloadLogs, setRun, setSteps, setMetrics, setStreamOpen]);
+  }, [runId, live, appendLog, checkLogs, setRun, setSteps, setMetrics, setStreamOpen]);
 }
 
 function useTerminalRefresh(
@@ -212,10 +212,10 @@ export function useRunDetail(runId: string | null) {
   const runLogs = useLogTail(runId, undefined, false, setError);
   const stepLogs = useLogTail(runId, currentRun ? selectedStepId : null, isTerminalStatus(runStatus), setError);
 
-  const selectedStepRef = useRef({ id: selectedStepId, refresh: stepLogs.refresh });
+  const selectedStepRef = useRef({ id: selectedStepId, check: stepLogs.check });
   useEffect(() => {
-    selectedStepRef.current = { id: selectedStepId, refresh: stepLogs.refresh };
-  }, [selectedStepId, stepLogs.refresh]);
+    selectedStepRef.current = { id: selectedStepId, check: stepLogs.check };
+  }, [selectedStepId, stepLogs.check]);
 
   const selectStep = useCallback((stepId: string | null) => {
     userSelectedStepRef.current = true;
@@ -233,15 +233,15 @@ export function useRunDetail(runId: string | null) {
     return () => { ++loadSeqRef.current; };
   }, [runId]);
 
-  const { append: appendRunLog, refresh: refreshRunLogs } = runLogs;
+  const { append: appendRunLog, refresh: refreshRunLogs, check: checkRunLogs } = runLogs;
   const { append: appendStepLog } = stepLogs;
   const appendLog = useCallback((line: string, stepId?: string) => {
     appendRunLog(line);
     if (stepId && stepId === selectedStepRef.current.id) appendStepLog(line);
   }, [appendRunLog, appendStepLog]);
-  const reloadLogs = useCallback(async () => {
-    await Promise.all([refreshRunLogs(true), selectedStepRef.current.refresh(true)]);
-  }, [refreshRunLogs]);
+  const checkLogs = useCallback(async () => {
+    await Promise.all([checkRunLogs(), selectedStepRef.current.check()]);
+  }, [checkRunLogs]);
 
   const loadRunData = useCallback(async () => {
     if (!runId) return;
@@ -269,7 +269,7 @@ export function useRunDetail(runId: string | null) {
   useEffect(() => { void loadRunData(); }, [loadRunData]);
   useOpenOnFailedStep(runStatus, steps, userSelectedStepRef, setSelectedStepId);
   useTerminalRefresh(runId, runStatus, loadRunData);
-  useLiveStreamEffect(runId, runStatus, appendLog, reloadLogs, setRun, setSteps, setMetrics, setStreamOpen);
+  useLiveStreamEffect(runId, runStatus, appendLog, checkLogs, setRun, setSteps, setMetrics, setStreamOpen);
 
   const logLines = runLogs.current?.lines ?? [];
   return {

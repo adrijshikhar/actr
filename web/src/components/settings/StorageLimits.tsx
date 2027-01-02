@@ -41,10 +41,12 @@ function Footer({ limits, isPhone }: { limits: Limits; isPhone: boolean }) {
     line.current?.focus();
     await limits.save();
   };
+  // What a save answered goes before the warning, which stays true after a failed save.
+  const warning = limits.result ? '' : limits.warning;
   return (
     <div className={cn('flex min-h-12 gap-3 py-2', isPhone ? 'flex-col' : 'items-center')}>
-      <p ref={line} role="status" tabIndex={-1} className={cn('copy-13 min-w-0 flex-1', limits.warning ? 'text-amber-900' : 'text-gray-900')}>
-        {limits.saving ? <span className="sr-only">Saving…</span> : limits.warning || limits.result}
+      <p ref={line} role="status" tabIndex={-1} className={cn('copy-13 min-w-0 flex-1', warning ? 'text-amber-900' : 'text-gray-900')}>
+        {limits.saving ? <span className="sr-only">Saving…</span> : warning || limits.result}
       </p>
       <Button
         size={isPhone ? 'large' : 'small'}

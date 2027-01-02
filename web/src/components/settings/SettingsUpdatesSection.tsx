@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/controls';
+import { Note } from '@/components/ui/note';
 import type { AppContextValue } from '@/context/AppContext';
 import type { UpdateStatus } from '@/lib/settings-api';
 import { Group, Row } from './SettingsRows';
@@ -67,6 +68,7 @@ export function SettingsUpdatesSection({ isPhone }: { isPhone: boolean }) {
   if (!app) return null;
   return (
     <div {...focus} className="flex flex-col gap-8">
+      {app.updateError && <Note tone="red" filled>{app.updateError}</Note>}
       {update
         ? <Content app={app} update={update} isPhone={isPhone} />
         : <NotLoaded failed={app.updateFailed} isPhone={isPhone} onRetry={() => void app.reloadUpdate()} />}

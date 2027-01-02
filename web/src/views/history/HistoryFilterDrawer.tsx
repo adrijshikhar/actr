@@ -10,6 +10,7 @@ export const STATUS_OPTIONS = [
   { value: 'running', label: 'Running' },
   { value: 'success', label: 'Succeeded' },
   { value: 'failed', label: 'Failed' },
+  { value: 'cancelled', label: 'Cancelled' },
   { value: 'interrupted', label: 'Interrupted' },
 ];
 

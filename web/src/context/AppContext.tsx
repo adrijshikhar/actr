@@ -8,6 +8,7 @@ import {
   type StatusResponse,
 } from '@/lib/api';
 import { getDaemonFailure, runDaemonAction, type DaemonAction, type DaemonActionOptions, type DaemonFailure } from '@/lib/daemon';
+import { isRunningStatus } from '@/lib/status';
 import { getStoredLogTimes, setStoredLogTimes, type LogTimeMode } from '@/lib/format';
 import {
   applyTheme,
@@ -76,6 +77,7 @@ export interface AppContextValue {
   update: UpdateStatus | null;
   updateFailed: boolean;
   updateAway: UpdateAway;
+  updateError: string;
   reloadUpdate: () => Promise<void>;
   checkUpdate: () => Promise<boolean>;
   installUpdate: (when: 'now' | 'idle') => Promise<void>;
@@ -113,7 +115,8 @@ function useServiceActions(
   pollGlobal: () => Promise<boolean>,
   setServiceStatus: (s: ServiceStatusResponse | null) => void,
   pushToast: (t: ToastItemInput) => void,
-  openDaemonLog: () => void
+  openDaemonLog: () => void,
+  askAgain: (action: DaemonAction) => boolean
 ) {
   const [serviceActionPending, setPending] = React.useState(false);
   const busy = React.useRef(false);
@@ -133,7 +136,7 @@ function useServiceActions(
       const unauthorized = isUnauthorizedError(error);
       const failure = unauthorized ? { title: 'Access token needed' } : describeFailure(error);
       if (!options?.showFailureInline?.()) {
-        const retry = { label: 'Try again', onClick: () => void performAction(action) };
+        const retry = { label: 'Try again', onClick: () => { if (!askAgain(action)) void performAction(action); } };
         pushToast({
           id: `daemon-${action}-error-${Date.now()}`, kind: 'error', ...failure,
           ...(failure.title === STOPPED_AFTER_START
@@ -146,7 +149,7 @@ function useServiceActions(
       busy.current = false;
       setPending(false);
     }
-  }, [pollGlobal, pushToast, setServiceStatus, openDaemonLog]);
+  }, [pollGlobal, pushToast, setServiceStatus, openDaemonLog, askAgain]);
 
   return {
     serviceActionPending,
@@ -228,7 +231,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const { visibleToasts, pushToast, dismissToast } = useToastController(anyDialogOpen, isPhone);
   const { pushDataToast, ...updates } = useUpdate(pushToast, nav.openSettings);
   const data = useDashboardData(pushDataToast);
-  const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast, nav.openDaemonLog);
+  // A retry comes later, so it counts the jobs of that moment and confirms like the first click.
+  const activeJobs = React.useRef(0);
+  activeJobs.current = Math.max(data.status?.active_jobs ?? 0, data.runs.filter((r) => isRunningStatus(r.status)).length);
+  const { setStopModalOpen, openSettings } = nav;
+  const askAgain = React.useCallback((action: DaemonAction) => {
+    if (action === 'start' || activeJobs.current === 0) return false;
+    if (action === 'stop') setStopModalOpen(true);
+    else openSettings('daemon'); // the restart confirmation lives there
+    return true;
+  }, [setStopModalOpen, openSettings]);
+  const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast, nav.openDaemonLog, askAgain);
   const prefs = useThemeState();
 
   const { refreshRunners, refreshRuns, refreshSecrets, pollGlobal } = data;

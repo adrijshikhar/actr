@@ -28,6 +28,7 @@ describe('UI display components', () => {
     render(<AccessTokenBanner origin="https://runner.example.com:18490" />);
     expect(screen.getByText('https://runner.example.com:18490/?token=YOUR_TOKEN')).toBeInTheDocument();
     expect(screen.queryByText(/127\.0\.0\.1/)).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('auth_token');
   });
 
   it('Pager formats ranges and invokes page callbacks', async () => {

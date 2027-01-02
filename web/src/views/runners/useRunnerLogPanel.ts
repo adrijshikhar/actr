@@ -13,7 +13,7 @@ export const RUNNER_TEXTS: LogTexts = {
   many: 'entries',
   emptyTitle: 'No entries yet',
   emptyText: 'Entries appear when a runner connects or runs a job.',
-  endNotice: 'Older entries were removed after 30 days.',
+  endNotice: 'The runner log keeps up to 50,000 entries for up to 30 days.',
 };
 
 export interface RunnerLogProps {

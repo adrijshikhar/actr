@@ -337,3 +337,36 @@ describe('DashboardView phone', () => {
     expect(screen.queryByText('Slots')).not.toBeInTheDocument();
   });
 });
+
+describe('DashboardView after failed requests', () => {
+  it('does not say No runners when only the runner details are missing', () => {
+    render(<DashboardView status={BASE_STATUS} runs={[makeRun('a')]} runners={[]} onSelectRun={vi.fn()} />);
+    expect(card('Slots')).not.toHaveTextContent('No runners');
+    expect(card('Slots')).toHaveTextContent('on 2 runners');
+  });
+
+  it.each([false, true])('shows no first-start text before a history answer (phone %s)', (isPhone) => {
+    app.ctx = { isPhone, runsSnapshotReady: false, refreshRuns: vi.fn() };
+    render(
+      <DashboardView
+        status={{ ...BASE_STATUS, total_runners: 0, active_jobs: 0 }}
+        runs={[]} runners={[]} totalRunsCount={0} onSelectRun={vi.fn()}
+      />
+    );
+    expect(screen.queryByText('Connect a repository')).not.toBeInTheDocument();
+    expect(screen.queryByText('actr register')).not.toBeInTheDocument();
+    expect(screen.queryByText('No runs yet')).not.toBeInTheDocument();
+    expect(screen.getByText('Recent runs')).toBeInTheDocument();
+  });
+
+  it('gives each memory number its unit on the phone when the units differ', () => {
+    app.ctx = { isPhone: true, refreshRuns: vi.fn() };
+    render(
+      <DashboardView
+        status={{ ...BASE_STATUS, host_mem_used: 512 * 1024 ** 2, host_mem_total: 8 * 1024 ** 3 }}
+        runs={[makeRun('a')]} runners={BASE_RUNNERS} onSelectRun={vi.fn()}
+      />
+    );
+    expect(screen.getByText('512 MB of 8 GB')).toBeInTheDocument();
+  });
+});

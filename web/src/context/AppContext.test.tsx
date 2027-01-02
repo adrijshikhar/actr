@@ -183,3 +183,48 @@ it('reports a pending Stop failure if its confirmation dialog closes', async () 
     vi.unstubAllGlobals();
   }
 });
+
+function StopProbe() {
+  const { handleStopDaemon, handleRestartDaemon, status } = useAppContext();
+  return (
+    <div>
+      <span>Jobs: {status?.active_jobs ?? 'none'}</span>
+      <button type="button" onClick={() => void handleStopDaemon()}>Trigger stop</button>
+      <button type="button" onClick={() => void handleRestartDaemon()}>Trigger restart</button>
+    </div>
+  );
+}
+
+describe('daemon retry with running jobs', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([
+    ['stop', 'dialog'],
+    ['restart', 'settings'],
+  ])('asks again before it retries a %s', async (action) => {
+    const user = userEvent.setup();
+    let jobs = 0;
+    let stops = 0;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
+      if (url === '/api/service/stop') { stops += 1; jobs = 2; return jsonRes({ error: 'boom' }, 500); }
+      if (url === '/api/service') return jsonRes({ status: 'running' });
+      if (url.startsWith('/api/status')) {
+        return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: jobs, total_runners: 1, host_cpu: 5, host_mem_used: 1, host_mem_total: 10, uptime_seconds: 10 });
+      }
+      return url.startsWith('/api/runs') ? jsonRes({ runs: [], total: 0, limit: 25, offset: 0 }) : jsonRes([]);
+    }));
+    render(
+      <AppProvider>
+        <AppShell slots={{ renderStopDialog: () => <StopDaemonDialog />, renderSettingsDialog: () => <SettingsDialog /> }}>
+          <StopProbe />
+        </AppShell>
+      </AppProvider>
+    );
+    await screen.findByText('Jobs: 0');
+    await user.click(screen.getByRole('button', { name: `Trigger ${action}` }));
+    await screen.findByText('Jobs: 2');
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(stops).toBe(1);
+  });
+});

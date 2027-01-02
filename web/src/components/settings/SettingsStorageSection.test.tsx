@@ -267,4 +267,23 @@ describe('keep at most', () => {
     expect(field('Runs').value).toBe('200');
     expect(button('Save changes')).toBeEnabled();
   });
+
+  it('shows a failed save while the warning about deleted runs is still true', async () => {
+    vi.mocked(api.saveLimits).mockRejectedValue(new ApiError(500, 'internal error'));
+    await open();
+    type('Runs', '50');
+    await tick(300);
+    await click(button('Save changes'));
+    expect(screen.getByText(/^Limits not saved\./)).toBeInTheDocument();
+  });
+
+  it('says that the limits are saved when old runs could not be deleted', async () => {
+    vi.mocked(api.saveLimits).mockResolvedValue({ ...LIMITS, max_runs: 50, deleted_runs: 0, restart_needed: false, prune_failed: true });
+    await open();
+    type('Runs', '50');
+    await click(button('Save changes'));
+    expect(ctx.pushToast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error', title: 'Limits saved' }));
+    expect(screen.getByText('Limits saved. Old runs could not be deleted.')).toBeInTheDocument();
+    expect(button('Save changes')).toBeDisabled();
+  });
 });

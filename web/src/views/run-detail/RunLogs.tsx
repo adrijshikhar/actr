@@ -1,7 +1,8 @@
 import { LogViewer } from '@/components/LogViewer';
 import type { LogTimeMode } from '@/lib/format';
+import { normalizeStatus } from '@/lib/status';
 import { TruncatedLogsNote } from './TruncatedLogsNote';
-import { stepName } from './runText';
+import { stepName, stepStatus } from './runText';
 import { DEFAULT_LOG_LIMIT, type useRunDetail } from './useRunDetail';
 
 export interface RunLogsProps {
@@ -27,6 +28,8 @@ function truncation(detail: RunLogsProps['detail']) {
 export function RunLogs({ detail, isPhone, isRunning, logTimes, onReload }: RunLogsProps) {
   const cut = truncation(detail);
   const index = detail.steps.findIndex((step) => step.id === detail.selectedStepId);
+  const step = detail.steps[index];
+  const stepWaits = !step || ['running', 'waiting'].includes(normalizeStatus(stepStatus(step)));
   return (
     <>
       {cut && (
@@ -37,9 +40,9 @@ export function RunLogs({ detail, isPhone, isRunning, logTimes, onReload }: RunL
       <LogViewer
         logs={detail.displayedLogs}
         title={index < 0 ? undefined : stepName(detail.steps[index], index)}
-        isLoading={detail.loading}
+        isLoading={detail.selectedStepId ? !detail.stepLogs.current : detail.loading}
         isStreaming={detail.isStreamOpen}
-        isWaiting={isRunning}
+        isWaiting={isRunning && stepWaits}
         logTimes={logTimes}
         isPhone={isPhone}
         onReload={onReload}
