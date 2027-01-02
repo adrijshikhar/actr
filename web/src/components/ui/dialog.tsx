@@ -1,5 +1,6 @@
 import * as React from 'react';
 import * as DialogPrimitive from '@animate-ui/react/primitives/radix-ui/dialog';
+import { motionTokens } from '@animate-ui/react/utils/motion';
 import { useIsPresent } from 'motion/react';
 import { cn } from '@/lib/utils';
 
@@ -14,6 +15,8 @@ const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
+    // The panel leaves with this; the library's own backdrop would stay longer.
+    exitTransition={motionTokens.transition.dismiss}
     className={cn(
       'fixed inset-0 z-50 bg-backdrop',
       className

@@ -27,6 +27,8 @@ describe('log rows fade in once', () => {
     const { rerender } = render(<FlowRows state={makeState([{ id: 1 }], [1])} renderRow={renderRow} />);
     const first = screen.getByTestId('row-1');
     expect(first).toHaveClass('row-new');
+    // The fade is CSS: no animated component, which would be drawn again with every later line.
+    expect(first).not.toHaveAttribute('style');
 
     rerender(<FlowRows state={makeState([{ id: 1 }, { id: 2 }], [2])} renderRow={renderRow} />);
     expect(screen.getByTestId('row-1')).toBe(first);
