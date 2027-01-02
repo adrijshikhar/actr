@@ -387,3 +387,93 @@ func TestLastUsedWrittenEveryFiveMinutes(t *testing.T) {
 	assert.True(t, ok)
 	assert.True(t, live(s, l))
 }
+
+func TestSettingKeyLastUsed(t *testing.T) {
+	dir := t.TempDir()
+	// A file from before this field loads as it is.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0o600))
+	s := Open(dir, "secret-setting")
+	now := clock(s)
+	start := *now
+	lastUsed := func() time.Time {
+		keys, err := Open(dir, "secret-setting").Keys()
+		require.NoError(t, err)
+		return keys[0].LastUsed
+	}
+	assert.True(t, lastUsed().IsZero())
+	s.CheckKey("secret-setting")
+	assert.True(t, lastUsed().Equal(start))
+	*now = start.Add(5*time.Minute - time.Second)
+	s.CheckKey("secret-setting")
+	assert.True(t, lastUsed().Equal(start))
+	*now = start.Add(5 * time.Minute)
+	l := logIn(t, s, "secret-setting")
+	assert.True(t, lastUsed().Equal(*now))
+	*now = start.Add(10 * time.Minute)
+	assert.True(t, live(s, l))
+	assert.True(t, lastUsed().Equal(*now))
+	assert.NotContains(t, readAuth(t, dir), "secret-setting")
+
+	other, err := Open(dir, "new-setting").Keys()
+	require.NoError(t, err)
+	assert.True(t, other[0].LastUsed.IsZero(), "another token was never used")
+}
+
+func TestFirstKeyWhenAllKeysExpired(t *testing.T) {
+	s := Open(t.TempDir(), "")
+	now := clock(s)
+	old := logIn(t, s, newKey(t, s, "main", Admin, time.Hour))
+	newKey(t, s, "other", Observer, time.Hour)
+	*now = now.Add(time.Hour)
+
+	key, err := s.CreateFirstKey()
+	require.NoError(t, err)
+	access, ok := s.CheckKey(key)
+	require.True(t, ok)
+	assert.Equal(t, Access{KeyName: "main", Role: Admin}, access)
+	assert.False(t, live(s, old))
+	keys, err := s.Keys()
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	assert.Equal(t, []string{"main", "other"}, []string{keys[0].Name, keys[1].Name})
+}
+
+func TestRotateReportsTheStoredKey(t *testing.T) {
+	s := Open(t.TempDir(), "")
+	newKey(t, s, "a", Observer, 0)
+	_, rotated, err := s.Rotate("a")
+	require.NoError(t, err)
+	assert.Equal(t, Observer, rotated.Role)
+	assert.Equal(t, "a", rotated.Name)
+}
+
+func TestRevokeKeepingOne(t *testing.T) {
+	s := Open(t.TempDir(), "")
+	now := clock(s)
+	newKey(t, s, "old", Admin, time.Hour)
+	newKey(t, s, "a", Admin, 0)
+	newKey(t, s, "b", Admin, 0)
+	*now = now.Add(time.Hour)
+
+	require.NoError(t, s.RevokeKeyKeepingOne("a", true))
+	require.ErrorIs(t, s.RevokeKeyKeepingOne("b", true), ErrLastKey)
+	require.NoError(t, s.RevokeKeyKeepingOne("old", true), "an expired key is never the last one")
+	require.ErrorIs(t, s.RevokeKeyKeepingOne("none", true), ErrNoSuchKey)
+
+	withSetting := Open(t.TempDir(), "set")
+	newKey(t, withSetting, "a", Admin, 0)
+	require.ErrorIs(t, withSetting.RevokeKeyKeepingOne("a", false), ErrLastKey)
+	require.NoError(t, withSetting.RevokeKeyKeepingOne("a", true))
+}
+
+func TestLinkedFileIsLockedWhereItIs(t *testing.T) {
+	shared, dir := t.TempDir(), t.TempDir()
+	target := filepath.Join(shared, "auth.json")
+	require.NoError(t, os.WriteFile(target, []byte("{}"), 0o600))
+	if err := os.Symlink(target, filepath.Join(dir, "auth.json")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	newKey(t, Open(dir, ""), "a", Admin, 0)
+	assert.FileExists(t, filepath.Join(shared, "auth.lock"))
+	assert.NoFileExists(t, filepath.Join(dir, "auth.lock"))
+}

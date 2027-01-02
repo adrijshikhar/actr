@@ -68,8 +68,7 @@ func newKeysCreateCmd(open keyStoreOpener) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printKey(cmd.OutOrStdout(), fmt.Sprintf("Access key %q, %s", args[0], parsed), key)
-			return nil
+			return printKey(cmd.OutOrStdout(), fmt.Sprintf("Access key %q, %s", args[0], parsed), key)
 		},
 	}
 	cmd.Flags().StringVar(&role, "role", string(webauth.Observer), "observer (may only look) or admin")
@@ -163,11 +162,13 @@ func newKeysRotateCmd(open keyStoreOpener) *cobra.Command {
 			if err != nil || !ok {
 				return err
 			}
-			key, err := store.RotateKey(target.Name)
+			key, rotated, err := store.Rotate(target.Name)
 			if err != nil {
 				return err
 			}
-			printKey(cmd.OutOrStdout(), fmt.Sprintf("Access key %q, %s", target.Name, target.Role), key)
+			if err := printKey(cmd.OutOrStdout(), fmt.Sprintf("Access key %q, %s", rotated.Name, rotated.Role), key); err != nil {
+				return fmt.Errorf("the old key no longer works, run this command again to get a new one: %w", err)
+			}
 			return nil
 		},
 	}
@@ -186,16 +187,37 @@ func newKeysRevokeCmd(open keyStoreOpener) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			usable := func(k webauth.Key) bool { return k.Expires.IsZero() || k.Expires.After(time.Now()) }
-			question := fmt.Sprintf("Revoke access key %q?", target.Name)
-			if usable(target) && !slices.ContainsFunc(keys, func(k webauth.Key) bool { return k.Name != target.Name && usable(k) }) {
-				question = fmt.Sprintf("%q is the last key that can log in. Revoke it?", target.Name)
+			dir, err := cmd.Flags().GetString("config-dir")
+			if err != nil {
+				return err
 			}
+			shellOnly, err := shellTokenOnly(resolveConfigDir(dir, cmd.Flags().Changed("config-dir")))
+			if err != nil {
+				return err
+			}
+			usable := func(k webauth.Key) bool { return k.Usable(time.Now()) && (!k.Setting || !shellOnly) }
+			lastQuestion := fmt.Sprintf("%q is the last key that can log in. Revoke it?", target.Name)
+			question := fmt.Sprintf("Revoke access key %q?", target.Name)
+			last := usable(target) && !slices.ContainsFunc(keys, func(k webauth.Key) bool { return k.Name != target.Name && usable(k) })
+			if last {
+				question = lastQuestion
+			}
+			// One reader for both questions, so the first does not swallow the second answer.
+			cmd.SetIn(bufio.NewReader(cmd.InOrStdin()))
 			ok, err := confirmKeyChange(cmd, yes, question)
 			if err != nil || !ok {
 				return err
 			}
-			if err := store.RevokeKey(target.Name); err != nil {
+			if yes || last {
+				err = store.RevokeKey(target.Name)
+			} else if err = store.RevokeKeyKeepingOne(target.Name, !shellOnly); errors.Is(err, webauth.ErrLastKey) {
+				// Another command removed the other keys while the question waited.
+				if ok, err = confirmKeyChange(cmd, false, lastQuestion); err != nil || !ok {
+					return err
+				}
+				err = store.RevokeKey(target.Name)
+			}
+			if err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Access key %q revoked.\n", target.Name)
