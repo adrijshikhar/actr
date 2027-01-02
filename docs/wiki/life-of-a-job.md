@@ -17,6 +17,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
   - A new job starts only when both limits have room. Lowering a limit does not stop running jobs.
 - `actr register` in multi-repo mode writes global 2 when it creates the file, and repository 1 (`cmd/actr/register.go`).
 - The global value can be changed without a restart: SIGHUP or `POST /reload` calls `Supervisor.Reload`, which resizes the limit.
+- A reload also replaces the worker of a repository whose settings changed, and waits up to 30 s for its running jobs. A job that takes longer goes on. A cancel from GitHub still reaches it through the new worker, and a daemon shutdown still waits for it like for any other job.
 
 ## 1. Register
 

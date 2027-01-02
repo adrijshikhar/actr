@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/adrijshikhar/actr/internal/engine"
 )
 
 var (
@@ -73,7 +75,8 @@ type ResourceManager struct {
 	maintaining  bool
 	waitCh       chan struct{}
 	notifyCh     chan struct{}
-	gate         Gate // shared by all workers, also across reloads
+	gate         Gate              // shared by all workers, also across reloads
+	cancels      engine.JobCancels // shared too: a cancel can arrive at the worker that replaced the job's one
 }
 
 // NewResourceManager initializes a new concurrency manager with the specified limit.

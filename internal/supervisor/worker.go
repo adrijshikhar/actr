@@ -65,7 +65,6 @@ type RepoWorker struct {
 	onJobDone        func()
 	repoSem          chan struct{}
 	executingJobs    atomic.Int32
-	cancels          engine.JobCancels
 	received         sync.Map // runner request IDs of jobs that have not ended
 	workFolder       string
 	serverURL        string
@@ -526,7 +525,7 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		if msg == nil || !msg.IsJobRequest() {
 			w.resMgr.gate.Leave(false)
 			if msg != nil {
-				if id, ok := msg.CancelledJobID(); ok && w.cancels.Cancel(id) {
+				if id, ok := msg.CancelledJobID(); ok && w.resMgr.cancels.Cancel(id) {
 					logger.Info("job cancelled by GitHub", "repo", w.repoAlias, "jobId", id)
 				}
 			}
@@ -710,7 +709,7 @@ func (w *RepoWorker) dispatchJob(ctx context.Context, ref protocol.JobRequestRef
 	}()
 
 	if coord := w.getCoordinator(); coord != nil {
-		jobCtx, done := w.cancels.Track(ctx, jobSpec.JobID)
+		jobCtx, done := w.resMgr.cancels.Track(ctx, jobSpec.JobID)
 		defer done()
 		completeReq, execErr = coord.ExecuteJob(jobCtx, jobSpec, runServiceURL, jobToken)
 		if completeReq == nil && jobCtx.Err() != nil && ctx.Err() == nil {
