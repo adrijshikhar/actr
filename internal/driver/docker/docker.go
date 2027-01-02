@@ -28,6 +28,8 @@ import (
 type Driver struct {
 	cli      DockerClient
 	autoPull bool
+	// set once before jobs run
+	configDirs []string
 
 	mu          sync.Mutex
 	containerID string
@@ -61,7 +63,7 @@ func (d *Driver) Clone() driver.Driver {
 	cli := d.cli
 	autoPull := d.autoPull
 	d.mu.Unlock()
-	return NewDriver(cli, autoPull)
+	return NewDriver(cli, autoPull).WithConfigDirs(d.configDirs...)
 }
 
 // ContainerID returns the currently running container ID for testing and telemetry tracking.
@@ -179,6 +181,9 @@ func (d *Driver) PrepareJob(ctx context.Context, job *driver.JobContext) error {
 		binds = append(binds, fmt.Sprintf("%s:/github/workflow:rw", job.TempDir))
 	}
 	if job.Container != nil && len(job.Container.Volumes) > 0 {
+		if err := d.checkVolumes(job); err != nil {
+			return err
+		}
 		binds = append(binds, job.Container.Volumes...)
 	}
 

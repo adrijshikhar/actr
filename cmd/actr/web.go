@@ -636,7 +636,7 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 				serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(info.Port)))
 				fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard is already running at %s (PID %d)\n", serverURL, info.PID)
 				if !noOpen {
-					_ = openBrowserFunc(serverURL)
+					_ = openBrowserFunc(browserURL(cfgDir, serverURL, isRemoteWeb(info.Host, opts.publicURL)))
 				}
 				return nil
 			}
@@ -726,7 +726,7 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	fmt.Fprintln(cmd.OutOrStdout(), "To stop: actr web stop | Status: actr web status")
 
 	if !noOpen {
-		_ = openBrowserFunc(serverURL)
+		_ = openBrowserFunc(browserURL(cfgDir, serverURL, isRemoteWeb(host, opts.publicURL)))
 	}
 
 	return nil
@@ -881,7 +881,7 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 		go func() {
 			select {
 			case <-time.After(100 * time.Millisecond):
-				_ = openBrowserFunc(serverURL)
+				_ = openBrowserFunc(browserURL(cfgDir, serverURL, isRemoteWeb(host, opts.publicURL)))
 			case <-ctx.Done():
 			}
 		}()

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -387,4 +388,19 @@ func TestWriteFileAtomic(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestLoadSupervisorConfig_SetsBaseDir(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("version: \"1\"\nrepos:\n  a:\n    url: https://github.com/o/a\n"), 0o600))
+
+	cfg, err := LoadSupervisorConfig(path)
+	require.NoError(t, err)
+	assert.Equal(t, dir, cfg.Repos["a"].BaseDir)
+
+	require.NoError(t, SaveSupervisorConfig(path, cfg))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, strings.ToLower(string(data)), "basedir:")
 }
