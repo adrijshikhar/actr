@@ -2784,6 +2784,8 @@ func (c *Coordinator) applyIsolatedCaches(d driver.Driver, job *protocol.JobSpec
 		{config.CacheKindGoBuild, "GOCACHE", cacheCfg.GoBuildDir()},
 		{config.CacheKindGoMod, "GOMODCACHE", cacheCfg.GoModDir()},
 		{config.CacheKindCargo, "CARGO_TARGET_DIR", cacheCfg.CargoTargetDir(alias)},
+		{config.CacheKindNPM, "npm_config_cache", cacheCfg.NPMCacheDir()},
+		{config.CacheKindPNPM, "PNPM_STORE_DIR", cacheCfg.PNPMStoreDir()},
 	}
 	for _, entry := range entries {
 		if !cacheCfg.HasKind(entry.kind) {

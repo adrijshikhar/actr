@@ -13,6 +13,8 @@ const (
 	CacheKindGoBuild = "go-build"
 	CacheKindGoMod   = "go-mod"
 	CacheKindCargo   = "cargo"
+	CacheKindNPM     = "npm"
+	CacheKindPNPM    = "pnpm"
 )
 
 // DefaultCacheIncludeKinds lists the cache kinds enabled by default when isolation is on.
@@ -20,12 +22,14 @@ var DefaultCacheIncludeKinds = []string{
 	CacheKindGoBuild,
 	CacheKindGoMod,
 	CacheKindCargo,
+	CacheKindNPM,
+	CacheKindPNPM,
 }
 
-// ValidCacheKind reports whether kind is a supported Slice 1 cache kind.
+// ValidCacheKind reports whether kind is a supported cache kind.
 func ValidCacheKind(kind string) bool {
 	switch kind {
-	case CacheKindGoBuild, CacheKindGoMod, CacheKindCargo:
+	case CacheKindGoBuild, CacheKindGoMod, CacheKindCargo, CacheKindNPM, CacheKindPNPM:
 		return true
 	default:
 		return false
@@ -39,6 +43,7 @@ type CacheYAMLConfig struct {
 	Dir         *string  `json:"dir,omitempty" yaml:"dir,omitempty"`
 	MaxDiskMB   *int64   `json:"max_disk_mb,omitempty" yaml:"max_disk_mb,omitempty"`
 	MaxAgeDays  *int     `json:"max_age_days,omitempty" yaml:"max_age_days,omitempty"`
+	MinFreeGB   *int64   `json:"min_free_gb,omitempty" yaml:"min_free_gb,omitempty"`
 	PruneOnIdle *bool    `json:"prune_on_idle,omitempty" yaml:"prune_on_idle,omitempty"`
 	Include     []string `json:"include,omitempty" yaml:"include,omitempty"`
 }
@@ -49,6 +54,7 @@ type ResolvedCacheConfig struct {
 	Dir         string   `json:"dir"`
 	MaxDiskMB   int64    `json:"max_disk_mb"`
 	MaxAgeDays  int      `json:"max_age_days"`
+	MinFreeGB   int64    `json:"min_free_gb"`
 	PruneOnIdle bool     `json:"prune_on_idle"`
 	Include     []string `json:"include"`
 }
@@ -73,6 +79,16 @@ func (r ResolvedCacheConfig) CargoTargetDir(alias string) string {
 	return filepath.Join(r.Dir, "repos", alias, "cargo-target")
 }
 
+// NPMCacheDir returns the global npm cache directory path inside Dir.
+func (r ResolvedCacheConfig) NPMCacheDir() string {
+	return filepath.Join(r.Dir, "global", CacheKindNPM)
+}
+
+// PNPMStoreDir returns the global pnpm store directory path inside Dir.
+func (r ResolvedCacheConfig) PNPMStoreDir() string {
+	return filepath.Join(r.Dir, "global", "pnpm-store")
+}
+
 // MergeCacheYAMLConfig merges override onto base, preserving explicit false/0/empty values.
 func MergeCacheYAMLConfig(base, override CacheYAMLConfig) CacheYAMLConfig {
 	merged := CacheYAMLConfig{
@@ -80,6 +96,7 @@ func MergeCacheYAMLConfig(base, override CacheYAMLConfig) CacheYAMLConfig {
 		Dir:         clonePtr(base.Dir),
 		MaxDiskMB:   clonePtr(base.MaxDiskMB),
 		MaxAgeDays:  clonePtr(base.MaxAgeDays),
+		MinFreeGB:   clonePtr(base.MinFreeGB),
 		PruneOnIdle: clonePtr(base.PruneOnIdle),
 	}
 	if base.Include != nil {
@@ -96,6 +113,9 @@ func MergeCacheYAMLConfig(base, override CacheYAMLConfig) CacheYAMLConfig {
 	}
 	if override.MaxAgeDays != nil {
 		merged.MaxAgeDays = clonePtr(override.MaxAgeDays)
+	}
+	if override.MinFreeGB != nil {
+		merged.MinFreeGB = clonePtr(override.MinFreeGB)
 	}
 	if override.PruneOnIdle != nil {
 		merged.PruneOnIdle = clonePtr(override.PruneOnIdle)
@@ -126,10 +146,13 @@ func (c CacheYAMLConfig) Validate(baseDir string) error {
 	if c.MaxAgeDays != nil && *c.MaxAgeDays < 0 {
 		return fmt.Errorf("cache max_age_days cannot be negative: %d", *c.MaxAgeDays)
 	}
+	if c.MinFreeGB != nil && *c.MinFreeGB < 0 {
+		return fmt.Errorf("cache min_free_gb cannot be negative: %d", *c.MinFreeGB)
+	}
 	for _, raw := range c.Include {
 		kind := strings.TrimSpace(raw)
 		if !ValidCacheKind(kind) {
-			return fmt.Errorf("invalid cache include kind %q; expected one of go-build, go-mod, cargo", raw)
+			return fmt.Errorf("invalid cache include kind %q; expected one of go-build, go-mod, cargo, npm, pnpm", raw)
 		}
 	}
 	return nil
@@ -155,6 +178,9 @@ func ResolveCacheConfig(cfgDir string, c CacheYAMLConfig) (ResolvedCacheConfig, 
 	}
 	if c.MaxAgeDays != nil {
 		out.MaxAgeDays = *c.MaxAgeDays
+	}
+	if c.MinFreeGB != nil {
+		out.MinFreeGB = *c.MinFreeGB
 	}
 	if c.PruneOnIdle != nil {
 		out.PruneOnIdle = *c.PruneOnIdle

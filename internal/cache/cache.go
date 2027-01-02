@@ -217,14 +217,14 @@ func Clean(ctx context.Context, opts CleanOptions) (*CleanReport, error) {
 	}
 	kindFilter := strings.TrimSpace(opts.Kind)
 	if kindFilter != "" && !config.ValidCacheKind(kindFilter) {
-		return nil, fmt.Errorf("invalid cache kind %q; expected one of go-build, go-mod, cargo", opts.Kind)
+		return nil, fmt.Errorf("invalid cache kind %q; expected one of go-build, go-mod, cargo, npm, pnpm", opts.Kind)
 	}
 	repoFilter := strings.TrimSpace(opts.Repo)
 	if repoFilter != "" {
 		if err := config.ValidateRepoAlias(repoFilter); err != nil {
 			return nil, err
 		}
-		if kindFilter == config.CacheKindGoBuild || kindFilter == config.CacheKindGoMod {
+		if kindFilter == config.CacheKindGoBuild || kindFilter == config.CacheKindGoMod || kindFilter == config.CacheKindNPM || kindFilter == config.CacheKindPNPM {
 			return nil, fmt.Errorf("cache kind %q is global and cannot be scoped to --repo %q", kindFilter, repoFilter)
 		}
 	}
@@ -381,6 +381,20 @@ func collectTargetSpecs(loaded config.LoadedCacheConfig, includeDiskRepos bool) 
 			rootDir:  root,
 			rel:      filepath.Join("global", config.CacheKindGoMod),
 			isolated: rc.Isolate && rc.HasKind(config.CacheKindGoMod),
+		})
+		add(cacheTargetSpec{
+			kind:     config.CacheKindNPM,
+			scope:    "global",
+			rootDir:  root,
+			rel:      filepath.Join("global", config.CacheKindNPM),
+			isolated: rc.Isolate && rc.HasKind(config.CacheKindNPM),
+		})
+		add(cacheTargetSpec{
+			kind:     config.CacheKindPNPM,
+			scope:    "global",
+			rootDir:  root,
+			rel:      filepath.Join("global", "pnpm-store"),
+			isolated: rc.Isolate && rc.HasKind(config.CacheKindPNPM),
 		})
 	}
 

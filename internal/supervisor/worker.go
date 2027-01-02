@@ -62,6 +62,7 @@ type RepoWorker struct {
 	tracer           *telemetry.Manager
 	powerMgr         *power.Manager
 	runnerEvents     *runnerlog.Recorder
+	onJobDone        func()
 	repoSem          chan struct{}
 	executingJobs    atomic.Int32
 	workFolder       string
@@ -287,6 +288,19 @@ func (w *RepoWorker) SetCoordinator(c JobExecutor) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.coordinator = c
+}
+
+// SetOnJobDone sets an optional callback invoked after each dispatched job releases its permit.
+func (w *RepoWorker) SetOnJobDone(fn func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.onJobDone = fn
+}
+
+func (w *RepoWorker) getOnJobDone() func() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.onJobDone
 }
 
 func (w *RepoWorker) getCoordinator() JobExecutor {
@@ -546,6 +560,11 @@ func (w *RepoWorker) runLoop(ctx context.Context, pollingCtx context.Context) {
 		w.jobWg.Add(1)
 		go func(ref protocol.JobRequestReference, p Permit) {
 			defer w.jobWg.Done()
+			defer func() {
+				if fn := w.getOnJobDone(); fn != nil {
+					fn()
+				}
+			}()
 			defer w.resMgr.gate.Finish()
 			defer w.executingJobs.Add(-1)
 			defer func() { <-w.repoSem }()

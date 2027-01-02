@@ -30,12 +30,14 @@ func TestCacheConfig_DefaultsAndPointerOverrides(t *testing.T) {
 		Dir:         strPtr("custom-cache"),
 		MaxDiskMB:   int64Ptr(2048),
 		MaxAgeDays:  intPtr(14),
+		MinFreeGB:   int64Ptr(25),
 		PruneOnIdle: boolPtr(true),
 	}
 	repo := CacheYAMLConfig{
 		Isolate:     boolPtr(false),
 		MaxDiskMB:   int64Ptr(0),
 		MaxAgeDays:  intPtr(0),
+		MinFreeGB:   int64Ptr(0),
 		PruneOnIdle: boolPtr(false),
 		Include:     []string{},
 	}
@@ -46,8 +48,11 @@ func TestCacheConfig_DefaultsAndPointerOverrides(t *testing.T) {
 	assert.Equal(t, filepath.Join(baseDir, "custom-cache"), gResolved.Dir)
 	assert.Equal(t, int64(2048), gResolved.MaxDiskMB)
 	assert.Equal(t, 14, gResolved.MaxAgeDays)
+	assert.Equal(t, int64(25), gResolved.MinFreeGB)
 	assert.True(t, gResolved.PruneOnIdle)
-	assert.Equal(t, []string{CacheKindGoBuild, CacheKindGoMod, CacheKindCargo}, gResolved.Include)
+	assert.Equal(t, []string{CacheKindGoBuild, CacheKindGoMod, CacheKindCargo, CacheKindNPM, CacheKindPNPM}, gResolved.Include)
+	assert.Equal(t, filepath.Join(baseDir, "custom-cache", "global", "npm"), gResolved.NPMCacheDir())
+	assert.Equal(t, filepath.Join(baseDir, "custom-cache", "global", "pnpm-store"), gResolved.PNPMStoreDir())
 
 	rResolved, err := ResolveRepoCacheConfig(baseDir, global, repo)
 	require.NoError(t, err)
@@ -55,6 +60,7 @@ func TestCacheConfig_DefaultsAndPointerOverrides(t *testing.T) {
 	assert.Equal(t, filepath.Join(baseDir, "custom-cache"), rResolved.Dir)
 	assert.Equal(t, int64(0), rResolved.MaxDiskMB)
 	assert.Equal(t, 0, rResolved.MaxAgeDays)
+	assert.Equal(t, int64(0), rResolved.MinFreeGB)
 	assert.False(t, rResolved.PruneOnIdle)
 	assert.Empty(t, rResolved.Include)
 }
@@ -79,7 +85,8 @@ func TestCacheConfig_ValidationRejectsInvalidValuesAndTraversal(t *testing.T) {
 		{"symlink escape", CacheYAMLConfig{Dir: strPtr("escape-link/cache")}},
 		{"negative max_disk_mb", CacheYAMLConfig{MaxDiskMB: int64Ptr(-1)}},
 		{"negative max_age_days", CacheYAMLConfig{MaxAgeDays: intPtr(-5)}},
-		{"invalid kind", CacheYAMLConfig{Include: []string{"npm"}}},
+		{"negative min_free_gb", CacheYAMLConfig{MinFreeGB: int64Ptr(-2)}},
+		{"invalid kind", CacheYAMLConfig{Include: []string{"yarn"}}},
 	}
 
 	for _, tc := range cases {
@@ -99,10 +106,13 @@ cache:
   isolate: true
   max_disk_mb: 4096
   max_age_days: 7
+  min_free_gb: 20
   prune_on_idle: false
   include:
     - go-build
     - cargo
+    - npm
+    - pnpm
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o600))
 
@@ -112,15 +122,20 @@ cache:
 	assert.True(t, *cfg.Cache.Isolate)
 	require.NotNil(t, cfg.Cache.PruneOnIdle)
 	assert.False(t, *cfg.Cache.PruneOnIdle)
+	require.NotNil(t, cfg.Cache.MinFreeGB)
+	assert.Equal(t, int64(20), *cfg.Cache.MinFreeGB)
 
 	resolved, err := ResolveCacheConfig(tmpDir, cfg.Cache)
 	require.NoError(t, err)
 	assert.True(t, resolved.Isolate)
 	assert.Equal(t, filepath.Join(tmpDir, "_cache"), resolved.Dir)
-	assert.Equal(t, []string{CacheKindGoBuild, CacheKindCargo}, resolved.Include)
+	assert.Equal(t, int64(20), resolved.MinFreeGB)
+	assert.Equal(t, []string{CacheKindGoBuild, CacheKindCargo, CacheKindNPM, CacheKindPNPM}, resolved.Include)
 	assert.True(t, resolved.HasKind(CacheKindGoBuild))
 	assert.False(t, resolved.HasKind(CacheKindGoMod))
 	assert.True(t, resolved.HasKind(CacheKindCargo))
+	assert.True(t, resolved.HasKind(CacheKindNPM))
+	assert.True(t, resolved.HasKind(CacheKindPNPM))
 }
 
 func TestLoadSupervisorConfig_CacheMerge(t *testing.T) {

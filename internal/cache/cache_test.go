@@ -39,8 +39,13 @@ repos:
 	aimCargoFile := filepath.Join(cacheDir, "repos", "aim", "cargo-target", "debug", "bin")
 	webCargoFile := filepath.Join(cacheDir, "repos", "web", "cargo-target", "debug", "bin")
 
+	npmFile := filepath.Join(cacheDir, "global", "npm", "cache.tgz")
+	pnpmFile := filepath.Join(cacheDir, "global", "pnpm-store", "v3", "files", "pkg")
+
 	writeSizedFile(t, goBuildFile, 8192)
 	writeSizedFile(t, goModFile, 8192)
+	writeSizedFile(t, npmFile, 4096)
+	writeSizedFile(t, pnpmFile, 4096)
 	writeSizedFile(t, aimCargoFile, 8192)
 	writeSizedFile(t, webCargoFile, 8192)
 
@@ -67,10 +72,12 @@ repos:
 	require.NoError(t, err)
 	assert.True(t, dryRep.DryRun)
 	assert.False(t, dryRep.HostGoCleaned)
-	assert.Len(t, dryRep.Targets, 4)
+	assert.Len(t, dryRep.Targets, 6)
 	assert.Positive(t, dryRep.TotalFreedBytes)
 	assert.FileExists(t, goBuildFile)
 	assert.FileExists(t, goModFile)
+	assert.FileExists(t, npmFile)
+	assert.FileExists(t, pnpmFile)
 	assert.FileExists(t, aimCargoFile)
 
 	// 2. Filter by --kind go-mod deletes read-only go-mod and keeps go-build & cargo.
@@ -86,6 +93,27 @@ repos:
 	assert.FileExists(t, goBuildFile)
 	assert.FileExists(t, aimCargoFile)
 
+	// 2b. Filter by --kind npm deletes only npm cache.
+	npmRep, err := Clean(context.Background(), CleanOptions{
+		ConfigDir: cfgDir,
+		Kind:      "npm",
+	})
+	require.NoError(t, err)
+	assert.Len(t, npmRep.Targets, 1)
+	assert.Equal(t, "npm", npmRep.Targets[0].Kind)
+	assert.NoFileExists(t, npmFile)
+	assert.FileExists(t, pnpmFile)
+
+	// 2c. Filter by --kind pnpm deletes only pnpm-store.
+	pnpmRep, err := Clean(context.Background(), CleanOptions{
+		ConfigDir: cfgDir,
+		Kind:      "pnpm",
+	})
+	require.NoError(t, err)
+	assert.Len(t, pnpmRep.Targets, 1)
+	assert.Equal(t, "pnpm", pnpmRep.Targets[0].Kind)
+	assert.NoFileExists(t, pnpmFile)
+
 	// 3. Filter by --repo aim deletes only aim cargo-target and keeps web cargo-target.
 	repoRep, err := Clean(context.Background(), CleanOptions{
 		ConfigDir: cfgDir,
@@ -99,9 +127,13 @@ repos:
 	assert.FileExists(t, goBuildFile)
 
 	// 4. Reject invalid combinations.
-	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Kind: "npm"})
+	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Kind: "yarn"})
 	assert.Error(t, err)
 	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "aim", Kind: "go-build"})
+	assert.Error(t, err)
+	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "aim", Kind: "npm"})
+	assert.Error(t, err)
+	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "aim", Kind: "pnpm"})
 	assert.Error(t, err)
 	_, err = Clean(context.Background(), CleanOptions{ConfigDir: cfgDir, Repo: "missing"})
 	assert.Error(t, err)

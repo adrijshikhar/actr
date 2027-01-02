@@ -46,6 +46,8 @@ func TestCoordinator_CacheIsolation_DefaultOff(t *testing.T) {
 	assert.NotContains(t, drv.preparedJob.Environment, "GOCACHE")
 	assert.NotContains(t, drv.preparedJob.Environment, "GOMODCACHE")
 	assert.NotContains(t, drv.preparedJob.Environment, "CARGO_TARGET_DIR")
+	assert.NotContains(t, drv.preparedJob.Environment, "npm_config_cache")
+	assert.NotContains(t, drv.preparedJob.Environment, "PNPM_STORE_DIR")
 	_, statErr := os.Stat(cacheDir)
 	assert.True(t, os.IsNotExist(statErr))
 }
@@ -78,12 +80,16 @@ func TestCoordinator_CacheIsolation_HostDriverInjectsAndCreates0700(t *testing.T
 	expectedGoBuild := filepath.Join(baseDir, "_cache", "global", "go-build")
 	expectedGoMod := filepath.Join(baseDir, "_cache", "global", "go-mod")
 	expectedCargo := filepath.Join(baseDir, "_cache", "repos", "aim", "cargo-target")
+	expectedNPM := filepath.Join(baseDir, "_cache", "global", "npm")
+	expectedPNPM := filepath.Join(baseDir, "_cache", "global", "pnpm-store")
 
 	assert.Equal(t, expectedGoBuild, drv.preparedJob.Environment["GOCACHE"])
 	assert.Equal(t, expectedGoMod, drv.preparedJob.Environment["GOMODCACHE"])
 	assert.Equal(t, expectedCargo, drv.preparedJob.Environment["CARGO_TARGET_DIR"])
+	assert.Equal(t, expectedNPM, drv.preparedJob.Environment["npm_config_cache"])
+	assert.Equal(t, expectedPNPM, drv.preparedJob.Environment["PNPM_STORE_DIR"])
 
-	for _, dir := range []string{expectedGoBuild, expectedGoMod, expectedCargo} {
+	for _, dir := range []string{expectedGoBuild, expectedGoMod, expectedCargo, expectedNPM, expectedPNPM} {
 		info, err := os.Stat(dir)
 		require.NoError(t, err)
 		assert.True(t, info.IsDir())
@@ -115,6 +121,8 @@ func TestCoordinator_CacheIsolation_DockerDriverSkips(t *testing.T) {
 	assert.NotContains(t, dockerDrv.preparedJob.Environment, "GOCACHE")
 	assert.NotContains(t, dockerDrv.preparedJob.Environment, "GOMODCACHE")
 	assert.NotContains(t, dockerDrv.preparedJob.Environment, "CARGO_TARGET_DIR")
+	assert.NotContains(t, dockerDrv.preparedJob.Environment, "npm_config_cache")
+	assert.NotContains(t, dockerDrv.preparedJob.Environment, "PNPM_STORE_DIR")
 
 	// Case 2: job specifies container -> routes to docker driver
 	dockerDrv2 := &namedMockDriver{mockDriver: &mockDriver{}, name: "docker"}
@@ -133,6 +141,8 @@ func TestCoordinator_CacheIsolation_DockerDriverSkips(t *testing.T) {
 	assert.NotContains(t, dockerDrv2.preparedJob.Environment, "GOCACHE")
 	assert.NotContains(t, dockerDrv2.preparedJob.Environment, "GOMODCACHE")
 	assert.NotContains(t, dockerDrv2.preparedJob.Environment, "CARGO_TARGET_DIR")
+	assert.NotContains(t, dockerDrv2.preparedJob.Environment, "npm_config_cache")
+	assert.NotContains(t, dockerDrv2.preparedJob.Environment, "PNPM_STORE_DIR")
 	_, statErr := os.Stat(filepath.Join(baseDir, "_cache"))
 	assert.True(t, os.IsNotExist(statErr))
 }
@@ -163,14 +173,18 @@ func TestCoordinator_CacheIsolation_WorkflowEnvWins(t *testing.T) {
 	job := &protocol.JobSpecification{
 		JobID: "job-env-wins",
 		Environment: map[string]string{
-			"GOCACHE": "/custom/go-build",
+			"GOCACHE":          "/custom/go-build",
+			"npm_config_cache": "/custom/npm",
 		},
 		Steps: []protocol.JobStep{
 			{
-				ID:          "s1",
-				Type:        "script",
-				Environment: map[string]string{"CARGO_TARGET_DIR": "/step/cargo-target"},
-				Inputs:      map[string]string{"script": "echo ok"},
+				ID:   "s1",
+				Type: "script",
+				Environment: map[string]string{
+					"CARGO_TARGET_DIR": "/step/cargo-target",
+					"PNPM_STORE_DIR":   "/step/pnpm-store",
+				},
+				Inputs: map[string]string{"script": "echo ok"},
 			},
 		},
 	}
@@ -180,11 +194,16 @@ func TestCoordinator_CacheIsolation_WorkflowEnvWins(t *testing.T) {
 	require.Equal(t, "success", resp.Conclusion)
 
 	assert.Equal(t, "/custom/go-build", drv.preparedJob.Environment["GOCACHE"])
+	assert.Equal(t, "/custom/npm", drv.preparedJob.Environment["npm_config_cache"])
 	assert.Equal(t, filepath.Join(baseDir, "_cache", "global", "go-mod"), drv.preparedJob.Environment["GOMODCACHE"])
 	assert.Equal(t, "/step/cargo-target", stepSeenEnv["CARGO_TARGET_DIR"])
+	assert.Equal(t, "/step/pnpm-store", stepSeenEnv["PNPM_STORE_DIR"])
 	assert.Equal(t, "/custom/go-build", stepSeenEnv["GOCACHE"])
+	assert.Equal(t, "/custom/npm", stepSeenEnv["npm_config_cache"])
 	_, statErr := os.Stat(filepath.Join(baseDir, "_cache", "global", "go-build"))
 	assert.True(t, os.IsNotExist(statErr), "overridden GOCACHE directory should not be created")
+	_, npmStatErr := os.Stat(filepath.Join(baseDir, "_cache", "global", "npm"))
+	assert.True(t, os.IsNotExist(npmStatErr), "overridden npm_config_cache directory should not be created")
 }
 
 func TestCoordinator_CacheIsolation_PerRepoOverrideFalse(t *testing.T) {
@@ -214,4 +233,6 @@ func TestCoordinator_CacheIsolation_PerRepoOverrideFalse(t *testing.T) {
 	assert.NotContains(t, drv.preparedJob.Environment, "GOCACHE")
 	assert.NotContains(t, drv.preparedJob.Environment, "GOMODCACHE")
 	assert.NotContains(t, drv.preparedJob.Environment, "CARGO_TARGET_DIR")
+	assert.NotContains(t, drv.preparedJob.Environment, "npm_config_cache")
+	assert.NotContains(t, drv.preparedJob.Environment, "PNPM_STORE_DIR")
 }

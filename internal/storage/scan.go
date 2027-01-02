@@ -195,6 +195,88 @@ func CountStaleWorkDirs(configDir string, runningJobs []*monitor.JobInfo) (count
 	return count, bytes, nil
 }
 
+// StaleWorkDir describes one completed job workspace (and optional _temp directory)
+// that does not match any active or queued job.
+type StaleWorkDir struct {
+	WorkFolder string
+	Rel        string
+	TempRel    string
+	Bytes      int64
+	ModTime    time.Time
+}
+
+// ListStaleWorkDirs discovers non-running job workspaces across configured repos.
+func ListStaleWorkDirs(configDir string, runningJobs []*monitor.JobInfo) ([]StaleWorkDir, error) {
+	repos, err := repoFolders(configDir)
+	if err != nil {
+		return nil, err
+	}
+	busy := protect(runningJobs)
+	sizes := newSizer()
+	var seen []fs.FileInfo
+	var out []StaleWorkDir
+
+	for _, repo := range repos {
+		folder, err := workFolder(repo)
+		if err != nil {
+			continue
+		}
+		info, err := os.Lstat(folder)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if containsFile(seen, info) {
+			continue
+		}
+		seen = append(seen, info)
+
+		targets := listFolder(folder)
+		tempBySuffix := make(map[string]target)
+		for _, t := range targets {
+			if t.item == web.StorageJobFolders && t.rel != t.name() && !busy.has(t.name()) {
+				tempBySuffix[jobSuffix(t.name())] = t
+			}
+		}
+		for _, t := range targets {
+			if t.item != web.StorageJobFolders || t.rel != t.name() || busy.has(t.name()) {
+				continue
+			}
+			suffix := t.name()[len(t.name())-9:]
+			totalBytes := sizes.size(t.path())
+			var tempRel string
+			if tt, ok := tempBySuffix[suffix]; ok {
+				tempRel = tt.rel
+				totalBytes += sizes.size(tt.path())
+				delete(tempBySuffix, suffix)
+			}
+			var modTime time.Time
+			if fi, err := os.Lstat(t.path()); err == nil {
+				modTime = fi.ModTime()
+			}
+			out = append(out, StaleWorkDir{
+				WorkFolder: folder,
+				Rel:        t.rel,
+				TempRel:    tempRel,
+				Bytes:      totalBytes,
+				ModTime:    modTime,
+			})
+		}
+		for _, tt := range tempBySuffix {
+			var modTime time.Time
+			if fi, err := os.Lstat(tt.path()); err == nil {
+				modTime = fi.ModTime()
+			}
+			out = append(out, StaleWorkDir{
+				WorkFolder: folder,
+				Rel:        tt.rel,
+				Bytes:      sizes.size(tt.path()),
+				ModTime:    modTime,
+			})
+		}
+	}
+	return out, nil
+}
+
 func (m *Manager) startScanLocked() {
 	if m.scanning {
 		return

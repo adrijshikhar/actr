@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/adrijshikhar/actr/internal/cache"
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/logger"
@@ -20,22 +22,26 @@ import (
 // Supervisor manages multi-tenant repository workers, global resource governance,
 // IPC monitor server lifecycle, and dynamic configuration hot-reloading.
 type Supervisor struct {
-	mu            sync.RWMutex
-	reloadMu      sync.Mutex
-	cfg           *config.SupervisorConfig
-	sockPath      string
-	resMgr        *ResourceManager
-	monServer     *monitor.Server
-	tracer        *telemetry.Manager
-	powerMgr      *power.Manager
-	runnerEvents  *runnerlog.Recorder
-	workers       map[string]*RepoWorker
-	pollingCtx    context.Context
-	pollingCancel context.CancelFunc
-	jobCtx        context.Context
-	drainWg       sync.WaitGroup
-	statusWg      sync.WaitGroup
-	running       bool
+	mu                sync.RWMutex
+	reloadMu          sync.Mutex
+	cfg               *config.SupervisorConfig
+	sockPath          string
+	resMgr            *ResourceManager
+	monServer         *monitor.Server
+	tracer            *telemetry.Manager
+	powerMgr          *power.Manager
+	runnerEvents      *runnerlog.Recorder
+	workers           map[string]*RepoWorker
+	pollingCtx        context.Context
+	pollingCancel     context.CancelFunc
+	jobCtx            context.Context
+	drainWg           sync.WaitGroup
+	statusWg          sync.WaitGroup
+	maintWg           sync.WaitGroup
+	maintRunning      atomic.Bool
+	idleMaintInterval time.Duration
+	pruneCacheFn      func(context.Context, cache.PruneOptions) (*cache.PruneReport, error)
+	running           bool
 }
 
 // NewSupervisor constructs a new multi-tenant Supervisor.
@@ -80,12 +86,16 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 	}
 
 	sup := &Supervisor{
-		cfg:       cfg,
-		sockPath:  sockPath,
-		resMgr:    resMgr,
-		monServer: monServer,
-		powerMgr:  powerMgr,
-		workers:   workers,
+		cfg:               cfg,
+		sockPath:          sockPath,
+		resMgr:            resMgr,
+		monServer:         monServer,
+		powerMgr:          powerMgr,
+		workers:           workers,
+		idleMaintInterval: defaultIdleMaintenanceInterval,
+	}
+	for _, w := range workers {
+		w.SetOnJobDone(sup.triggerIdleMaintenance)
 	}
 	sup.updateMonitorStatus()
 	return sup, nil
@@ -183,12 +193,22 @@ func (s *Supervisor) start(ctx context.Context, drainTimeout, windDownTimeout ti
 		defer s.statusWg.Done()
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
+
+		maintInterval := s.idleMaintInterval
+		if maintInterval <= 0 {
+			maintInterval = defaultIdleMaintenanceInterval
+		}
+		maintTicker := time.NewTicker(maintInterval)
+		defer maintTicker.Stop()
+
 		for {
 			select {
 			case <-pollingCtx.Done():
 				return
 			case <-ticker.C:
 				s.updateMonitorStatus()
+			case <-maintTicker.C:
+				s.triggerIdleMaintenance()
 			}
 		}
 	}()
@@ -198,6 +218,7 @@ func (s *Supervisor) start(ctx context.Context, drainTimeout, windDownTimeout ti
 	s.shutdownWorkers(ctx, jobCancel, drainTimeout, windDownTimeout)
 
 	s.statusWg.Wait()
+	s.maintWg.Wait()
 
 	// 4. Stop monitor server
 	s.mu.RLock()
@@ -277,6 +298,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 			}
 			w.WithCacheConfig(resolvedCaches[alias])
 			w.runnerEvents = s.runnerEvents
+			w.SetOnJobDone(s.triggerIdleMaintenance)
 			replacementWorkers[alias] = w
 		}
 	}

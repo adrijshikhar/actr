@@ -135,7 +135,7 @@ func newCacheCleanCmd(configDirFlag *string) *cobra.Command {
 
 	cmd.Flags().BoolVar(&dryRunFlag, "dry-run", false, "show what would be cleaned without deleting files")
 	cmd.Flags().StringVar(&repoFlag, "repo", "", "clean per-repo caches only for this repository alias")
-	cmd.Flags().StringVar(&kindFlag, "kind", "", "clean only one cache kind (go-build, go-mod, cargo)")
+	cmd.Flags().StringVar(&kindFlag, "kind", "", "clean only one cache kind (go-build, go-mod, cargo, npm, pnpm)")
 	cmd.Flags().BoolVar(&allFlag, "all", false, "include all cache kinds and any discovered per-repo caches")
 	cmd.Flags().BoolVar(&includeHostGoCacheFlag, "include-host-go-cache", false, "also run 'go clean -cache' for the host Go build cache")
 	cmd.Flags().BoolVar(&jsonFlag, "json", false, "output result as JSON")
