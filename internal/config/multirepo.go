@@ -298,6 +298,9 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 	if cfg.Version != "1" {
 		return nil, fmt.Errorf("invalid supervisor config version %q; expected \"1\"", cfg.Version)
 	}
+	if err := cfg.Global.Retention.Validate(); err != nil {
+		return nil, fmt.Errorf("global retention: %w", err)
+	}
 	if err := cfg.Global.Web.Validate(); err != nil {
 		return nil, err
 	}

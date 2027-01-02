@@ -8,6 +8,8 @@ import (
 	"github.com/adrijshikhar/actr/internal/cache"
 	"github.com/adrijshikhar/actr/internal/config"
 	"github.com/adrijshikhar/actr/internal/logger"
+	"github.com/adrijshikhar/actr/internal/service"
+	"github.com/adrijshikhar/actr/internal/storage"
 )
 
 const defaultIdleMaintenanceInterval = 5 * time.Minute
@@ -35,7 +37,9 @@ func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 	}
 
 	baseDir := supervisorConfigBaseDir(cfg, sockPath)
-	if !shouldRunIdleCachePrune(cfg, baseDir) {
+	pruneCache := shouldRunIdleCachePrune(cfg, baseDir)
+	maxLogBytes := maxDaemonLogBytes(cfg)
+	if !pruneCache && maxLogBytes <= 0 {
 		return nil
 	}
 
@@ -48,23 +52,38 @@ func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 	}
 	defer release()
 
-	if pruneFn == nil {
-		pruneFn = cache.Prune
+	var firstErr error
+	if pruneCache {
+		if pruneFn == nil {
+			pruneFn = cache.Prune
+		}
+		rep, err := pruneFn(ctx, cache.PruneOptions{
+			ConfigDir: baseDir,
+		})
+		if err != nil {
+			logger.Warn("supervisor: idle cache prune failed", "error", err)
+			firstErr = err
+		} else if rep != nil && rep.TotalFreedBytes > 0 {
+			logger.Info("supervisor: idle cache prune completed",
+				"freedBytes", rep.TotalFreedBytes,
+				"targets", len(rep.Targets),
+			)
+		}
 	}
-	rep, err := pruneFn(ctx, cache.PruneOptions{
-		ConfigDir: baseDir,
-	})
-	if err != nil {
-		logger.Warn("supervisor: idle cache prune failed", "error", err)
-		return err
+
+	if maxLogBytes > 0 {
+		logPath := service.DaemonLogPath(baseDir)
+		rotated, freed, err := storage.RotateLogIfExceeds(logPath, maxLogBytes)
+		if err != nil {
+			logger.Warn("supervisor: daemon log rotation failed", "path", logPath, "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else if rotated {
+			logger.Info("supervisor: rotated daemon log", "path", logPath, "freedBytes", freed)
+		}
 	}
-	if rep != nil && rep.TotalFreedBytes > 0 {
-		logger.Info("supervisor: idle cache prune completed",
-			"freedBytes", rep.TotalFreedBytes,
-			"targets", len(rep.Targets),
-		)
-	}
-	return nil
+	return firstErr
 }
 
 // triggerIdleMaintenance schedules RunIdleMaintenance on a non-blocking background
@@ -81,7 +100,7 @@ func (s *Supervisor) triggerIdleMaintenance() {
 		return
 	}
 	baseDir := supervisorConfigBaseDir(cfg, sockPath)
-	if !shouldRunIdleCachePrune(cfg, baseDir) {
+	if !shouldRunIdleCachePrune(cfg, baseDir) && maxDaemonLogBytes(cfg) <= 0 {
 		return
 	}
 	if !s.maintRunning.CompareAndSwap(false, true) {
@@ -117,4 +136,11 @@ func shouldRunIdleCachePrune(cfg *config.SupervisorConfig, baseDir string) bool 
 
 func hasIdlePruneThreshold(rc config.ResolvedCacheConfig) bool {
 	return rc.PruneOnIdle && (rc.MaxDiskMB > 0 || rc.MaxAgeDays > 0 || rc.MinFreeGB > 0)
+}
+
+func maxDaemonLogBytes(cfg *config.SupervisorConfig) int64 {
+	if cfg == nil || cfg.Global.Retention.MaxDaemonLogMB == nil || *cfg.Global.Retention.MaxDaemonLogMB <= 0 {
+		return 0
+	}
+	return *cfg.Global.Retention.MaxDaemonLogMB * 1024 * 1024
 }

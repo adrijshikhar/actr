@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/cache"
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -174,4 +176,38 @@ func TestSupervisor_PeriodicIdleMaintenanceAndSingleflight(t *testing.T) {
 
 	cancel()
 	require.NoError(t, <-done)
+}
+
+func TestRunIdleMaintenance_RotatesDaemonLog(t *testing.T) {
+	cfgDir := t.TempDir()
+	logPath := service.DaemonLogPath(cfgDir)
+	require.NoError(t, os.WriteFile(logPath, bytes.Repeat([]byte("L"), 2*1024*1024), 0o600))
+
+	cfg := &config.SupervisorConfig{
+		Version:   "1",
+		ConfigDir: cfgDir,
+		Global: config.GlobalConfig{
+			MaxConcurrentJobs: 1,
+			Retention: config.RetentionYAMLConfig{
+				MaxDaemonLogMB: int64Ptr(1),
+			},
+		},
+		Repos: map[string]config.RepoConfig{
+			"aim": {URL: "https://github.com/example/aim", ConfigDir: filepath.Join(cfgDir, "repos", "aim")},
+		},
+	}
+
+	s, err := NewSupervisor(cfg, "")
+	require.NoError(t, err)
+
+	require.NoError(t, s.RunIdleMaintenance(context.Background()))
+
+	curInfo, err := os.Lstat(logPath)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), curInfo.Size())
+
+	backupInfo, err := os.Lstat(logPath + ".1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(2*1024*1024), backupInfo.Size())
+	assert.False(t, s.resMgr.InMaintenance())
 }

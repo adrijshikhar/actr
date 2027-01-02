@@ -836,6 +836,9 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 	serverCfg.Masker = masker
 
 	srv := web.NewServer(serverCfg)
+	if !demoMode {
+		srv.WithCacheManager(newCacheManager(cfgDir, monitor.NewClient(filepath.Join(cfgDir, "daemon.sock"))))
+	}
 
 	if err := srv.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start web dashboard on port %d: %w", port, err)
