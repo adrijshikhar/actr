@@ -1,6 +1,7 @@
 import { AnimateUIProvider } from '@animate-ui/react/provider';
 import { AppShell } from '@/components/shell/AppShell';
 import { StopDaemonDialog, shouldConfirmStop } from '@/components/dialogs/StopDaemonDialog';
+import { ShownKeyDialog } from '@/components/settings/KeyDialogs';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import { AppToastViewport } from '@/components/toasts/AppToastViewport';
 import { AppProvider, useAppContext, type AppShellSlots, type NavTab } from '@/context/AppContext';
@@ -84,6 +85,7 @@ export default function App() {
     <AnimateUIProvider tempo={0.8} reducedMotion="user" checkAnimation="draw">
       <AppProvider>
         <Gate />
+        <ShownKeyDialog />
       </AppProvider>
     </AnimateUIProvider>
   );
