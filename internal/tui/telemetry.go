@@ -16,7 +16,7 @@ import (
 type RunnerMetrics = monitor.RunnerMetrics
 
 var (
-	radarTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#38BDF8"))
+	radarTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(colorAccent)
 	idlePillStyle   = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("#10B981")).
@@ -42,8 +42,8 @@ var (
 					Foreground(lipgloss.Color("#EF4444")).
 					Background(lipgloss.Color("#450A0A")).
 					Padding(0, 1)
-	statKeyStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B"))
-	statValStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#E2E8F0"))
+	statKeyStyle = lipgloss.NewStyle().Foreground(colorDim)
+	statValStyle = lipgloss.NewStyle().Foreground(colorText)
 )
 
 // TelemetryWidget renders real-time process and host resource telemetry gauges,
@@ -89,15 +89,15 @@ type HistoricalRunSummary struct {
 // NewTelemetryWidget constructs a TelemetryWidget with gradient progress bars.
 func NewTelemetryWidget() *TelemetryWidget {
 	cpuP := progress.New(
-		progress.WithGradient("#8B5CF6", "#38BDF8"),
+		progress.WithGradient(gradientStop(colorViolet), gradientStop(colorAccent)),
 		progress.WithoutPercentage(),
 	)
 	memP := progress.New(
-		progress.WithGradient("#06B6D4", "#10B981"),
+		progress.WithGradient(gradientStop(colorCyan), gradientStop(colorRunning)),
 		progress.WithoutPercentage(),
 	)
 	diskP := progress.New(
-		progress.WithGradient("#F59E0B", "#EF4444"),
+		progress.WithGradient(gradientStop(colorYellow), gradientStop(colorRed)),
 		progress.WithoutPercentage(),
 	)
 	return &TelemetryWidget{
@@ -515,7 +515,7 @@ func (tw *TelemetryWidget) renderExpandedCharts(width int) []string {
 	if peakCPU > 100.0 {
 		maxCPU = math.Ceil(peakCPU/50.0) * 50.0
 	}
-	cpuGraphStr := RenderBrailleAreaGraph(cpuPoints, graphWidth, 4, maxCPU, lipgloss.Color("#38BDF8"))
+	cpuGraphStr := RenderBrailleAreaGraph(cpuPoints, graphWidth, 4, maxCPU, colorAccent)
 	cpuGraphRows := strings.Split(cpuGraphStr, "\n")
 
 	maxRAM := float64(peakRAM) * 1.25
@@ -529,7 +529,7 @@ func (tw *TelemetryWidget) renderExpandedCharts(width int) []string {
 	if maxRAM <= 0 {
 		maxRAM = 128 * 1024 * 1024
 	}
-	ramGraphStr := RenderBrailleAreaGraph(ramPoints, graphWidth, 4, maxRAM, lipgloss.Color("#10B981"))
+	ramGraphStr := RenderBrailleAreaGraph(ramPoints, graphWidth, 4, maxRAM, colorRunning)
 	ramGraphRows := strings.Split(ramGraphStr, "\n")
 
 	cpuYLabels := [4]string{
@@ -632,14 +632,14 @@ func (tw *TelemetryWidget) renderExpandedCharts(width int) []string {
 	if maxNet <= 0 {
 		maxNet = 1024 * 1024
 	}
-	netGraphStr := RenderBrailleAreaGraph(netPoints, graphWidth, 4, maxNet, lipgloss.Color("#A855F7"))
+	netGraphStr := RenderBrailleAreaGraph(netPoints, graphWidth, 4, maxNet, colorPurple)
 	netGraphRows := strings.Split(netGraphStr, "\n")
 
 	maxDisk := peakDisk * 1.25
 	if maxDisk <= 0 {
 		maxDisk = 1024 * 1024
 	}
-	diskGraphStr := RenderBrailleAreaGraph(diskPoints, graphWidth, 4, maxDisk, lipgloss.Color("#F59E0B"))
+	diskGraphStr := RenderBrailleAreaGraph(diskPoints, graphWidth, 4, maxDisk, colorYellow)
 	diskGraphRows := strings.Split(diskGraphStr, "\n")
 
 	netYLabels := [4]string{
@@ -691,17 +691,17 @@ func (tw *TelemetryWidget) renderExpandedCharts(width int) []string {
 
 // RenderBrailleAreaGraph generates a high-resolution Unicode Braille continuous wave
 // area chart with solid fill under the curve (similar to btop / gotop).
-func RenderBrailleAreaGraph(points []float64, width, height int, maxValue float64, color lipgloss.Color) string {
+func RenderBrailleAreaGraph(points []float64, width, height int, maxValue float64, color lipgloss.TerminalColor) string {
 	return renderBrailleGraph(points, width, height, maxValue, color, true)
 }
 
 // RenderBrailleLineGraph generates a high-resolution Unicode Braille (2x4 dots per cell)
 // continuous wave line graph for a series of data points.
-func RenderBrailleLineGraph(points []float64, width, height int, maxValue float64, color lipgloss.Color) string {
+func RenderBrailleLineGraph(points []float64, width, height int, maxValue float64, color lipgloss.TerminalColor) string {
 	return renderBrailleGraph(points, width, height, maxValue, color, false)
 }
 
-func renderBrailleGraph(points []float64, width, height int, maxValue float64, color lipgloss.Color, filled bool) string {
+func renderBrailleGraph(points []float64, width, height int, maxValue float64, color lipgloss.TerminalColor, filled bool) string {
 	if width <= 0 {
 		width = 20
 	}
@@ -1250,7 +1250,7 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 	if peakCPU > 100.0 {
 		maxCPU = math.Ceil(peakCPU/50.0) * 50.0
 	}
-	cpuGraphStr := RenderBrailleAreaGraph(cpuPoints, graphWidth, 4, maxCPU, lipgloss.Color("#38BDF8"))
+	cpuGraphStr := RenderBrailleAreaGraph(cpuPoints, graphWidth, 4, maxCPU, colorAccent)
 	cpuGraphRows := strings.Split(cpuGraphStr, "\n")
 
 	peakRAM := float64(summary.PeakRSSBytes)
@@ -1266,7 +1266,7 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 	if maxRAM <= 0 {
 		maxRAM = 128 * 1024 * 1024
 	}
-	ramGraphStr := RenderBrailleAreaGraph(ramPoints, graphWidth, 4, maxRAM, lipgloss.Color("#10B981"))
+	ramGraphStr := RenderBrailleAreaGraph(ramPoints, graphWidth, 4, maxRAM, colorRunning)
 	ramGraphRows := strings.Split(ramGraphStr, "\n")
 
 	cpuYLabels := [4]string{
@@ -1346,14 +1346,14 @@ func (tw *TelemetryWidget) renderExpandedHistoricalCharts(width int, summary *Hi
 	if peakNetRate < 1024*1024 {
 		peakNetRate = 1024 * 1024
 	}
-	netGraphStr := RenderBrailleAreaGraph(netPoints, graphWidth, 4, peakNetRate*1.2, lipgloss.Color("#A855F7"))
+	netGraphStr := RenderBrailleAreaGraph(netPoints, graphWidth, 4, peakNetRate*1.2, colorPurple)
 	netGraphRows := strings.Split(netGraphStr, "\n")
 
 	peakDiskRate := maxDiskSample
 	if peakDiskRate < 1024*1024 {
 		peakDiskRate = 1024 * 1024
 	}
-	diskGraphStr := RenderBrailleAreaGraph(diskPoints, graphWidth, 4, peakDiskRate*1.2, lipgloss.Color("#F59E0B"))
+	diskGraphStr := RenderBrailleAreaGraph(diskPoints, graphWidth, 4, peakDiskRate*1.2, colorYellow)
 	diskGraphRows := strings.Split(diskGraphStr, "\n")
 
 	netYLabels := [4]string{

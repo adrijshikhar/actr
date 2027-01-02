@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -18,7 +20,7 @@ type Clipboard interface {
 	Copy(text string) error
 }
 
-// SystemClipboard implements Clipboard using OSC 52 with fallback to pbcopy.
+// SystemClipboard implements Clipboard with a local clipboard tool or OSC 52.
 type SystemClipboard struct{}
 
 // Copy sends text to the system clipboard.
@@ -29,48 +31,76 @@ func (s SystemClipboard) Copy(text string) error {
 // DefaultClipboard is the default Clipboard implementation.
 var DefaultClipboard Clipboard = SystemClipboard{}
 
+// lockedFile is a file whose writes do not interleave; it stays a term.File through embedding.
+type lockedFile struct {
+	*os.File
+	sync.Mutex
+}
+
+// Write writes p while holding the lock.
+func (f *lockedFile) Write(p []byte) (int, error) {
+	f.Lock()
+	defer f.Unlock()
+	return f.File.Write(p)
+}
+
+// WriteString is needed because io.WriteString would otherwise reach os.File around the lock.
+func (f *lockedFile) WriteString(s string) (int, error) {
+	f.Lock()
+	defer f.Unlock()
+	return f.File.WriteString(s)
+}
+
+// Output is the terminal shared by the renderer and OSC 52, so a copy never lands inside a frame.
+var Output = &lockedFile{File: os.Stdout}
+
 var (
-	clipboardMu     sync.Mutex
-	clipboardWriter io.Writer = os.Stdout
-	execCommand               = exec.Command
-	currentGOOS               = runtime.GOOS
+	clipboardMu         sync.Mutex
+	clipboardWriter     io.Writer = Output
+	execCommand                   = exec.Command
+	writeLocalClipboard           = clipboard.WriteAll
+	currentGOOS                   = runtime.GOOS
 )
 
-// CopyText copies text to the system clipboard using OSC 52 escape sequences
-// with a fallback to macOS pbcopy when running on darwin.
+// CopyText copies text with a local clipboard tool, or else with an OSC 52 escape sequence.
 func CopyText(text string) error {
-	return copyTextInternal(text, true)
+	_, err := copyText(text)
+	return err
 }
 
-func copyTextInternal(text string, allowStdoutOSC52 bool) error {
-	var oscErr error
-	clipboardMu.Lock()
-	w := clipboardWriter
-	if w != nil && (allowStdoutOSC52 || w != os.Stdout) {
-		b64 := base64.StdEncoding.EncodeToString([]byte(text))
-		osc52 := fmt.Sprintf("\x1b]52;c;%s\x07", b64)
-		_, oscErr = fmt.Fprint(w, osc52)
-	}
-	clipboardMu.Unlock()
-
-	if currentGOOS == "darwin" {
-		cmd := execCommand("pbcopy")
-		cmd.Stdin = strings.NewReader(text)
-		if pbErr := cmd.Run(); pbErr != nil {
-			if oscErr != nil {
-				return fmt.Errorf("copy to clipboard failed: pbcopy: %w; osc52: %w", pbErr, oscErr)
+// copyText also reports whether the text went to the terminal, which never confirms it.
+func copyText(text string) (viaTerminal bool, err error) {
+	var localErr error
+	// Over SSH a local tool would fill the clipboard of the wrong computer.
+	if os.Getenv("SSH_CONNECTION") == "" && os.Getenv("SSH_TTY") == "" {
+		switch {
+		case currentGOOS == "darwin":
+			cmd := execCommand("pbcopy")
+			cmd.Stdin = strings.NewReader(text)
+			if localErr = cmd.Run(); localErr == nil {
+				return false, nil
 			}
-			return pbErr
+		// The Termux clipboard tool hangs without its add-on app.
+		case currentGOOS == "linux" && os.Getenv("TERMUX_VERSION") == "" &&
+			(os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""):
+			if localErr = writeLocalClipboard(text); localErr == nil {
+				return false, nil
+			}
 		}
-		return nil
 	}
 
-	return oscErr
-}
-
-// ClipboardCopy is an alias for CopyText.
-func ClipboardCopy(text string) error {
-	return CopyText(text)
+	clipboardMu.Lock()
+	defer clipboardMu.Unlock()
+	if clipboardWriter == nil {
+		err = errors.New("no terminal output")
+	} else {
+		// shortcut: some terminals drop OSC 52 texts over about 75 KB, and tmux needs "set-clipboard on".
+		_, err = fmt.Fprintf(clipboardWriter, "\x1b]52;c;%s\x07", base64.StdEncoding.EncodeToString([]byte(text)))
+	}
+	if err != nil {
+		return true, fmt.Errorf("copy to clipboard failed: %w", errors.Join(localErr, err))
+	}
+	return true, nil
 }
 
 // SetClipboardWriterForTest allows unit tests to stub clipboardWriter.
@@ -98,27 +128,21 @@ type ClipboardResultMsg struct {
 	Err         error
 	Lines       int
 	IsSelection bool
+	ViaTerminal bool
 }
 
 // CopyTextCmd returns a tea.Cmd that copies text asynchronously using the given Clipboard.
-// When using the default SystemClipboard inside Bubbletea, it avoids writing raw OSC 52 bytes
-// directly to os.Stdout from a background goroutine to prevent racing the terminal renderer.
 func CopyTextCmd(c Clipboard, text string, lines int, isSelection bool) tea.Cmd {
 	return func() tea.Msg {
-		var err error
-		if c != nil {
-			if _, isSys := c.(SystemClipboard); isSys {
-				err = copyTextInternal(text, false)
-			} else {
-				err = c.Copy(text)
-			}
-		} else {
-			if _, isSys := DefaultClipboard.(SystemClipboard); isSys {
-				err = copyTextInternal(text, false)
-			} else {
-				err = DefaultClipboard.Copy(text)
-			}
+		if c == nil {
+			c = DefaultClipboard
 		}
-		return ClipboardResultMsg{Err: err, Lines: lines, IsSelection: isSelection}
+		msg := ClipboardResultMsg{Lines: lines, IsSelection: isSelection}
+		if _, isSys := c.(SystemClipboard); isSys {
+			msg.ViaTerminal, msg.Err = copyText(text)
+		} else {
+			msg.Err = c.Copy(text)
+		}
+		return msg
 	}
 }

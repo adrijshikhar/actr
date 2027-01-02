@@ -174,10 +174,10 @@ var (
 	normalMatchStyle     = lipgloss.NewStyle().Background(lipgloss.Color("226")).Foreground(lipgloss.Color("0"))
 	activeMatchStyle     = lipgloss.NewStyle().Background(lipgloss.Color("208")).Foreground(lipgloss.Color("0")).Bold(true)
 	selectedLogStyle     = lipgloss.NewStyle().Background(lipgloss.Color("#2563EB")).Foreground(lipgloss.Color("#FFFFFF"))
-	toastStyle           = lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E")).Bold(true)
-	logGutterStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("#475569"))
-	logGutterActiveStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#38BDF8")).Bold(true)
-	logGutterSep         = lipgloss.NewStyle().Foreground(lipgloss.Color("#334155")).Render("│ ")
+	toastStyle           = lipgloss.NewStyle().Foreground(colorGreen).Bold(true)
+	logGutterStyle       = lipgloss.NewStyle().Foreground(colorFaint)
+	logGutterActiveStyle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	logGutterSep         = lipgloss.NewStyle().Foreground(colorBorder)
 )
 
 // NewDashboardModel creates a new DashboardModel configured to connect to the given socket.
@@ -207,17 +207,17 @@ func NewDashboardModel(sockPath string) *DashboardModel {
 	ti.Prompt = "Search: "
 	ti.Placeholder = "[ query ]"
 	ti.CharLimit = 64
-	ti.PromptStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#38BDF8")).Bold(true)
-	ti.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFFFF"))
-	ti.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B"))
+	ti.PromptStyle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	ti.TextStyle = lipgloss.NewStyle().Foreground(colorInput)
+	ti.PlaceholderStyle = lipgloss.NewStyle().Foreground(colorDim)
 
 	lti := textinput.New()
 	lti.Prompt = "Find in logs: "
 	lti.Placeholder = "[ query ]"
 	lti.CharLimit = 64
-	lti.PromptStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#38BDF8")).Bold(true)
-	lti.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFFFF"))
-	lti.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B"))
+	lti.PromptStyle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	lti.TextStyle = lipgloss.NewStyle().Foreground(colorInput)
+	lti.PlaceholderStyle = lipgloss.NewStyle().Foreground(colorDim)
 
 	return &DashboardModel{
 		sockPath:                 sockPath,
@@ -1431,10 +1431,17 @@ func (m *DashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Err != nil {
 			return m, m.setToast("✖ Failed to copy to clipboard")
 		}
-		if msg.IsSelection {
-			return m, m.setToast("✓ Copied selection to clipboard")
+		what := "selection"
+		if !msg.IsSelection {
+			what = fmt.Sprintf("%d lines", msg.Lines)
+			if msg.Lines == 1 {
+				what = "1 line"
+			}
 		}
-		return m, m.setToast(fmt.Sprintf("✓ Copied %d lines to clipboard", msg.Lines))
+		if msg.ViaTerminal {
+			return m, m.setToast("Sent " + what + " to the clipboard of your terminal")
+		}
+		return m, m.setToast("✓ Copied " + what + " to clipboard")
 
 	case streamClosedMsg:
 		if m.streamCancel != nil {
@@ -3211,8 +3218,8 @@ func (m *DashboardModel) View() string {
 	m.telemetry.SetOffline(m.isOffline)
 	m.syncHistoricalHUD()
 
-	activeBorder := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#38BDF8"))
-	inactiveBorder := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#334155"))
+	activeBorder := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorAccent)
+	inactiveBorder := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorBorder)
 
 	var content string
 	if m.isZoomed {
@@ -3363,10 +3370,10 @@ func (m *DashboardModel) renderFooter() string {
 	} else {
 		if strings.Contains(leftStr, "follow:ON") {
 			parts := strings.Split(leftStr, "follow:ON")
-			left = dimStyle.Render(parts[0]) + lipgloss.NewStyle().Foreground(lipgloss.Color("#10B981")).Bold(true).Render("follow:ON") + dimStyle.Render(parts[1])
+			left = dimStyle.Render(parts[0]) + lipgloss.NewStyle().Foreground(colorRunning).Bold(true).Render("follow:ON") + dimStyle.Render(parts[1])
 		} else if strings.Contains(leftStr, "follow:OFF") {
 			parts := strings.Split(leftStr, "follow:OFF")
-			left = dimStyle.Render(parts[0]) + lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8")).Render("follow:OFF") + dimStyle.Render(parts[1])
+			left = dimStyle.Render(parts[0]) + lipgloss.NewStyle().Foreground(colorMuted).Render("follow:OFF") + dimStyle.Render(parts[1])
 		} else {
 			left = dimStyle.Render(leftStr)
 		}
@@ -3392,7 +3399,7 @@ func (m *DashboardModel) renderFooter() string {
 	// 1. Try wide format if clearance allows (needs at least 1 space gap)
 	wideText := fmt.Sprintf("HOST: %.1f%% CPU │ %.0f%% RAM │ %s Free │ Load: %.2f ",
 		sample.HostCPU, memPct, formatBytes(sample.DiskFreeBytes), sample.HostLoad1m)
-	wideRight := lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8")).Render(wideText)
+	wideRight := lipgloss.NewStyle().Foreground(colorMuted).Render(wideText)
 	wideW := lipgloss.Width(wideRight)
 
 	if m.width >= 100 && m.width >= leftW+wideW+1 {
@@ -3403,7 +3410,7 @@ func (m *DashboardModel) renderFooter() string {
 	// 2. Try compact format if clearance allows
 	compactText := fmt.Sprintf("HOST: %.0f%%C • %.0f%%M • %s ",
 		sample.HostCPU, memPct, formatBytes(sample.DiskFreeBytes))
-	compactRight := lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8")).Render(compactText)
+	compactRight := lipgloss.NewStyle().Foreground(colorMuted).Render(compactText)
 	compactW := lipgloss.Width(compactRight)
 
 	if m.width >= leftW+compactW+1 {
@@ -3472,7 +3479,7 @@ func renderRunnerState(width int, runnerName, sockPath, activeJob, activeStep st
 	if activeJob != "" {
 		badge := lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#38BDF8")).
+			Foreground(colorAccent).
 			Render("⚡ ACTR RUNNER ACTIVE")
 
 		statusLine := greenStyle.Render(fmt.Sprintf("● Workflow execution in progress: %s", activeJob))
@@ -3493,7 +3500,7 @@ func renderRunnerState(width int, runnerName, sockPath, activeJob, activeStep st
 	} else if offline {
 		badge := lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#F59E0B")).
+			Foreground(colorYellow).
 			Render("⚡ ACTR RUNNER OFFLINE")
 
 		statusLine := yellowStyle.Render("◉ OFFLINE (HISTORY) • Daemon offline, browsing local history")
@@ -3507,7 +3514,7 @@ func renderRunnerState(width int, runnerName, sockPath, activeJob, activeStep st
 	} else {
 		badge := lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#38BDF8")).
+			Foreground(colorAccent).
 			Render("⚡ ACTR RUNNER STANDBY")
 
 		statusLine := greenStyle.Render("● CONNECTED (LIVE) • Daemon listening for GitHub Actions workflow runs")
@@ -3636,9 +3643,9 @@ func (m *DashboardModel) formatLogGutter(lineIdx, totalLines int, isActive bool)
 	}
 	numStr := fmt.Sprintf("%*d ", digits, lineIdx+1)
 	if isActive {
-		return logGutterActiveStyle.Render(numStr) + logGutterSep
+		return logGutterActiveStyle.Render(numStr) + logGutterSep.Render("│ ")
 	}
-	return logGutterStyle.Render(numStr) + logGutterSep
+	return logGutterStyle.Render(numStr) + logGutterSep.Render("│ ")
 }
 
 var (
@@ -3755,13 +3762,13 @@ func (m *DashboardModel) scrollToMatch(lineIdx int) {
 func (m *DashboardModel) renderFindBar(width int) string {
 	var matchCounter string
 	if len(m.searchMatches) == 0 {
-		matchCounter = lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Render("(No matches)")
+		matchCounter = lipgloss.NewStyle().Foreground(colorNoMatch).Render("(No matches)")
 	} else {
 		counterText := fmt.Sprintf("(Match %d of %d)", m.currentMatchIdx+1, len(m.searchMatches))
-		matchCounter = lipgloss.NewStyle().Foreground(lipgloss.Color("#38BDF8")).Bold(true).Render(counterText)
+		matchCounter = lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render(counterText)
 	}
 
-	shortcuts := lipgloss.NewStyle().Foreground(lipgloss.Color("#64748B")).Render("[n: next, N: prev, Esc: dismiss]")
+	shortcuts := lipgloss.NewStyle().Foreground(colorDim).Render("[n: next, N: prev, Esc: dismiss]")
 	bar := fmt.Sprintf("%s %s %s", m.logSearchInput.View(), matchCounter, shortcuts)
 	if width > 0 && ansi.StringWidth(bar) > width {
 		bar = ansi.Truncate(bar, width, "")

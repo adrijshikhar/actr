@@ -131,7 +131,7 @@ actr monitor --demo           # launch simulation showcasing live and historical
 | `e` | Expand / collapse 4-graph telemetry HUD (CPU, RAM, Net I/O, Disk Write) |
 | `s` | Filter & search Explorer Tree |
 | `Ctrl+F` / `/` | Search within active step logs |
-| `c` | Copy highlighted / active step logs to system clipboard |
+| `c` | Copy highlighted / active step logs to the clipboard (over SSH and on Termux through your terminal) |
 | `z` | Toggle 100% full-screen log zoom |
 | `f` | Toggle auto-follow (tail) active step logs |
 | `Tab` | Switch focus between Tree and Log Viewport |
