@@ -38,7 +38,7 @@ function HistoryCard({ buffer, state }: { buffer: ReturnType<typeof useHistoryBu
 export function DesktopHistory(props: DesktopHistoryProps) {
   const ctx = useOptionalAppContext();
   const buffer = useHistoryBuffer(props.filters, props.initialRuns, Boolean(ctx?.isUnauthorized));
-  const reload = useHistorySync(ctx, buffer.refreshVisiblePage, props.onRefresh);
+  const reload = useHistorySync(ctx, buffer.refreshVisiblePage, props.onRefresh, buffer.error === 'unauthorized');
   const repositories = useKnownRepositories(ctx?.runners ?? [], buffer.runs);
 
   if (buffer.error === 'unauthorized') return null;
