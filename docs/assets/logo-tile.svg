@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" role="img" aria-label="actr logo">
+  <style>
+    .t { fill: #ffffff; stroke: #c9c9c9; }
+    .a { fill: #171717; }
+    @media (prefers-color-scheme: dark) { .t { fill: #0a0a0a; stroke: #454545; } .a { fill: #ededed; } }
+  </style>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" class="t"/>
+  <g transform="translate(8 8) scale(3)">
+    <path d="M1 0H4V1H1ZM4 1H5V4H4V3H1V2H4ZM0 3H1V4H0ZM1 4H4V5H1Z" class="a"/>
+    <path d="M4 4H5V5H4Z" fill="#0072f5"/>
+  </g>
+</svg>
