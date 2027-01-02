@@ -7,7 +7,6 @@ import { Input } from '@/components/ui/input';
 import { Note } from '@/components/ui/note';
 import { Chip } from '@/components/ui/phone';
 import { RollingCount } from '@/components/ui/rolling-count';
-import { AccessTokenBanner } from '@/components/ui/banner';
 import { useOptionalAppContext } from '../runners/useOptionalAppContext';
 import { HistoryFilterDrawer, STATUS_OPTIONS } from './HistoryFilterDrawer';
 import { toastCutoffLabels } from './historyBuffer';
@@ -70,7 +69,7 @@ export function PhoneHistory(props: PhoneHistoryProps) {
   useTopBar({ onReload: reload });
   const repositories = useKnownRepositories(ctx?.runners ?? [], list.runs);
 
-  if (list.error === 'unauthorized') return <AccessTokenBanner />;
+  if (list.error === 'unauthorized') return null;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2">

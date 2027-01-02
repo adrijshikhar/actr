@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, waitFor, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunnerInfo, RunRecord, StatusResponse } from '@/lib/api';
@@ -75,14 +75,15 @@ describe('DashboardView metrics and recent runs', () => {
       status: BASE_STATUS, runs: [makeRun('before')], runners: BASE_RUNNERS,
       totalRunsCount: 101, onSelectRun: vi.fn(),
     };
+    const runCalls = () => fetchMock.mock.calls.filter(([url]) => url !== '/api/name').length;
     const { rerender } = render(<DashboardView {...props} />);
     expect(await screen.findByRole('button', { name: /Failed in 24 hours/i })).toBeInTheDocument();
     rerender(<DashboardView {...props} runs={[makeRun('after')]} />);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(runCalls()).toBe(1);
 
     rerender(<DashboardView {...props} isUnauthorized />);
     expect(screen.queryByRole('button', { name: /Failed in 24 hours/i })).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(runCalls()).toBe(1);
   });
 
   it('uses server totalRunsCount, renders slots ring without %, and clicks Failed in 24 hours', async () => {
@@ -368,5 +369,45 @@ describe('DashboardView after failed requests', () => {
       />
     );
     expect(screen.getByText('512 MB of 8 GB')).toBeInTheDocument();
+  });
+});
+
+describe('DashboardView unencrypted connection note', () => {
+  it('Dashboard shows the note only when unencrypted', async () => {
+    let unencrypted = false;
+    let failName = false;
+    fetchMock.mockImplementation((url: string) => {
+      if (url === '/api/name') {
+        if (failName) return Promise.reject(new TypeError('offline'));
+        return Promise.resolve(Response.json({
+          name: 'box', own_name: false, runner_version: '', web_version: '0.5.0', role: 'admin', unencrypted,
+        }));
+      }
+      return Promise.resolve(Response.json({ runs: [], total: 0 }));
+    });
+
+    const { unmount } = render(
+      <DashboardView status={BASE_STATUS} runs={[]} runners={BASE_RUNNERS} onSelectRun={vi.fn()} />
+    );
+    await screen.findByText('Recent runs');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/name', expect.anything()));
+    expect(screen.queryByText('This connection is not encrypted')).not.toBeInTheDocument();
+    unmount();
+
+    unencrypted = true;
+    const { unmount: unmount2 } = render(
+      <DashboardView status={BASE_STATUS} runs={[]} runners={BASE_RUNNERS} onSelectRun={vi.fn()} />
+    );
+    const note = await screen.findByRole('status');
+    expect(note).toHaveTextContent('This connection is not encrypted');
+    expect(note).toHaveTextContent(
+      'Others in this network can read your access key. Use an HTTPS address, or set allow_http in web.yaml if you trust the network.'
+    );
+    unmount2();
+
+    failName = true;
+    render(<DashboardView status={BASE_STATUS} runs={[]} runners={BASE_RUNNERS} onSelectRun={vi.fn()} />);
+    await screen.findByText('Recent runs');
+    expect(screen.queryByText('This connection is not encrypted')).not.toBeInTheDocument();
   });
 });

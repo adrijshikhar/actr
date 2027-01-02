@@ -89,11 +89,11 @@ describe('HistoryView load states', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows an access message for a rejected token', async () => {
+  it('renders nothing for a rejected session without showing Access token needed', async () => {
     vi.stubGlobal('fetch', vi.fn(() => jsonRes({ error: 'Unauthorized' }, 401)));
-    renderHistory();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Access token needed');
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const { container } = renderHistory();
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(screen.queryByText('Access token needed')).not.toBeInTheDocument();
     expect(screen.queryByText('No runs yet')).not.toBeInTheDocument();
   });
 
