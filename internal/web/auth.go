@@ -293,7 +293,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
-	api := strings.HasPrefix(r.URL.Path, "/api/")
+	api := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == mcpPath
 	proxied := strings.HasPrefix(r.URL.Path, serversPrefix)
 	if api || proxied {
 		w.Header().Set("Cache-Control", "no-store")

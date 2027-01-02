@@ -199,6 +199,46 @@ In the page, open **Settings → Servers → Add server**, and enter the printed
 - **Observer.** With an `observer` key you see the controls, but they are disabled and say `Needs an admin key`. The role of the saved key counts for that server. To manage the server list, you need the role `admin` on this computer.
 - **Job containers** cannot mount the actr config folder, a folder that contains it, or anything inside it. The job's own workspace and temporary folder are not affected. Such a job fails with `reaches the actr config folder and is not allowed`.
 
+## Connect an agent
+
+An agent such as Claude Code can look at this actr over MCP. Use the address of the dashboard with `/mcp` at the end. The agent can only look. It cannot change anything.
+
+On the server, make a key for the agent. It has the role `observer`:
+
+```sh
+actr keys create my-agent
+```
+
+Where the agent runs, add the server. The key is shown one time, when you make it:
+
+```sh
+claude mcp add --transport http home-server http://192.168.1.20:18490/mcp --header "Authorization: Bearer <key>"
+```
+
+For the actr on this computer. No key is needed, unless the dashboard is also open to others (a network `host` or a `public_url`); then add the same `--header`:
+
+```sh
+claude mcp add --transport http actr http://127.0.0.1:18490/mcp
+```
+
+Each server is its own entry. The dashboard must run (`actr web start`, or `actr web`).
+
+| Tool | What the agent gets |
+|---|---|
+| `actr_status` | Server name, version, runner connected or not, slots, runners, CPU and memory |
+| `actr_list_runs` | Runs, newest first. Filter by repo, status or search. Paged |
+| `actr_get_run` | One run with its steps. `run` is a full id or `latest` |
+| `actr_get_logs` | Log lines of a run, or of one step: the last lines, or read on from an offset. At most 50 KB of text per answer |
+| `actr_get_events` | Runner activity, newest first |
+| `actr_watch_run` | Waits until a run ends, for up to 50 seconds |
+
+Good to know:
+
+- Give each agent an `observer` key of its own. Then `actr keys revoke <name>` stops one agent, and the others keep working.
+- No agent can reach secrets or keys, or start and stop anything, through MCP. This holds for every key, also an `admin` key.
+- Log text comes from workflows. It can contain instructions for an agent. actr marks the text as data, but do not let an agent follow it blindly.
+- Clients that accept only an OAuth login cannot connect.
+
 ## `web.yaml`
 
 The web settings are in `web.yaml` in the config folder (`~/.actr`).

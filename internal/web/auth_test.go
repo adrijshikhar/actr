@@ -61,6 +61,7 @@ var wantRoles = map[string]webauth.Role{
 	"POST /api/keys":                  webauth.Admin,
 	"POST /api/keys/{name}/rotate":    webauth.Admin,
 	"DELETE /api/keys/{name}":         webauth.Admin,
+	"/mcp":                            webauth.Observer,
 }
 
 // authServer has fakes for everything that would reach this computer's service.
@@ -117,7 +118,10 @@ func bearer(key string) map[string]string {
 
 // split turns a route pattern into a method and a request path.
 func split(pattern string) (method, target string) {
-	method, target, _ = strings.Cut(pattern, " ")
+	method, target, found := strings.Cut(pattern, " ")
+	if !found {
+		method, target = "POST", pattern // a route for every method
+	}
 	return method, strings.NewReplacer("{id}", "x", "{key}", "x", "{name}", "x").Replace(target)
 }
 
@@ -160,7 +164,7 @@ func TestRolesAreEnforced(t *testing.T) {
 		if min == "" {
 			continue
 		}
-		if method != "GET" && pattern != "POST /api/logout" {
+		if method != "GET" && pattern != "POST /api/logout" && pattern != "/mcp" {
 			assert.Equal(t, http.StatusForbidden, serve(t, srv, call{method: method, target: target, header: observer}).Code, pattern)
 		}
 		code := serve(t, srv, call{method: method, target: target, header: admin}).Code

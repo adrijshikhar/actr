@@ -163,6 +163,7 @@ type Server struct {
 	now             func() time.Time
 	sleep           func(context.Context, time.Duration)
 	streamRecheck   time.Duration
+	watchEvery      time.Duration // how often actr_watch_run looks at its run
 	wrong           wrongKeys
 }
 
@@ -214,6 +215,7 @@ func NewServer(cfg ServerConfig) *Server {
 		mux:             http.NewServeMux(),
 		startTime:       time.Now(),
 		stopCh:          make(chan struct{}),
+		watchEvery:      2 * time.Second,
 		shutdownDone:    make(chan struct{}),
 		serviceStatusFn: service.Status,
 		serviceStartFn:  service.Start,
@@ -286,6 +288,7 @@ func (s *Server) routes() {
 
 	s.serverRoutes()
 	s.keyRoutes()
+	s.mcpRoutes()
 
 	// Catch-all API 404 to ensure API routes never return HTML SPA fallback
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
