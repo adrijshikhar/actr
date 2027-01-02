@@ -4,7 +4,7 @@ export type DaemonAction = 'start' | 'stop' | 'restart';
 export type DaemonFailure = { title: string; description?: string };
 export type DaemonActionOptions = {
   signal?: AbortSignal;
-  inline?: boolean;
+  showFailureInline?: () => boolean;
   pollIntervalMs?: number;
   timeoutMs?: number;
 };

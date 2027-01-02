@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '@/components/shell/AppShell';
@@ -93,6 +93,63 @@ describe('SecretsView key validation and Replace secret', () => {
     expect(screen.getByText('This name exists. Saving replaces its value.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Replace secret' })).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Replace secret' })).toBeInTheDocument();
+  });
+
+  it('waits for a fresh list and asks for confirmation before replacing a newly discovered key', async () => {
+    const user = userEvent.setup();
+    let finishList!: (response: Response) => void;
+    const pendingList = new Promise<Response>((resolve) => { finishList = resolve; });
+    const existingKey = [{ key: 'GITHUB_TOKEN', provider: 'keychain' }];
+    const fetchMock = vi.fn().mockResolvedValueOnce(await jsonRes([])).mockReturnValueOnce(pendingList);
+    const save = vi.fn(() => jsonRes({ status: 'saved', key: 'GITHUB_TOKEN' }, 201));
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? save() : jsonRes(existingKey)
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderWithTooltip(<SecretsView />);
+    await screen.findByText('No secrets stored');
+    await user.click(screen.getAllByRole('button', { name: 'Add secret' })[0]);
+
+    const keyInput = screen.getByLabelText(/Key name/);
+    await user.type(keyInput, ' GITHUB_TOKEN ');
+    await user.type(screen.getByLabelText(/Secret value/), 'val');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/secrets', expect.not.objectContaining({ method: 'POST' }));
+    expect(keyInput).toHaveAttribute('readonly');
+    expect(save).not.toHaveBeenCalled();
+
+    finishList(await jsonRes(existingKey));
+    const replaceButton = await screen.findByRole('button', { name: 'Replace secret' });
+    expect(screen.getByText('This name exists. Saving replaces its value.')).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+
+    await user.click(replaceButton);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.slice(0, 4).map(([, init]) => init?.method ?? 'GET')).toEqual([
+      'GET', 'GET', 'GET', 'POST',
+    ]);
+  });
+
+  it('shows the list error inline and does not write the secret when the fresh list fails', async () => {
+    const user = userEvent.setup();
+    const save = vi.fn(() => jsonRes({ status: 'saved', key: 'SSH_KEY' }, 201));
+    const fetchMock = vi.fn().mockResolvedValueOnce(await jsonRes([]));
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? save() : jsonRes({ error: 'failed to list secrets' }, 500)
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderWithTooltip(<SecretsView />);
+    await screen.findByText('No secrets stored');
+    await user.click(screen.getAllByRole('button', { name: 'Add secret' })[0]);
+    await user.type(screen.getByLabelText(/Key name/), 'SSH_KEY');
+    await user.type(screen.getByLabelText(/Secret value/), 'val');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+
+    const dialog = within(screen.getByRole('dialog', { name: 'Add secret' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('failed to list secrets');
+    expect(screen.getByRole('button', { name: 'Save secret' })).toBeEnabled();
+    expect(save).not.toHaveBeenCalled();
   });
 });
 

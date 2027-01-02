@@ -105,12 +105,12 @@ function useServiceActions(
     } catch (error) {
       if (options?.signal?.aborted) return;
       void pollGlobal();
-      if (isUnauthorizedError(error)) return { title: 'Access token needed' };
-      const failure = getDaemonFailure(error);
-      if (!options?.inline) {
+      const unauthorized = isUnauthorizedError(error);
+      const failure = unauthorized ? { title: 'Access token needed' } : getDaemonFailure(error);
+      if (!options?.showFailureInline?.()) {
         pushToast({
           id: `daemon-${action}-error-${Date.now()}`, kind: 'error', ...failure,
-          action: { label: 'Try again', onClick: () => void performAction(action) },
+          action: unauthorized ? undefined : { label: 'Try again', onClick: () => void performAction(action) },
         });
       }
       return failure;

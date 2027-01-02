@@ -42,39 +42,40 @@ function useStopDaemonAction(opts: {
 }) {
   const [stopping, setStopping] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const abortRef = React.useRef<AbortController | null>(null);
+  const active = React.useRef<symbol | null>(null);
 
-  React.useEffect(() => {
-    if (opts.open) return;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setStopping(false);
-    setError(null);
+  React.useLayoutEffect(() => {
+    if (!opts.open) {
+      setStopping(false);
+      setError(null);
+    }
+    return () => { active.current = null; };
   }, [opts.open]);
 
-  React.useEffect(() => () => abortRef.current?.abort(), []);
-
   const confirmStop = async () => {
-    if (abortRef.current) return;
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
+    if (active.current) return;
+    const action = Symbol();
+    active.current = action;
+    const visible = () => active.current === action;
     setStopping(true);
     setError(null);
-    const options = { signal: ctrl.signal, inline: true, pollIntervalMs: opts.pollIntervalMs, timeoutMs: opts.timeoutMs };
+    const options = { showFailureInline: visible, pollIntervalMs: opts.pollIntervalMs, timeoutMs: opts.timeoutMs };
     try {
       if (opts.stop) {
         const failure = await opts.stop(options);
-        if (ctrl.signal.aborted) return;
+        if (!visible()) return;
         if (failure) { setError(daemonFailureMessage(failure)); return; }
       } else {
         await runDaemonAction('stop', options);
       }
-      if (!ctrl.signal.aborted) await opts.onSuccess();
+      if (visible()) await opts.onSuccess();
     } catch (error) {
-      if (!ctrl.signal.aborted) setError(daemonFailureMessage(getDaemonFailure(error)));
+      if (visible()) setError(daemonFailureMessage(getDaemonFailure(error)));
     } finally {
-      if (abortRef.current === ctrl) abortRef.current = null;
-      if (!ctrl.signal.aborted) setStopping(false);
+      if (visible()) {
+        active.current = null;
+        setStopping(false);
+      }
     }
   };
 

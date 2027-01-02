@@ -149,6 +149,8 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
   const [copied, setCopied] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [phonePage, setPhonePage] = useState(0);
+  const pendingPhoneMatch = useRef<number | null>(null);
+  const previousMatch = useRef<{ query: string; line: number; logs: string[]; isPhone: boolean } | null>(null);
 
   const { containerHeight, setContainerHeight } = useContainerMetrics(containerRef, isFullscreen, isPhone);
   const parsedLines = useMemo(() => parseAllLogLines(logs, logTimes), [logs, logTimes]);
@@ -156,12 +158,33 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
 
   useEffect(() => { setActiveMatchIndex(0); }, [searchQuery]);
   useEffect(() => { setPhonePage((page) => Math.min(page, Math.max(0, Math.ceil(parsedLines.length / 500) - 1))); }, [parsedLines.length]);
+  const activeMatchLine = searchMatches[activeMatchIndex];
   useEffect(() => {
-    const lineIdx = searchMatches[activeMatchIndex];
+    const lineIdx = activeMatchLine;
+    const previous = previousMatch.current;
+    previousMatch.current = lineIdx === undefined ? null : { query: searchQuery, line: lineIdx, logs, isPhone };
+    if (previous && lineIdx !== undefined && previous.query === searchQuery && previous.isPhone === isPhone) {
+      const removed = previous.line - lineIdx;
+      const overlap = Math.min(previous.logs.length - removed, logs.length);
+      if (removed >= 0 && (removed === 0 || previous.logs !== logs) && overlap > lineIdx && previous.logs.slice(removed, removed + overlap).every((line, i) => line === logs[i])) return;
+    }
+    pendingPhoneMatch.current = null;
     if (lineIdx === undefined || !containerRef.current) return;
-    if (isPhone) { setPhonePage(Math.floor((parsedLines.length - 1 - lineIdx) / 500)); return; }
+    setIsStickyPinned(false);
+    if (isPhone) {
+      pendingPhoneMatch.current = lineIdx;
+      setPhonePage(Math.floor((parsedLines.length - 1 - lineIdx) / 500));
+      return;
+    }
     containerRef.current.scrollTo({ top: Math.max(0, lineIdx * LINE_HEIGHT - containerHeight / 2), behavior: 'smooth' });
-  }, [searchMatches, activeMatchIndex, containerHeight, isPhone, parsedLines.length]);
+  }, [searchQuery, activeMatchLine, isPhone, logs]);
+  useEffect(() => {
+    const container = containerRef.current;
+    const line = pendingPhoneMatch.current === null ? null : container?.querySelector<HTMLElement>(`#log-line-${pendingPhoneMatch.current}`);
+    if (!container || !line) return;
+    line.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    pendingPhoneMatch.current = null;
+  }, [phonePage, activeMatchLine, searchQuery, isPhone]);
   useEffect(() => {
     if (isStickyPinned && containerRef.current) containerRef.current.scrollTop = containerRef.current.scrollHeight;
   }, [logs, isStickyPinned]);

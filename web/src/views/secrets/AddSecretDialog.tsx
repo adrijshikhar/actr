@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { TriangleAlert } from 'lucide-react';
-import { createSecret } from '@/lib/api';
+import { createSecret, secretExists } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -46,6 +46,7 @@ function useAddSecretState(open: boolean, existingKeys: Set<string>) {
   const [submitAttempted, setSubmitAttempted] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [discoveredKey, setDiscoveredKey] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
@@ -55,18 +56,19 @@ function useAddSecretState(open: boolean, existingKeys: Set<string>) {
     setKeyTouched(false);
     setSubmitAttempted(false);
     setSubmitError(null);
+    setDiscoveredKey(null);
   }, [open]);
 
   const trimmedKey = keyName.trim();
   const keyError = keyTouched || submitAttempted ? validateSecretKey(keyName, submitAttempted) : null;
   const valueError = submitAttempted && secretValue.length === 0 ? 'Secret value is required.' : null;
-  const isDuplicate = !keyError && trimmedKey.length > 0 && existingKeys.has(trimmedKey);
+  const isDuplicate = !keyError && trimmedKey.length > 0 && (existingKeys.has(trimmedKey) || trimmedKey === discoveredKey);
 
   return {
     keyName, setKeyName, secretValue, setSecretValue, masked, setMasked,
     setKeyTouched, submitAttempted, setSubmitAttempted,
     submitting, setSubmitting, submitError, setSubmitError,
-    trimmedKey, keyError, valueError, isDuplicate,
+    trimmedKey, keyError, valueError, isDuplicate, setDiscoveredKey,
   };
 }
 
@@ -93,6 +95,7 @@ function AddSecretFields({
           type="text"
           sizeVariant={isPhone ? 'phone' : 'default'}
           value={form.keyName}
+          readOnly={form.submitting}
           onChange={(e) => form.setKeyName(e.target.value)}
           onBlur={() => { if (form.keyName.trim().length > 0 || form.submitAttempted) form.setKeyTouched(true); }}
           placeholder="NPM_TOKEN"
@@ -112,6 +115,7 @@ function AddSecretFields({
           masked={form.masked}
           onMaskedChange={form.setMasked}
           value={form.secretValue}
+          readOnly={form.submitting}
           onChange={(e) => form.setSecretValue(e.target.value)}
           placeholder="Paste the value"
           error={form.valueError ?? undefined}
@@ -161,6 +165,7 @@ export function AddSecretDialog({ open, existingKeys, isPhone, onOpenChange, onS
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.submitting) return;
     form.setSubmitAttempted(true);
     form.setKeyTouched(true);
     form.setSubmitError(null);
@@ -168,8 +173,13 @@ export function AddSecretDialog({ open, existingKeys, isPhone, onOpenChange, onS
 
     try {
       form.setSubmitting(true);
+      const replaced = await secretExists(form.trimmedKey);
+      if (replaced && !form.isDuplicate) {
+        form.setDiscoveredKey(form.trimmedKey);
+        return;
+      }
       await createSecret(form.trimmedKey, form.secretValue, 'global');
-      await onSaved(form.trimmedKey, existingKeys.has(form.trimmedKey));
+      await onSaved(form.trimmedKey, replaced);
       onOpenChange(false);
     } catch (err) {
       form.setSubmitError(extractErrorMessage(err, 'Failed to save secret.'));

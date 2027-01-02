@@ -173,17 +173,20 @@ function DaemonStatusControls({
 function useDaemonActions(props: SettingsDaemonSectionProps) {
   const [localAction, setLocalAction] = React.useState<LocalAction>('idle');
   const [startError, setStartError] = React.useState(props.startErrorMessage ?? null);
-  const controller = React.useRef<AbortController | null>(null);
-  React.useEffect(() => () => controller.current?.abort(), []);
+  const pending = React.useRef(false);
+  const visible = React.useRef(false);
+  React.useLayoutEffect(() => {
+    visible.current = true;
+    return () => { visible.current = false; };
+  }, []);
   React.useEffect(() => {
     if (props.startErrorMessage !== undefined) setStartError(props.startErrorMessage);
   }, [props.startErrorMessage]);
 
   const run = async (action: Exclude<LocalAction, 'idle'>) => {
-    if (controller.current || props.serviceActionPending) return;
-    const operation = new AbortController();
-    controller.current = operation;
-    const options = { signal: operation.signal, inline: true };
+    if (pending.current || props.serviceActionPending) return;
+    pending.current = true;
+    const options = { showFailureInline: () => visible.current };
     setLocalAction(action);
     setStartError(null);
     try {
@@ -193,20 +196,17 @@ function useDaemonActions(props: SettingsDaemonSectionProps) {
       else if (props.onRestartDaemon) failure = await props.onRestartDaemon(options);
       else {
         await runDaemonAction('restart', options);
-        if (operation.signal.aborted) return;
         await props.onRefreshAll?.();
-        if (!operation.signal.aborted) {
-          props.pushToast({ id: `daemon-restarted-${Date.now()}`, kind: 'success', title: 'Daemon restarted' });
-        }
+        props.pushToast({ id: `daemon-restarted-${Date.now()}`, kind: 'success', title: 'Daemon restarted' });
       }
-      if (failure && !operation.signal.aborted) setStartError(daemonFailureMessage(failure));
+      if (failure && visible.current) setStartError(daemonFailureMessage(failure));
     } catch (error) {
-      if (!operation.signal.aborted) {
-        setStartError(daemonFailureMessage(action === 'starting' ? startCommandFailure : getDaemonFailure(error)));
-      }
+      const failure = action === 'starting' ? startCommandFailure : getDaemonFailure(error);
+      if (visible.current) setStartError(daemonFailureMessage(failure));
+      else props.pushToast({ id: `daemon-error-${Date.now()}`, kind: 'error', ...failure });
     } finally {
-      controller.current = null;
-      if (!operation.signal.aborted) setLocalAction('idle');
+      pending.current = false;
+      if (visible.current) setLocalAction('idle');
     }
   };
 

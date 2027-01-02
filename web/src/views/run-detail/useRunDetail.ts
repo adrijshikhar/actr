@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  fetchLogs,
   fetchRun,
   fetchRunMetrics,
   ApiError,
@@ -11,13 +10,8 @@ import {
 import { subscribeLogs, type SSELogEvent } from '@/lib/sse';
 import { isRunningStatus, normalizeStatus } from '@/lib/status';
 import { findFailedStep } from './metrics';
-import { DEFAULT_LOG_LIMIT, MAX_LOG_LIMIT, useStepLogs } from './useStepLogs';
+import { DEFAULT_LOG_LIMIT, useLogTail } from './useStepLogs';
 export { DEFAULT_LOG_LIMIT, MAX_LOG_LIMIT } from './useStepLogs';
-
-export interface StoredLogLine {
-  line: string;
-  stepId?: string;
-}
 
 function isLiveStatus(status?: string): boolean {
   return isRunningStatus(status) || status === 'pending';
@@ -48,58 +42,112 @@ function markStepRunning(prev: StepMetadata[], stepId: string): StepMetadata[] {
   return updated;
 }
 
-async function fetchInitialMetrics(runId: string): Promise<TelemetrySample[] | null> {
-  const metrics = await fetchRunMetrics(runId);
+async function fetchInitialMetrics(runId: string, signal?: AbortSignal): Promise<TelemetrySample[] | null> {
+  const metrics = await fetchRunMetrics(runId, signal);
   return metrics?.length ? metrics : null;
 }
 
 function useLiveStreamEffect(
   runId: string | null,
   runStatus: string | undefined,
-  selectedStepIdRef: React.MutableRefObject<string | null>,
-  logLimitRef: React.MutableRefObject<number>,
+  appendLog: (line: string, stepId?: string) => void,
+  reloadLogs: () => Promise<void>,
   setRun: React.Dispatch<React.SetStateAction<RunRecord | null>>,
   setSteps: React.Dispatch<React.SetStateAction<StepMetadata[]>>,
-  setLogLines: React.Dispatch<React.SetStateAction<StoredLogLine[]>>,
-  appendStepLog: (line: string) => void,
   setMetrics: React.Dispatch<React.SetStateAction<TelemetrySample[]>>,
   setStreamOpen: React.Dispatch<React.SetStateAction<string | null>>
 ) {
   const live = isLiveStatus(runStatus);
   useEffect(() => {
     if (!runId || !live) return;
-    let active = true;
-    let polling = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let needsRecovery = false;
+    let usePersistedLogs = false;
+    let refreshingLogs = false;
+    let statusVersion = 0;
+    let stepsVersion = 0;
+    let runRequest = 0;
+    let pollingRun = false;
+    let pollingMetrics = false;
+
+    async function refreshRun() {
+      const request = ++runRequest;
+      const statusAtRequest = statusVersion;
+      const stepsAtRequest = stepsVersion;
+      try {
+        const data = await fetchRun(runId!, signal);
+        if (signal.aborted || request !== runRequest) return;
+        if (statusVersion === statusAtRequest || isTerminalStatus(data.status)) setRun(data);
+        if (stepsVersion === stepsAtRequest || isTerminalStatus(data.status)) setSteps(data.steps ?? []);
+      } catch { /* Retry on the next poll. */ }
+    }
+
+    function refreshLogs() {
+      if (refreshingLogs) return;
+      refreshingLogs = true;
+      void reloadLogs().finally(() => { refreshingLogs = false; });
+    }
+
     const unsub = subscribeLogs(runId, (evt: SSELogEvent) => {
-      if (!active) return;
-      const text = evt.log_line || evt.line;
-      if (text) {
-        setLogLines((prev) => [...prev, { line: text, stepId: evt.step_id }].slice(-logLimitRef.current));
-        if (evt.step_id && evt.step_id === selectedStepIdRef.current) {
-          appendStepLog(text);
+      if (signal.aborted) return;
+      const text = evt.log_line ?? evt.line;
+      if (text !== undefined) {
+        if (!usePersistedLogs) appendLog(text, evt.step_id);
+        if (evt.step_id && !evt.step) {
+          stepsVersion++;
+          setSteps((prev) => markStepRunning(prev, evt.step_id!));
         }
-        if (evt.step_id && !evt.step) setSteps((prev) => markStepRunning(prev, evt.step_id!));
       }
-      if (evt.step) setSteps((prev) => applyStepEvent(prev, evt.step as StepMetadata));
+      if (evt.step) {
+        stepsVersion++;
+        setSteps((prev) => applyStepEvent(prev, evt.step as StepMetadata));
+      }
       if (evt.job?.status) {
-        setRun((prev) => (prev ? { ...prev, status: evt.job!.status } : prev));
+        statusVersion++;
+        setRun((prev) => (prev ? { ...prev, status: evt.job.status } : prev));
       } else if (evt.type === 'job_complete' || evt.type === 'run_finished') {
-        void fetchRun(runId).then((run) => { if (active) setRun(run); }).catch(() => {});
+        void refreshRun();
       }
     }, {
-      onOpen: () => { if (active) setStreamOpen(runId); },
-      onError: () => { if (active) setStreamOpen(null); },
+      onOpen: () => {
+        if (signal.aborted) return;
+        setStreamOpen(runId);
+        if (needsRecovery) {
+          needsRecovery = false;
+          void refreshRun();
+          refreshLogs();
+        }
+      },
+      onError: () => {
+        if (signal.aborted) return;
+        needsRecovery = true;
+        // The snapshot and stream have no shared cursor for deduplicating recovered lines.
+        usePersistedLogs = true;
+        setStreamOpen(null);
+      },
     });
-    const interval = setInterval(async () => {
-      if (!active || polling) return;
-      polling = true;
-      try {
-        const m = await fetchInitialMetrics(runId);
-        if (active && m) setMetrics(m);
-      } catch { /* Ignore */ } finally { polling = false; }
+
+    const interval = setInterval(() => {
+      if (usePersistedLogs && !needsRecovery) refreshLogs();
+      if (!pollingRun) {
+        pollingRun = true;
+        void refreshRun().finally(() => { pollingRun = false; });
+      }
+      if (!pollingMetrics) {
+        pollingMetrics = true;
+        void fetchInitialMetrics(runId, signal).then((metrics) => {
+          if (!signal.aborted && metrics) setMetrics(metrics);
+        }).catch(() => {}).finally(() => { pollingMetrics = false; });
+      }
     }, 2500);
-    return () => { active = false; setStreamOpen(null); unsub(); clearInterval(interval); };
-  }, [runId, live, selectedStepIdRef, logLimitRef, setRun, setSteps, setLogLines, appendStepLog, setMetrics, setStreamOpen]);
+    return () => {
+      controller.abort();
+      setStreamOpen(null);
+      unsub();
+      clearInterval(interval);
+    };
+  }, [runId, live, appendLog, reloadLogs, setRun, setSteps, setMetrics, setStreamOpen]);
 }
 
 function useTerminalRefresh(
@@ -140,121 +188,90 @@ function usePhoneFailedStepAutoSelect(
   }, [isPhone, runStatus, steps, selectedStepId, userSelectedRef, setSelectedStepId]);
 }
 
-function useRunLoader(
-  runId: string | null,
-  logLimitRef: React.MutableRefObject<number>,
-  loadSeqRef: React.MutableRefObject<number>,
-  setRun: React.Dispatch<React.SetStateAction<RunRecord | null>>,
-  setSteps: React.Dispatch<React.SetStateAction<StepMetadata[]>>,
-  setMetrics: React.Dispatch<React.SetStateAction<TelemetrySample[]>>,
-  setLogLines: React.Dispatch<React.SetStateAction<StoredLogLine[]>>,
-  setLogsTruncated: React.Dispatch<React.SetStateAction<boolean>>,
-  setLoading: React.Dispatch<React.SetStateAction<boolean>>,
-  setError: React.Dispatch<React.SetStateAction<string | null>>
-) {
-  return useCallback(async () => {
-    if (!runId) return;
-    const seq = ++loadSeqRef.current;
-    try {
-      setLoading(true);
-      setError(null);
-      const runData = await fetchRun(runId);
-      if (seq !== loadSeqRef.current) return;
-      setRun(runData);
-      if (runData.steps?.length) setSteps(runData.steps);
-      const m = await fetchInitialMetrics(runId).catch(() => null);
-      if (seq === loadSeqRef.current && m) setMetrics(m);
-      const res = await fetchLogs(runId, undefined, { tail: true, maxLines: logLimitRef.current }).catch(() => {
-        if (seq === loadSeqRef.current) setError('Could not load logs. Try refreshing.');
-        return null;
-      });
-      if (seq === loadSeqRef.current && res) {
-        setLogLines((res.logs || []).map((line) => ({ line })));
-        setLogsTruncated(Boolean(res.truncated));
-      }
-    } catch (error) {
-      if (seq === loadSeqRef.current) setError(error instanceof ApiError && error.status === 404 ? 'Run not found.' : 'Could not load this run. Try refreshing.');
-    } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
-    }
-  }, [runId, logLimitRef, loadSeqRef, setRun, setSteps, setMetrics, setLogLines, setLogsTruncated, setLoading, setError]);
-}
-
-function useLoadMoreLogs(
-  runId: string | null,
-  loadingMoreLogs: boolean,
-  logLimit: number,
-  loadSeqRef: React.MutableRefObject<number>,
-  logLimitRef: React.MutableRefObject<number>,
-  setLoadingMoreLogs: React.Dispatch<React.SetStateAction<boolean>>,
-  setLogLimit: React.Dispatch<React.SetStateAction<number>>,
-  setLogLines: React.Dispatch<React.SetStateAction<StoredLogLine[]>>,
-  setLogsTruncated: React.Dispatch<React.SetStateAction<boolean>>,
-  setError: React.Dispatch<React.SetStateAction<string | null>>
-) {
-  return useCallback(async () => {
-    if (!runId || loadingMoreLogs || logLimit >= MAX_LOG_LIMIT) return;
-    const seq = loadSeqRef.current;
-    try {
-      setLoadingMoreLogs(true);
-      const res = await fetchLogs(runId, undefined, { tail: true, maxLines: MAX_LOG_LIMIT });
-      if (seq !== loadSeqRef.current) return;
-      logLimitRef.current = MAX_LOG_LIMIT;
-      setLogLimit(MAX_LOG_LIMIT);
-      setLogLines((res.logs || []).map((line) => ({ line })));
-      setLogsTruncated(Boolean(res.truncated));
-    } catch {
-      if (seq === loadSeqRef.current) setError('Could not load more logs. Try again.');
-    } finally {
-      if (seq === loadSeqRef.current) setLoadingMoreLogs(false);
-    }
-  }, [runId, loadingMoreLogs, logLimit, loadSeqRef, logLimitRef, setLoadingMoreLogs, setLogLimit, setLogLines, setLogsTruncated, setError]);
-}
-
 export function useRunDetail(runId: string | null, isPhone: boolean) {
   const [run, setRun] = useState<RunRecord | null>(null);
   const [steps, setSteps] = useState<StepMetadata[]>([]);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
-  const [logLines, setLogLines] = useState<StoredLogLine[]>([]);
-  const [logsTruncated, setLogsTruncated] = useState(false);
-  const [logLimit, setLogLimit] = useState(DEFAULT_LOG_LIMIT);
-  const [loadingMoreLogs, setLoadingMoreLogs] = useState(false);
   const [metrics, setMetrics] = useState<TelemetrySample[]>([]);
   const [loading, setLoading] = useState(true);
   const [streamOpenRunId, setStreamOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const selectedStepIdRef = useRef<string | null>(selectedStepId);
   const userSelectedStepRef = useRef(false);
-  const logLimitRef = useRef(DEFAULT_LOG_LIMIT);
   const loadSeqRef = useRef(0);
+  const currentRun = run?.id === runId ? run : null;
+  const runStatus = currentRun?.status;
+  const runLogs = useLogTail(runId, undefined, false, setError);
+  const stepLogs = useLogTail(runId, currentRun ? selectedStepId : null, isTerminalStatus(runStatus), setError);
 
-  useEffect(() => { selectedStepIdRef.current = selectedStepId; }, [selectedStepId]);
-  useEffect(() => { logLimitRef.current = logLimit; }, [logLimit]);
-  const selectStep = useCallback((stepId: string | null) => { userSelectedStepRef.current = true; setSelectedStepId(stepId); }, []);
+  const selectedStepRef = useRef({ id: selectedStepId, refresh: stepLogs.refresh });
+  useEffect(() => {
+    selectedStepRef.current = { id: selectedStepId, refresh: stepLogs.refresh };
+  }, [selectedStepId, stepLogs.refresh]);
+
+  const selectStep = useCallback((stepId: string | null) => {
+    userSelectedStepRef.current = true;
+    setSelectedStepId(stepId);
+  }, []);
 
   useEffect(() => {
-    ++loadSeqRef.current;
     setError(null);
-    userSelectedStepRef.current = false; logLimitRef.current = DEFAULT_LOG_LIMIT;
-    setRun(null); setSteps([]); setSelectedStepId(null); setLogLines([]); setLogsTruncated(false);
-    setLogLimit(DEFAULT_LOG_LIMIT); setLoadingMoreLogs(false); setMetrics([]); setLoading(Boolean(runId));
+    userSelectedStepRef.current = false;
+    setRun(null);
+    setSteps([]);
+    setSelectedStepId(null);
+    setMetrics([]);
+    setLoading(Boolean(runId));
     return () => { ++loadSeqRef.current; };
   }, [runId]);
 
-  const loadRunData = useRunLoader(runId, logLimitRef, loadSeqRef, setRun, setSteps, setMetrics, setLogLines, setLogsTruncated, setLoading, setError);
+  const { append: appendRunLog, refresh: refreshRunLogs } = runLogs;
+  const { append: appendStepLog } = stepLogs;
+  const appendLog = useCallback((line: string, stepId?: string) => {
+    appendRunLog(line);
+    if (stepId && stepId === selectedStepRef.current.id) appendStepLog(line);
+  }, [appendRunLog, appendStepLog]);
+  const reloadLogs = useCallback(async () => {
+    await Promise.all([refreshRunLogs(true), selectedStepRef.current.refresh(true)]);
+  }, [refreshRunLogs]);
+
+  const loadRunData = useCallback(async () => {
+    if (!runId) return;
+    const seq = ++loadSeqRef.current;
+    try {
+      setLoading(true);
+      setError(null);
+      const data = await fetchRun(runId);
+      if (seq !== loadSeqRef.current) return;
+      setRun(data);
+      setSteps(data.steps ?? []);
+      await Promise.all([
+        refreshRunLogs(),
+        fetchInitialMetrics(runId).then((samples) => {
+          if (seq === loadSeqRef.current && samples) setMetrics(samples);
+        }).catch(() => {}),
+      ]);
+    } catch (error) {
+      if (seq === loadSeqRef.current) setError(error instanceof ApiError && error.status === 404 ? 'Run not found.' : 'Could not load this run. Try refreshing.');
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
+    }
+  }, [runId, refreshRunLogs]);
+
   useEffect(() => { void loadRunData(); }, [loadRunData]);
-  usePhoneFailedStepAutoSelect(isPhone, run?.status, steps, selectedStepId, userSelectedStepRef, setSelectedStepId);
-  const stepLogs = useStepLogs(runId, selectedStepId, isTerminalStatus(run?.status), setError);
-  useTerminalRefresh(runId, run?.status, loadRunData);
-  useLiveStreamEffect(runId, run?.status, selectedStepIdRef, logLimitRef, setRun, setSteps, setLogLines, stepLogs.append, setMetrics, setStreamOpen);
+  usePhoneFailedStepAutoSelect(isPhone, runStatus, steps, selectedStepId, userSelectedStepRef, setSelectedStepId);
+  useTerminalRefresh(runId, runStatus, loadRunData);
+  useLiveStreamEffect(runId, runStatus, appendLog, reloadLogs, setRun, setSteps, setMetrics, setStreamOpen);
 
-  const handleLoadMoreLogs = useLoadMoreLogs(runId, loadingMoreLogs, logLimit, loadSeqRef, logLimitRef, setLoadingMoreLogs, setLogLimit, setLogLines, setLogsTruncated, setError);
-  const displayedLogs = useMemo(() => {
-    if (!selectedStepId) return logLines.map((l) => l.line);
-    if (stepLogs.current) return stepLogs.current.lines;
-    return [];
-  }, [logLines, selectedStepId, stepLogs.current]);
-
-  return { run, steps, selectedStepId, selectStep, logLines, logsTruncated, logLimit, loadingMoreLogs, handleLoadMoreLogs, stepLogs, displayedLogs, metrics, loading, error, loadRunData, isStreamOpen: Boolean(runId && streamOpenRunId === runId && isLiveStatus(run?.status)) };
+  const logLines = runLogs.current?.lines ?? [];
+  return {
+    run, steps, selectedStepId, selectStep, logLines,
+    logsTruncated: Boolean(runLogs.current?.truncated),
+    logLimit: runLogs.current?.limit ?? DEFAULT_LOG_LIMIT,
+    loadingMoreLogs: Boolean(runLogs.current?.loadingMore),
+    handleLoadMoreLogs: runLogs.loadMore,
+    stepLogs, displayedLogs: selectedStepId ? stepLogs.current?.lines ?? [] : logLines,
+    metrics, loading, error, loadRunData,
+    isStreamOpen: Boolean(runId && streamOpenRunId === runId && isLiveStatus(runStatus)),
+  };
 }

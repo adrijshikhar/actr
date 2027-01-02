@@ -50,6 +50,7 @@ import { AppProvider } from '@/context/AppContext';
 import { ThroughputChart, VitalsAreaChart } from '@/components/charts';
 import { LogViewer } from '@/components/LogViewer';
 import { RunDetailView } from '@/views/RunDetailView';
+import { jsonRes, makeFailedRun, mockRunDetailFetch } from './runDetailTestFixtures';
 
 function makeSample(overrides: Partial<TelemetrySample> = {}): TelemetrySample {
   return {
@@ -63,51 +64,6 @@ function makeSample(overrides: Partial<TelemetrySample> = {}): TelemetrySample {
     host_mem_total: 24 * 1024 * 1024 * 1024, host_load_1m: 1.4,
     ...overrides,
   };
-}
-
-function makeFailedRun(): RunRecord {
-  return {
-    id: '4c10a832deadbeef',
-    name: 'Integration tests (PR 891)',
-    workflow: 'Integration tests (PR 891)',
-    repo: 'trade-journal',
-    owner: 'org',
-    status: 'failed',
-    started_at: '2027-01-01T13:20:00Z',
-    ended_at: '2027-01-01T13:28:00Z',
-    duration_sec: 480,
-    driver: 'docker',
-    metrics_summary: {
-      peak_cpu_percent: 64.7,
-      peak_rss_bytes: 275 * 1024 * 1024,
-      total_net_rx_bytes: 1500 * 1024 * 1024,
-      total_net_tx_bytes: 500 * 1024 * 1024,
-      total_disk_written_bytes: 999999999,
-    },
-    steps: [
-      { id: 's1', number: 1, name: 'Set up job', status: 'success', exit_code: 0, oom_killed: false, started_at: '', ended_at: '', duration_sec: 6, peak_rss_bytes: 0, log_bytes: 0, log_lines: 1 },
-      { id: 's2', number: 2, name: 'Run tests', status: 'failed', exit_code: 1, oom_killed: false, started_at: '', ended_at: '', duration_sec: 60, peak_rss_bytes: 0, log_bytes: 0, log_lines: 2 },
-    ],
-  };
-}
-
-function jsonRes(body: unknown, status = 200) {
-  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
-}
-
-function mockRunDetailFetch(run: RunRecord, logs: string[], metrics: TelemetrySample[]) {
-  return vi.fn().mockImplementation((url: string) => {
-    if (url.startsWith('/api/status')) {
-      return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 0, total_runners: 1, host_cpu: 98, host_mem_used: 18 * 1024 * 1024 * 1024, host_mem_total: 24 * 1024 * 1024 * 1024, uptime_seconds: 120 });
-    }
-    if (url.startsWith('/api/service')) return jsonRes({ status: 'running' });
-    if (url.startsWith('/api/runners')) return jsonRes([]);
-    if (url.startsWith('/api/runs?') || url === '/api/runs') return jsonRes({ runs: [run], total: 1, limit: 25, offset: 0 });
-    if (url.includes('/logs')) return jsonRes({ logs, truncated: false });
-    if (url.includes('/metrics')) return jsonRes(metrics);
-    if (url.startsWith(`/api/runs/${run.id}`)) return jsonRes(run);
-    return jsonRes({});
-  });
 }
 
 function setupBrowserStubs(isPhone = false) {
@@ -308,6 +264,29 @@ describe('RunDetailView redesign & interactions', () => {
     rerender(<AppProvider><RunDetailView runId={null} onBack={vi.fn()} /></AppProvider>);
     expect(unsubscribe).toHaveBeenCalled();
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
+  });
+
+  it('offers to load earlier lines immediately when live output exceeds 5,000 lines', async () => {
+    setupBrowserStubs(true);
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    const logs = Array.from({ length: 5000 }, (_, index) => `line ${index}`);
+    const fetchMock = mockRunDetailFetch(run, logs, []);
+    vi.stubGlobal('fetch', fetchMock);
+    const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    expect(await screen.findByText('line 4999')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load up to 20,000 lines' })).toBeNull();
+    const [, onEvent, options] = subscribe.mock.calls[0];
+    act(() => {
+      options?.onOpen?.();
+      onEvent({ type: 'log', line: 'line 5000' });
+    });
+    const expand = screen.getByRole('button', { name: 'Load up to 20,000 lines' });
+    expect(screen.getByText(/Showing last 5,000 log lines/)).toBeInTheDocument();
+    logs.push('line 5000');
+    await userEvent.click(expand);
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('max_lines=20000'))).toBe(true);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load up to 20,000 lines' })).toBeNull());
   });
 
   it('shows dash duration for queued runs and registers refreshHandlerRef', async () => {

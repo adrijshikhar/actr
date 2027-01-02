@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StopDaemonDialog } from '@/components/dialogs/StopDaemonDialog';
+import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import { AppShell } from '@/components/shell/AppShell';
 import { AppProvider, useAppContext } from './AppContext';
 
@@ -86,4 +88,86 @@ describe('AppContext service start web.log fallback', () => {
     await waitFor(() => expect(screen.getByText('The start command failed')).toBeInTheDocument());
     expect(screen.getByText('The cause is in ~/.actr/web.log')).toBeInTheDocument();
   });
+});
+
+
+describe('daemon action lifetime', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  async function beginRestart(failStart = false) {
+    let finishStop = () => {};
+    let serviceStatus = 'running';
+    const stop = new Promise<Response>((resolve) => {
+      finishStop = () => {
+        serviceStatus = 'stopped';
+        void jsonRes({ status: 'stopped' }).then(resolve);
+      };
+    });
+    const start = vi.fn(() => {
+      if (failStart) return jsonRes({ error: 'start failed' }, 500);
+      serviceStatus = 'running';
+      return jsonRes({ status: 'running' });
+    });
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/service/stop') return stop;
+      if (url === '/api/service/start') return start();
+      if (url === '/api/service') return jsonRes({ status: serviceStatus });
+      if (url === '/api/status') return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 0, total_runners: 1 });
+      return url.startsWith('/api/runs') ? jsonRes({ runs: [], total: 0 }) : jsonRes([]);
+    }));
+    const user = userEvent.setup();
+    render(<AppProvider><AppShell slots={{ renderSettingsDialog: () => <SettingsDialog /> }}><div /></AppShell></AppProvider>);
+    await screen.findByText('Daemon running');
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: /^Daemon$/ }));
+    await user.click(screen.getByRole('button', { name: 'Restart' }));
+    return { user, finishStop, start };
+  }
+
+  it('finishes restart after Settings closes and shows a success toast', async () => {
+    const { user, finishStop, start } = await beginRestart();
+    await user.click(screen.getByRole('button', { name: 'Close settings' }));
+    finishStop();
+    expect(await screen.findByText('Daemon restarted')).toBeInTheDocument();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows restart failure as a toast after leaving the Daemon section', async () => {
+    const { user, finishStop, start } = await beginRestart(true);
+    await user.click(screen.getByRole('button', { name: /^General$/ }));
+    finishStop();
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: 'Close settings' }));
+    expect(await screen.findByText('The start command failed')).toBeInTheDocument();
+  });
+});
+
+it('reports a pending Stop failure if its confirmation dialog closes', async () => {
+  let failStop = () => {};
+  const stop = new Promise<Response>((resolve) => {
+    failStop = () => { void jsonRes({ error: 'Stop request failed' }, 500).then(resolve); };
+  });
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url === '/api/service/stop') return stop;
+    if (url === '/api/service') return jsonRes({ status: 'running' });
+    if (url === '/api/status') return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 1, total_runners: 1 });
+    return url.startsWith('/api/runs') ? jsonRes({ runs: [], total: 0 }) : jsonRes([]);
+  }));
+  const app = (open: boolean) => (
+    <AppProvider>
+      <AppShell slots={{ renderStopDialog: () => <StopDaemonDialog open={open} /> }}><div /></AppShell>
+    </AppProvider>
+  );
+  try {
+    const user = userEvent.setup();
+    const { rerender } = render(app(true));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop the daemon?' });
+    expect(dialog).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Stop daemon$/ }));
+    rerender(app(false));
+    failStop();
+    expect(await screen.findByText('Stop request failed')).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
