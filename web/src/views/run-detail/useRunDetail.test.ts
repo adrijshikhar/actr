@@ -190,6 +190,55 @@ describe('Run detail reconnect recovery', () => {
     vi.useRealTimers();
   });
 
+  it('reads the whole log again after a long gap, although lines repeat', async () => {
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    // Every second line is empty, so many lines of the old and the new end are equal.
+    const line = (i: number) => (i % 2 ? '' : `compiling module ${i}`);
+    let stored = Array.from({ length: 400 }, (_, i) => line(i));
+    const baseFetch = mockRunDetailFetch(run, [], []);
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (!url.includes('/logs')) return baseFetch(url);
+      const max = Number(new URL(url, 'http://x').searchParams.get('max_lines'));
+      return jsonRes({ logs: stored.slice(-max), truncated: stored.length > max });
+    }));
+    vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useRunDetail(run.id));
+      await act(async () => {});
+      expect(result.current.logLines).toEqual(stored);
+      stored = Array.from({ length: 1400 }, (_, i) => line(i));
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      expect(result.current.logLines).toEqual(stored);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads the metrics of a live run again only while they are shown', async () => {
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    const fetchMock = mockRunDetailFetch(run, [], []);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/metrics')).length;
+    vi.useFakeTimers();
+    try {
+      const { rerender } = renderHook(({ shown }) => useRunDetail(run.id, shown), { initialProps: { shown: false } });
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(reads()).toBe(1);
+      rerender({ shown: true });
+      await act(async () => {});
+      expect(reads()).toBe(2);
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(reads()).toBe(3);
+      rerender({ shown: false });
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(reads()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps showing stored lines while the stream cannot reconnect', async () => {
     const run = { ...makeFailedRun(), status: 'running', steps: [] };
     const stored = ['a'];

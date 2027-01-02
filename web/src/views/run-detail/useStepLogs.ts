@@ -6,6 +6,8 @@ const RUN_LOG_ERROR = 'Could not load logs. Try refreshing.';
 const MORE_LOGS_ERROR = 'Could not load more logs. Try again.';
 const STEP_LOG_ERROR = 'Could not load step logs. Try refreshing.';
 const CHECK_LINES = 200;
+/** Single lines repeat in every log (empty ones, group ends), so only a block of them proves a place. */
+const ANCHOR_LINES = 20;
 
 interface LogTail {
   key: string;
@@ -27,6 +29,14 @@ function mergeLogTail(saved: string[], streamed: string[]) {
   return [...saved, ...streamed];
 }
 
+/** Whether nothing is missing between the shown log and the start of the stored end. */
+function reaches(shown: string[], stored: string[]) {
+  // A shorter answer is the whole log: nothing comes before it.
+  if (stored.length < CHECK_LINES) return true;
+  const anchor = stored.slice(0, ANCHOR_LINES);
+  return shown.some((_, j) => anchor.every((line, i) => line === shown[j + i]));
+}
+
 /**
  * Adds the lines of the stored end that the shown log misses. `late` are added lines at the very end,
  * which the stream may still deliver. Null when the two do not touch.
@@ -35,6 +45,7 @@ function mergeStored(shown: string[], stored: string[]) {
   // The usual case, every few seconds: nothing is missing.
   const offset = shown.length - stored.length;
   if (stored.every((line, i) => line === shown[offset + i])) return { lines: shown, added: 0, late: [] };
+  if (shown.length && !reaches(shown, stored)) return null;
   const common = Array.from({ length: stored.length + 1 }, () => new Uint16Array(shown.length + 1));
   for (let i = 1; i <= stored.length; i++) {
     for (let j = 1; j <= shown.length; j++) {

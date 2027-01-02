@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { RunRecord, TelemetrySample } from '@/lib/api';
 import { formatBytes, type LogTimeMode } from '@/lib/format';
 import { MetricCard } from '@/components/ui/card';
@@ -40,7 +41,8 @@ function RunSummaryCards({ run, metrics, isPhone, cpuCores, hostMemTotal }: Omit
   );
 }
 
-export function RunMetricsTab({ run, metrics, isPhone, logTimes, cpuCores, hostMemTotal }: RunMetricsTabProps) {
+/** Memo: a live run renders its page for every log line, and the charts are slow to draw. */
+export const RunMetricsTab = memo(function RunMetricsTab({ run, metrics, isPhone, logTimes, cpuCores, hostMemTotal }: RunMetricsTabProps) {
   const cores = extractCpuCoreCount(run, metrics) ?? cpuCores;
   const cards = <RunSummaryCards run={run} metrics={metrics} isPhone={isPhone} cpuCores={cores} hostMemTotal={hostMemTotal} />;
   const cpu = <CpuMemoryChart data={metrics} cpuCores={cores} logTimes={logTimes} isPhone={isPhone} />;
@@ -55,4 +57,4 @@ export function RunMetricsTab({ run, metrics, isPhone, logTimes, cpuCores, hostM
       </div>
     </>
   );
-}
+});

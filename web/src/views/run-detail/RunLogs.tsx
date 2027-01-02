@@ -39,6 +39,7 @@ export function RunLogs({ detail, isPhone, isRunning, logTimes, onReload }: RunL
       )}
       <LogViewer
         logs={detail.displayedLogs}
+        source={detail.selectedStepId}
         title={index < 0 ? undefined : stepName(detail.steps[index], index)}
         isLoading={detail.selectedStepId ? !detail.stepLogs.current : detail.loading}
         isStreaming={detail.isStreamOpen}

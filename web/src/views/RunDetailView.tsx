@@ -35,9 +35,9 @@ function RunTabs() {
 }
 
 /** The run with its logs, shared by both layouts. */
-function useRunScreen(runId: string | null) {
+function useRunScreen(runId: string | null, tab: RunTab) {
   const { logTimes, isPhone, refreshHandlerRef, status } = useAppContext();
-  const detail = useRunDetail(runId);
+  const detail = useRunDetail(runId, tab === 'metrics');
   const { loadRunData } = detail;
   const refreshStep = detail.stepLogs.refresh;
   const reload = useCallback(async () => {
@@ -108,7 +108,7 @@ function NoRunSelected({ onBack }: { onBack: () => void }) {
 
 export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   const [tab, setTab] = useState<RunTab>('logs');
-  const screen = useRunScreen(runId);
+  const screen = useRunScreen(runId, tab);
   const { detail, isPhone } = screen;
   const run = detail.run;
   useTopBar({ title: runId ? run?.workflow || run?.name || runId.slice(0, 8) : undefined, onBack });

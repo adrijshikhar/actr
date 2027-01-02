@@ -21,6 +21,8 @@ export interface LogViewerProps {
   className?: string;
   /** The chosen step, shown in the head. */
   title?: string;
+  /** Id of the shown log: another one opens at its end. */
+  source?: string | null;
   emptyMessage?: string;
   onReload?: () => void | Promise<void>;
   logTimes?: LogTimeMode;
@@ -138,7 +140,7 @@ function LogViewportBody({
   );
 }
 
-function useLogViewerController(rawLogs: string[], logTimes: LogTimeMode, isPhone: boolean) {
+function useLogViewerController(rawLogs: string[], logTimes: LogTimeMode, isPhone: boolean, source?: string | null) {
   const panelRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -163,6 +165,8 @@ function useLogViewerController(rawLogs: string[], logTimes: LogTimeMode, isPhon
   useEffect(() => { setActiveMatchIndex(0); }, [searchQuery]);
   useEffect(() => { setPhonePage((page) => Math.min(page, Math.max(0, Math.ceil(parsedLines.length / 500) - 1))); }, [parsedLines.length]);
   const activeMatchLine = searchMatches[activeMatchIndex];
+  // Before the match effect: an open search still jumps to its match.
+  useLayoutEffect(() => { setIsStickyPinned(true); setPhonePage(0); }, [source]);
   useLayoutEffect(() => {
     const lineIdx = activeMatchLine;
     const previous = previousMatch.current;
@@ -230,9 +234,9 @@ function useLogViewerController(rawLogs: string[], logTimes: LogTimeMode, isPhon
 
 export function LogViewer({
   logs = [], isLoading = false, isStreaming = false, isWaiting = isStreaming, className, title,
-  emptyMessage = 'No log output recorded.', onReload, logTimes = 'utc', isPhone = false,
+  emptyMessage = 'No log output recorded.', onReload, logTimes = 'utc', isPhone = false, source,
 }: LogViewerProps) {
-  const c = useLogViewerController(logs, logTimes, isPhone);
+  const c = useLogViewerController(logs, logTimes, isPhone, source);
   const startIndex = Math.max(0, Math.floor(c.scrollTop / LINE_HEIGHT) - OVERSCAN);
   const endIndex = Math.min(c.parsedLines.length, Math.ceil((c.scrollTop + c.containerHeight) / LINE_HEIGHT) + OVERSCAN);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

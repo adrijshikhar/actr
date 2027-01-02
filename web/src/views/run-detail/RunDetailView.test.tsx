@@ -362,6 +362,21 @@ describe('RunDetailView redesign & interactions', () => {
     expect(screen.queryByText('Waiting for runner process output...')).not.toBeInTheDocument();
   });
 
+  it('does not draw the charts again for a new log line', async () => {
+    setupBrowserStubs(false);
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, [], [makeSample()]));
+    const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    await waitFor(() => expect(subscribe).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole('tab', { name: 'Metrics' }));
+    await screen.findAllByTestId('composed-chart');
+    await act(async () => {});
+    const drawn = rechartsCalls.composedChartCount;
+    act(() => subscribe.mock.calls[0][1]({ type: 'log', line: 'new line' }));
+    expect(rechartsCalls.composedChartCount).toBe(drawn);
+  });
+
   it('shows metric times in the chosen log time zone', async () => {
     setupBrowserStubs(false);
     vi.stubEnv('TZ', 'Asia/Kolkata');

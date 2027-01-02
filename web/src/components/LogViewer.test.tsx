@@ -102,6 +102,19 @@ describe('log search scrolling', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Search logs input' }), { target: { value: text } });
   };
 
+  it('opens another step at its end after scrolling up in the one before', () => {
+    const logs = (name: string) => Array.from({ length: 300 }, (_, i) => `${name} ${i}`);
+    const { rerender } = render(<LogViewer logs={logs('build')} source="s1" />);
+    const viewport = screen.getByRole('region', { name: 'Run log output' }).querySelector('.overflow-y-auto')!;
+    Object.defineProperties(viewport, { scrollHeight: { value: 6600 }, clientHeight: { value: 500 } });
+    viewport.scrollTop = 2000;
+    fireEvent.scroll(viewport);
+    rerender(<LogViewer logs={logs('build')} source="s1" />);
+    expect(viewport.scrollTop).toBe(2000);
+    rerender(<LogViewer logs={logs('test')} source="s2" />);
+    expect(viewport.scrollTop).toBe(6600);
+  });
+
   it('puts the cursor in the search field after the shortcut and after the search button', () => {
     render(<LogViewer logs={['a line']} />);
     const region = screen.getByRole('region', { name: 'Run log output' });
