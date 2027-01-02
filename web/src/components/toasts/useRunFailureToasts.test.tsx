@@ -132,7 +132,7 @@ describe('useRunFailureToasts interrupted on open', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<HookHarness runs={[]} pushToast={pushToast} />);
     await waitFor(() => expect(pushToast).toHaveBeenCalledTimes(1));
-    expect(pushToast.mock.calls[0][0].title).toBe('102 runs failed or were interrupted since your last visit');
+    expect(pushToast.mock.calls[0][0].title).toBe('102 runs failed or were interrupted');
     expect(fetchMock.mock.calls.map(([url]) => new URL(url, 'http://localhost').searchParams.get('ended_since')))
       .toEqual(Array(3).fill('2027-01-01T10:00:00.000Z'));
   });

@@ -121,6 +121,18 @@ describe('DaemonLogView', () => {
     expect(screen.getByText('Live')).toBeInTheDocument();
   });
 
+  it.each([['utc', 'UTC', 'Times in UTC'], ['local', 'Local', 'Local times']])(
+    'names the time setting %s on desktop and phone', async (logTimes, short, line) => {
+      app.value = { ...app.value, logTimes };
+      const desktop = render(<DaemonLogView />);
+      expect(screen.getByText(short)).toBeInTheDocument();
+      await screen.findByText('No lines yet');
+      desktop.unmount();
+      app.value = { ...app.value, isPhone: true, activeTab: 'dashboard', setActiveTab: vi.fn(), runs: [], status: null };
+      render(<DaemonLogView />);
+      expect(screen.getByText(line)).toBeInTheDocument();
+    });
+
   it('says Daemon stopped and never Live', async () => {
     app.value = { ...app.value, status: { daemon_connected: false }, serviceStatus: { status: 'stopped' } };
     render(<DaemonLogView />);

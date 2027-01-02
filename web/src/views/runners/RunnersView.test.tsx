@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunnerInfo } from '@/lib/api';
+import { TopBarProvider, useTopBarSlots } from '@/components/shell/TopBarSlots';
 import { RunnersView } from '../RunnersView';
 import { fetchRunnerEvents, openRunnerEventStream } from './runnerEventsApi';
 
@@ -88,7 +89,7 @@ describe('RunnersView', () => {
     expect(screen.queryByText(/slots in use/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('img', { name: 'Offline' })).toHaveLength(2);
     expect(screen.queryByText('2 free')).not.toBeInTheDocument();
-    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText('--')).toHaveLength(2);
     await screen.findByText('No entries yet');
     act(() => vi.mocked(openRunnerEventStream).mock.lastCall![2].open());
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
@@ -104,17 +105,33 @@ describe('RunnersView', () => {
     }
   });
 
-  it('opens the runner log from the phone row with the newest entry', async () => {
+  it('shows the newest 4 entries on the phone and opens the log with View all', async () => {
     const context = useApp({ isPhone: true });
-    fetchPage.mockResolvedValue({ events: [{ id: 3, at: '2027-01-01T19:29:12Z', last_at: '2027-01-01T19:29:12Z',
-      level: 'info', runner: 'mac', message: 'Job started: CI', count: 1 }], has_more: false, cursor: 3 });
+    const events = [1, 2, 3, 4].map((id) => ({ id, at: `2027-01-01T19:29:1${id}Z`, last_at: `2027-01-01T19:29:1${id}Z`,
+      level: 'info' as const, runner: 'mac', message: `Entry ${id}`, count: 1 }));
+    fetchPage.mockResolvedValue({ events, has_more: true, cursor: 4 });
     render(<RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} />);
     expect(screen.getByText(wholeText('2 of 5 slots in use'))).toBeInTheDocument();
-    expect(await screen.findByText('19:29:12 · Job started: CI')).toBeInTheDocument();
+    expect(await screen.findByText('Entry 4')).toBeInTheDocument();
+    expect(screen.getAllByText(/^Entry /).map((el) => el.textContent)).toEqual(['Entry 1', 'Entry 2', 'Entry 3', 'Entry 4']);
+    expect(fetchPage.mock.lastCall![1]).toEqual({ limit: 4 });
     expect(screen.queryByRole('log')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Runner log/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'View all' }));
     expect(context.setActiveTab).toHaveBeenCalledWith('runner-log');
   });
+
+  it.each([['utc', 'UTC', 'Times in UTC'], ['local', 'Local', 'Local times']])(
+    'names the time setting %s on the card and on the phone log page', async (logTimes, short, line) => {
+      useApp({ logTimes });
+      const desktop = render(<RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} />);
+      expect(screen.getByText(short)).toBeInTheDocument();
+      await screen.findByText('No entries yet');
+      desktop.unmount();
+      useApp({ logTimes, isPhone: true, activeTab: 'runner-log' });
+      const Sub = () => <p>{useTopBarSlots().options.sub}</p>;
+      render(<TopBarProvider><RunnersView runners={SAMPLE_RUNNERS} onRefresh={vi.fn()} /><Sub /></TopBarProvider>);
+      expect(await screen.findByText(line)).toBeInTheDocument();
+    });
 
   it('filters the phone log in a drawer and removes a filter with its chip', async () => {
     useApp({ isPhone: true, activeTab: 'runner-log' });
@@ -204,29 +221,29 @@ describe('RunnersView', () => {
       clientHeight: { get: () => 400 },
       scrollHeight: { get: () => {
         const rows = log.firstElementChild as HTMLDivElement;
-        return parseInt(rows.style.paddingTop, 10) + rows.childElementCount * 32 + parseInt(rows.style.paddingBottom, 10);
+        return parseInt(rows.style.paddingTop, 10) + rows.childElementCount * 24 + parseInt(rows.style.paddingBottom, 10);
       } },
     });
 
     await screen.findByText('Entry 300');
     expect(fetchPage).toHaveBeenCalledTimes(1);
-    expect(log.scrollTop).toBe(6000);
-    log.scrollTop = 4775;
+    expect(log.scrollTop).toBe(4400);
+    log.scrollTop = 3575;
     fireEvent.scroll(log);
-    expect(log.scrollTop).toBe(4775);
+    expect(log.scrollTop).toBe(3575);
     expect(fetchPage).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Entry 250')).toBeInTheDocument();
     fireEvent.scroll(log);
     expect(fetchPage).toHaveBeenCalledTimes(2);
     await act(async () => completePage({ events: events(101, 50), has_more: true, cursor: 300 }));
-    expect(log.scrollTop).toBe(6375);
+    expect(log.scrollTop).toBe(4775);
     expect(screen.getByText('Entry 250')).toBeInTheDocument();
 
     const stream = vi.mocked(openRunnerEventStream).mock.lastCall![2];
     act(() => stream.event(events(301, 1)[0], 301));
-    expect(log.scrollTop).toBe(6375);
+    expect(log.scrollTop).toBe(4775);
     fireEvent.click(screen.getByRole('button', { name: '1 new entry' }));
-    expect(log.scrollTop).toBe(7632);
+    expect(log.scrollTop).toBe(5624);
     expect(screen.getByText('Entry 301')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '1 new entry' })).not.toBeInTheDocument();
   });

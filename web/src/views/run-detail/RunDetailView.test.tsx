@@ -50,6 +50,8 @@ import { AppProvider } from '@/context/AppContext';
 import { ThroughputChart } from '@/components/charts/ThroughputChart';
 import { CpuMemoryChart } from './CpuMemoryChart';
 import { LogViewer } from '@/components/LogViewer';
+import { StepsPanel } from './StepsPanel';
+import { runFacts } from './runText';
 import { RunDetailView } from '@/views/RunDetailView';
 import { jsonRes, makeFailedRun, mockRunDetailFetch } from './runDetailTestFixtures';
 
@@ -151,7 +153,7 @@ describe('LogViewer shortcuts & styling', () => {
 });
 
 describe('RunDetailView redesign & interactions', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
   it('renders failed-step summary, docker disk dash, and ignores higher host metrics', async () => {
     setupBrowserStubs(false);
@@ -320,16 +322,88 @@ describe('RunDetailView redesign & interactions', () => {
     expect(within(log).queryByText('Run tests')).not.toBeInTheDocument();
   });
 
+  it('counts the steps and their log lines once no step runs', () => {
+    const step = (id: string, status: string, log_lines: number) => ({
+      id, number: 1, name: id, status, exit_code: 0, oom_killed: false, started_at: '', ended_at: '',
+      duration_sec: 1, peak_rss_bytes: 0, log_bytes: 0, log_lines,
+    });
+    const panel = (steps: ReturnType<typeof step>[]) => <StepsPanel steps={steps} selectedStepId={null} onSelectStep={vi.fn()} />;
+    const { rerender } = render(panel([step('a', 'success', 1200), step('b', 'running', 4)]));
+    expect(screen.getByText('2 steps')).toBeInTheDocument();
+    expect(screen.queryByText(/lines?$/)).not.toBeInTheDocument();
+    // The saved state of a step that runs can still be `queued`.
+    rerender(panel([step('a', 'success', 1200), step('b', 'queued', 4)]));
+    expect(screen.queryByText(/lines?$/)).not.toBeInTheDocument();
+    rerender(panel([step('a', 'success', 1200), step('b', 'success', 4)]));
+    expect(screen.getByRole('button', { name: /^All steps/ })).toHaveTextContent('1,204 lines');
+    rerender(panel([step('a', 'success', 1)]));
+    expect(screen.getByText('1 step')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^All steps/ })).toHaveTextContent('1 line');
+  });
+
+  it('gives the same number of lines beside All steps as over the log', async () => {
+    const run = { ...makeFailedRun(), status: 'success' };
+    run.steps = run.steps!.map((step) => ({ ...step, status: 'success', exit_code: 0, log_lines: 2 }));
+    setupBrowserStubs(false);
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, ['##[group]Set up', 'ready', '##[endgroup]', 'done'], []));
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^All steps/ })).toHaveTextContent('3 lines'));
+    expect(screen.getAllByText('3 lines')).toHaveLength(2);
+  });
+
+  it('fades the foot of the step list only while more steps are below', () => {
+    const steps = makeFailedRun().steps!;
+    const panel = (list: typeof steps) => <StepsPanel steps={list} selectedStepId={null} onSelectStep={vi.fn()} />;
+    const { rerender } = render(panel(steps));
+    expect(screen.queryByTestId('more-steps')).not.toBeInTheDocument();
+    const list = screen.getByRole('button', { name: /^All steps/ }).parentElement!;
+    let height = 600;
+    Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { get: () => 500 } });
+    rerender(panel([...steps]));
+    expect(screen.getByTestId('more-steps')).toHaveClass('pointer-events-none', 'h-6');
+    list.scrollTop = 100;
+    fireEvent.scroll(list);
+    expect(screen.queryByTestId('more-steps')).not.toBeInTheDocument();
+    list.scrollTop = 40;
+    fireEvent.scroll(list);
+    expect(screen.getByTestId('more-steps')).toBeInTheDocument();
+    height = 500;
+    list.scrollTop = 0;
+    rerender(panel([...steps]));
+    expect(screen.queryByTestId('more-steps')).not.toBeInTheDocument();
+  });
+
+  it('puts the facts of a run in one line, without the owner of the repository', () => {
+    vi.useFakeTimers({ now: new Date('2027-01-01T14:06:00Z') });
+    const run = { ...makeFailedRun(), repo: 'org/trade-journal' };
+    expect(runFacts(run)).toBe('trade-journal · docker · 8m 0s · 46m ago');
+    expect(runFacts({ ...run, status: 'running' })).toBe('trade-journal · docker · started 46m ago');
+    expect(runFacts(null)).toBeUndefined();
+  });
+
+  it('shows only the failure note over the tabs on the phone, and the log time zone beside them', async () => {
+    setupBrowserStubs(true);
+    const run = makeFailedRun();
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, ['a line'], []));
+    render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
+    expect(await screen.findByText('Failed at step 2 of 2, exit code 1')).toBeInTheDocument();
+    expect(screen.queryByText(/trade-journal/)).not.toBeInTheDocument();
+    expect(screen.getByText('UTC')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Metrics' }));
+    expect(screen.queryByText('UTC')).not.toBeInTheDocument();
+  });
+
   it('chooses steps in a drawer on the phone', async () => {
     setupBrowserStubs(true);
     const user = userEvent.setup();
     const run = makeFailedRun();
-    const fetchMock = mockRunDetailFetch(run, ['a line'], []);
+    const fetchMock = mockRunDetailFetch(run, ['a', 'b', 'c'], []);
     vi.stubGlobal('fetch', fetchMock);
     render(<AppProvider><RunDetailView runId={run.id} onBack={vi.fn()} /></AppProvider>);
     await user.click(await screen.findByRole('button', { name: /Run tests/ }));
     const drawer = await screen.findByRole('dialog', { name: 'Steps' });
-    expect(within(drawer).getByRole('button', { name: /All steps/ })).toHaveTextContent('8m 0s');
+    expect(within(drawer).getByRole('button', { name: /All steps/ })).toHaveTextContent('3 lines');
+    expect(within(drawer).getByText('2 steps')).toBeInTheDocument();
     await user.click(within(drawer).getByRole('button', { name: /Set up job/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: /Set up job/ })).toBeInTheDocument();

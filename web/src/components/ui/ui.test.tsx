@@ -23,6 +23,13 @@ describe('UI display components', () => {
     expect(screen.getByText('--')).toBeInTheDocument();
   });
 
+  it('the small SlotsRing has no text, only its name', () => {
+    const { rerender } = render(<SlotsRing used={1} max={4} small />);
+    expect(screen.getByRole('img', { name: '1 of 4 slots in use' })).toHaveTextContent('');
+    rerender(<SlotsRing used={0} max={0} small />);
+    expect(screen.getByRole('img', { name: 'Slots unknown' })).toHaveTextContent('');
+  });
+
   it('Pager formats ranges and invokes page callbacks', async () => {
     const user = userEvent.setup();
     const onPageChange = vi.fn();

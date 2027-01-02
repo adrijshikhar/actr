@@ -6,7 +6,7 @@ import * as api from '@/lib/api';
 import * as sse from '@/lib/sse';
 import { HostVitalsView } from '../HostVitalsView';
 import { hasRunningJobs, mapTelemetrySample, TIME_WINDOWS } from './vitalsUtils';
-import { buildAxis, memoryAxis } from './vitalsScale';
+import { buildAxis, memoryAxis, timeIndexes } from './vitalsScale';
 
 class ResizeObserverMock {
   observe() {}
@@ -49,6 +49,16 @@ const ACTIVE_STATUS: StatusResponse = {
   host_mem_total: 24 * 1024 ** 3,
   uptime_seconds: 3600,
 };
+
+describe('time labels', () => {
+  it.each([7, 9, 11, 12, 60, 300])('are never close together (%i samples)', (length) => {
+    const indexes = timeIndexes(length, 6);
+    const gaps = indexes.slice(1).map((index, i) => (index - indexes[i]) / (length - 1));
+    expect([indexes[0], indexes.at(-1)]).toEqual([0, length - 1]);
+    // 390 px is the plot at a window of 768 px, 60 px a label with its space.
+    expect(Math.min(...gaps) * 390).toBeGreaterThan(60);
+  });
+});
 
 describe('vitalsUtils mapping', () => {
   it('copies disk_used_ratio cleanly and detects active job state', () => {

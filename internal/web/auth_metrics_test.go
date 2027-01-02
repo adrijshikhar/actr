@@ -120,8 +120,7 @@ func TestServer_SecurityHeadersAndHostBypassRemoved(t *testing.T) {
 	csp := rec.Header().Get("Content-Security-Policy")
 	assert.Contains(t, csp, "default-src 'self'")
 	assert.Contains(t, csp, "frame-ancestors 'none'")
-	assert.Contains(t, csp, "https://fonts.googleapis.com")
-	assert.Contains(t, csp, "https://fonts.gstatic.com")
+	assert.NotContains(t, csp, "https://", "the page loads nothing from other servers")
 
 	// example.com is no longer bypassed in tests
 	req = httptest.NewRequest(http.MethodGet, "http://example.com/api/health", nil)

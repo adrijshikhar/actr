@@ -5,8 +5,8 @@ export interface SlotsRingProps {
   used: number;
   max: number;
   unknown?: boolean;
-  /** old names, remove when no view uses them: the ring is always 64. */
-  size?: number;
+  /** 40 px without the number, for a place that says it in words. */
+  small?: boolean;
   className?: string;
 }
 
@@ -27,13 +27,13 @@ function getArcs(used: number, max: number) {
   };
 }
 
-export function SlotsRing({ used, max, unknown = false, className }: SlotsRingProps) {
+export function SlotsRing({ used, max, unknown = false, small = false, className }: SlotsRingProps) {
   const isUnknown = unknown || max <= 0 || used < 0 || !Number.isFinite(max) || !Number.isFinite(used);
   const { track, value, color } = getArcs(isUnknown ? 0 : used, isUnknown ? 0 : max);
   const transition = { duration: useReducedMotion() ? 0 : 0.3 };
   return (
     <div
-      className={cn('relative h-16 w-16 shrink-0', className)}
+      className={cn('relative shrink-0', small ? 'size-10' : 'size-16', className)}
       role="img"
       aria-label={isUnknown ? 'Slots unknown' : `${used} of ${max} slots in use`}
     >
@@ -41,9 +41,11 @@ export function SlotsRing({ used, max, unknown = false, className }: SlotsRingPr
         <motion.path d={CIRCLE} stroke="var(--ds-gray-400)" initial={false} animate={track} transition={transition} />
         <motion.path d={CIRCLE} stroke={color} initial={false} animate={value} transition={transition} />
       </svg>
-      <span className="label-18 absolute inset-0 flex select-none items-center justify-center font-medium tabular-nums text-gray-1000">
-        {isUnknown ? '--' : `${used}/${max}`}
-      </span>
+      {!small && (
+        <span className="label-18 absolute inset-0 flex select-none items-center justify-center font-medium tabular-nums text-gray-1000">
+          {isUnknown ? '--' : `${used}/${max}`}
+        </span>
+      )}
     </div>
   );
 }
