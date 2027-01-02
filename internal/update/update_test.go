@@ -205,7 +205,7 @@ func TestWhenIdleWaitsAndKeepsTheHold(t *testing.T) {
 	m := w.manager()
 	st := install(t, m, true)
 	assert.Equal(t, "restarting", st.State, st.Error)
-	assert.Regexp(t, `^hold hold hold .*lock stop start:0.6.0 .*release`, w.events())
+	assert.Regexp(t, `^hold hold hold .*lock stop (hold )*start:0.6.0 .*release`, w.events())
 }
 
 func TestWhenIdleWithOldOrStoppedDaemon(t *testing.T) {

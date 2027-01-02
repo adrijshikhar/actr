@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -90,8 +91,57 @@ func LoadRetention(cfgDir string) (RetentionYAMLConfig, bool, error) {
 	return retention.WithDefaults(multiRepo), multiRepo, nil
 }
 
+// DefaultCacheMaxDiskMB is the limit that switching on separate caches sets the first time.
+const DefaultCacheMaxDiskMB = 20 * 1024
+
+// fileMu: every save reads, changes and writes the whole file, and the page can send two at once.
+var fileMu sync.Mutex
+
 // SaveRetention changes max_runs, max_disk_mb and max_telemetry_days and nothing else.
 func SaveRetention(cfgDir string, maxRuns int, maxDiskMB int64, maxTelemetryDays int) error {
+	return saveSection(cfgDir, "retention", func([]byte, bool) ([]yamlValue, error) {
+		return []yamlValue{
+			intValue("max_runs", int64(maxRuns)),
+			intValue("max_disk_mb", maxDiskMB),
+			intValue("max_telemetry_days", int64(maxTelemetryDays)),
+		}, nil
+	})
+}
+
+// SaveCacheIsolation changes cache.isolate. Switching it on also sets a size limit when the file
+// names none; a limit of 0 stays, because the person removed it.
+func SaveCacheIsolation(cfgDir string, on bool) error {
+	return saveSection(cfgDir, "cache", func(old []byte, multiRepo bool) ([]yamlValue, error) {
+		values := []yamlValue{{"isolate", "!!bool", strconv.FormatBool(on)}}
+		if !on {
+			return values, nil
+		}
+		var doc map[string]any
+		if err := yaml.Unmarshal(old, &doc); err != nil {
+			return nil, err
+		}
+		if multiRepo {
+			doc, _ = doc["global"].(map[string]any)
+		}
+		section, _ := doc["cache"].(map[string]any)
+		if _, set := section["max_disk_mb"]; !set {
+			values = append(values, intValue("max_disk_mb", DefaultCacheMaxDiskMB))
+		}
+		return values, nil
+	})
+}
+
+// SaveCacheLimit changes cache.max_disk_mb; 0 means no limit.
+func SaveCacheLimit(cfgDir string, maxDiskMB int64) error {
+	return saveSection(cfgDir, "cache", func([]byte, bool) ([]yamlValue, error) {
+		return []yamlValue{intValue("max_disk_mb", maxDiskMB)}, nil
+	})
+}
+
+// saveSection writes the values into one section of the config file and changes nothing else.
+func saveSection(cfgDir, section string, valuesFor func(old []byte, multiRepo bool) ([]yamlValue, error)) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
 	path, multiRepo, exists, err := retentionFile(cfgDir)
 	if err != nil {
 		return err
@@ -111,11 +161,11 @@ func SaveRetention(cfgDir string, maxRuns int, maxDiskMB int64, maxTelemetryDays
 			return fmt.Errorf("read config file: %w", err)
 		}
 	}
-	data, err := editRetention(old, multiRepo, []yamlInt{
-		{"max_runs", int64(maxRuns)},
-		{"max_disk_mb", maxDiskMB},
-		{"max_telemetry_days", int64(maxTelemetryDays)},
-	})
+	values, err := valuesFor(old, multiRepo)
+	if err != nil {
+		return fmt.Errorf("read config file: %w", err)
+	}
+	data, err := editSection(old, multiRepo, section, values)
 	if err != nil {
 		return fmt.Errorf("edit config file: %w", err)
 	}
@@ -143,12 +193,13 @@ func linkTarget(path string) string {
 	return target
 }
 
-type yamlInt struct {
-	key   string
-	value int64
+type yamlValue struct{ key, tag, value string }
+
+func intValue(key string, value int64) yamlValue {
+	return yamlValue{key, "!!int", strconv.FormatInt(value, 10)}
 }
 
-func editRetention(old []byte, multiRepo bool, values []yamlInt) ([]byte, error) {
+func editSection(old []byte, multiRepo bool, section string, values []yamlValue) ([]byte, error) {
 	var doc yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(old))
 	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
@@ -165,7 +216,7 @@ func editRetention(old []byte, multiRepo bool, values []yamlInt) ([]byte, error)
 		}
 		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
 	}
-	if err := setLimits(doc.Content[0], multiRepo, values); err != nil {
+	if err := setValues(doc.Content[0], multiRepo, section, values); err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
@@ -178,13 +229,13 @@ func editRetention(old []byte, multiRepo bool, values []yamlInt) ([]byte, error)
 		return nil, err
 	}
 	data := append(prefix, out.Bytes()...)
-	return data, checkNothingLost(old, data, multiRepo, values)
+	return data, checkNothingLost(old, data, multiRepo, section, values)
 }
 
-func setLimits(root *yaml.Node, multiRepo bool, values []yamlInt) error {
-	keys := []string{"retention"}
+func setValues(root *yaml.Node, multiRepo bool, section string, values []yamlValue) error {
+	keys := []string{section}
 	if multiRepo {
-		keys = []string{"global", "retention"}
+		keys = []string{"global", section}
 	}
 	node := root
 	for _, key := range keys {
@@ -197,14 +248,14 @@ func setLimits(root *yaml.Node, multiRepo bool, values []yamlInt) error {
 		}
 	}
 	if node.Kind != yaml.MappingNode {
-		return errors.New("the retention section is not a mapping")
+		return fmt.Errorf("the %s section is not a mapping", section)
 	}
 	for _, v := range values {
 		child := childOf(node, v.key)
 		if child.Kind != yaml.ScalarNode {
-			return fmt.Errorf("%s is not a number", v.key)
+			return fmt.Errorf("%s is not a single value", v.key)
 		}
-		child.Tag, child.Value, child.Style = "!!int", strconv.FormatInt(v.value, 10), 0
+		child.Tag, child.Value, child.Style = v.tag, v.value, 0
 	}
 	return nil
 }
@@ -233,7 +284,7 @@ func indentOf(data []byte) int {
 var yamlComment = regexp.MustCompile(`(?m)(?:^|[ \t])(#[^\r\n]*)`)
 
 // checkNothingLost refuses an edit where the encoder dropped a comment or changed another value.
-func checkNothingLost(old, data []byte, multiRepo bool, values []yamlInt) error {
+func checkNothingLost(old, data []byte, multiRepo bool, section string, values []yamlValue) error {
 	for _, match := range yamlComment.FindAllSubmatch(old, -1) {
 		if !strings.Contains(string(data), strings.TrimSpace(string(match[1]))) {
 			return errors.New("a comment would be lost")
@@ -244,7 +295,7 @@ func checkNothingLost(old, data []byte, multiRepo bool, values []yamlInt) error 
 		if err := yaml.Unmarshal(content, &docs[i]); err != nil {
 			return err
 		}
-		docs[i] = withoutLimits(docs[i], multiRepo, values)
+		docs[i] = withoutValues(docs[i], multiRepo, section, values)
 	}
 	if !reflect.DeepEqual(docs[0], docs[1]) {
 		return errors.New("another setting would change")
@@ -252,7 +303,7 @@ func checkNothingLost(old, data []byte, multiRepo bool, values []yamlInt) error 
 	return nil
 }
 
-func withoutLimits(doc map[string]any, multiRepo bool, values []yamlInt) map[string]any {
+func withoutValues(doc map[string]any, multiRepo bool, name string, values []yamlValue) map[string]any {
 	if doc == nil {
 		doc = map[string]any{}
 	}
@@ -261,12 +312,12 @@ func withoutLimits(doc map[string]any, multiRepo bool, values []yamlInt) map[str
 		parent, _ = doc["global"].(map[string]any)
 	}
 	if parent != nil {
-		section, _ := parent["retention"].(map[string]any)
+		section, _ := parent[name].(map[string]any)
 		for _, v := range values {
 			delete(section, v.key)
 		}
 		if len(section) == 0 {
-			delete(parent, "retention")
+			delete(parent, name)
 		}
 	}
 	if multiRepo && len(parent) == 0 {

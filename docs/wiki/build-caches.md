@@ -27,6 +27,8 @@ A relative `dir` must stay inside the config folder. A `~` at the start is refus
 
 A change counts from the next job on. You do not have to restart the daemon.
 
+The web page has the switch and the size limit under Settings > Storage. When you switch separate caches on there and the file has no `max_disk_mb`, the limit is set to 20 GB. An empty limit field means no limit.
+
 ## What a job gets
 
 | Kind | Variables |

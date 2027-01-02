@@ -19,6 +19,8 @@ import (
 
 const deleteMark = ".delete-"
 
+const jobStarted = "A job started, so some files were kept."
+
 // setAsideName is what setAside makes: a dot, the old name, the mark and 8 random bytes.
 var setAsideName = regexp.MustCompile(`^\..+` + regexp.QuoteMeta(deleteMark) + `[0-9a-f]{16}$`)
 
@@ -27,7 +29,11 @@ func (m *Manager) runCleanUp(ctx context.Context, items []web.StorageItemID) web
 	if slices.Contains(items, web.StorageDaemonLog) {
 		m.emptyLog(&result)
 	}
-	if !slices.ContainsFunc(items, func(id web.StorageItemID) bool { return id != web.StorageDaemonLog }) {
+	if slices.Contains(items, web.StorageBuildCaches) {
+		m.cleanCaches(ctx, &result)
+	}
+	needsFolders := func(id web.StorageItemID) bool { return id != web.StorageDaemonLog && id != web.StorageBuildCaches }
+	if !slices.ContainsFunc(items, needsFolders) {
 		return result
 	}
 	folders, err := safeWorkFolders(m.opts.ConfigDir, m.opts.HomeDir)
@@ -43,6 +49,31 @@ func (m *Manager) runCleanUp(ctx context.Context, items []web.StorageItemID) web
 		}
 	}
 	return result
+}
+
+// cleanCaches holds the daemon itself, so a job that started since is a refusal, not a race.
+func (m *Manager) cleanCaches(ctx context.Context, result *web.StorageCleanUp) {
+	if m.opts.CleanCaches == nil {
+		return
+	}
+	freed, failed, err := m.opts.CleanCaches(ctx)
+	result.FreedBytes += freed
+	m.mu.Lock()
+	m.cacheBytes -= min(m.cacheBytes, freed)
+	m.mu.Unlock()
+	switch {
+	case errors.Is(err, web.ErrStorageJobsRunning):
+		result.State, result.Error = "failed", jobStarted
+	case err != nil:
+		logger.Warn("storage: cannot clean up the build caches", "error", err)
+		if freed == 0 && failed == 0 {
+			result.State, result.Error = "failed", "The build caches could not be deleted."
+			return
+		}
+		result.Failed += max(failed, 1)
+	default:
+		result.Failed += failed
+	}
 }
 
 // cleanFolder lists first and asks for the running jobs afterwards, so that a job
@@ -80,7 +111,7 @@ func (m *Manager) cleanFolder(ctx context.Context, folder string, items []web.St
 			break
 		}
 		if len(now) > 0 {
-			result.State, result.Error = "failed", "A job started, so shared downloads were kept."
+			result.State, result.Error = "failed", jobStarted
 			break
 		}
 		rel := t.rel

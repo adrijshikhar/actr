@@ -273,6 +273,7 @@ func (s *Server) routes() {
 	// Settings: storage, history limits and updates
 	s.handle("GET /api/storage", webauth.Observer, s.handleStorage)
 	s.handle("POST /api/storage/cleanup", webauth.Admin, s.handleStorageCleanUp)
+	s.handle("PUT /api/storage/caches", webauth.Admin, s.handleStorageCaches)
 	s.handle("GET /api/storage/limits", webauth.Observer, s.handleLimits)
 	s.handle("GET /api/storage/limits/preview", webauth.Observer, s.handleLimitsPreview)
 	s.handle("PUT /api/storage/limits", webauth.Admin, s.handleLimitsSave)

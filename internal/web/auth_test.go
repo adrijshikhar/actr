@@ -47,6 +47,7 @@ var wantRoles = map[string]webauth.Role{
 	"GET /api/storage/limits":         webauth.Observer,
 	"GET /api/storage/limits/preview": webauth.Observer,
 	"PUT /api/storage/limits":         webauth.Admin,
+	"PUT /api/storage/caches":         webauth.Admin,
 	"GET /api/update":                 webauth.Observer,
 	"POST /api/update/check":          webauth.Admin,
 	"POST /api/update/install":        webauth.Admin,
