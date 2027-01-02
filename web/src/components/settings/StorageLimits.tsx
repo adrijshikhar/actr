@@ -9,7 +9,7 @@ function Fields({ limits, isPhone }: { limits: Limits; isPhone: boolean }) {
   const id = React.useId();
   const fields: LimitField[] = limits.cacheShown ? [...LIMIT_FIELDS, CACHE_FIELD] : [...LIMIT_FIELDS];
   return (
-    <div className={cn('gap-x-2 gap-y-4 py-3', limits.cacheShown ? 'grid grid-cols-2 items-start lg:grid-cols-4' : 'flex flex-wrap items-start')}>
+    <div className={cn('gap-x-2 gap-y-4 pt-3', limits.cacheShown ? 'grid grid-cols-2 items-start lg:grid-cols-4' : 'flex flex-wrap items-start')}>
       {fields.map((field) => {
         const { key, label, unit } = field;
         return (
@@ -48,9 +48,17 @@ function Footer({ limits, isPhone }: { limits: Limits; isPhone: boolean }) {
   };
   // What a save answered goes before the warning, which stays true after a failed save.
   const warning = limits.result ? '' : limits.warning;
+  const silent = limits.saving || !(warning || limits.result);
   return (
-    <div className={cn('flex min-h-12 gap-3 py-2', isPhone ? 'flex-col' : 'items-center')}>
-      <p ref={line} role="status" tabIndex={-1} className={cn('copy-13 min-w-0 flex-1', warning ? 'text-amber-900' : 'text-gray-900')}>
+    <div className={cn('flex gap-3 pt-4', isPhone ? 'flex-col' : 'items-center')}>
+      {/* Phone: a silent line must not add the gap above the button (it stays mounted: live region, takes the focus).
+          Desktop: -my-0.5 keeps two lines (36) from making the row higher than the button (32). */}
+      <p
+        ref={line}
+        role="status"
+        tabIndex={-1}
+        className={cn('copy-13 min-w-0 flex-1', warning ? 'text-amber-900' : 'text-gray-900', isPhone ? silent && '-mb-3' : '-my-0.5')}
+      >
         {limits.saving ? <span className="sr-only">Saving…</span> : warning || limits.result}
       </p>
       <Button
@@ -76,12 +84,10 @@ export function StorageLimits({ limits, isPhone }: { limits: Limits; isPhone: bo
           {limits.cacheShown ? 'Above a limit, old runs or whole caches are deleted.' : 'Above a limit, the oldest runs are deleted.'}
         </span>
       </div>
-      <div className="divide-y divide-gray-400">
-        <Fields limits={limits} isPhone={isPhone} />
-        <Footer limits={limits} isPhone={isPhone} />
-      </div>
+      <Fields limits={limits} isPhone={isPhone} />
+      <Footer limits={limits} isPhone={isPhone} />
       {limits.restartNeeded && (
-        <p role="status" className="copy-13 mt-2 text-amber-900">Restart the daemon, so that it uses the new limits.</p>
+        <p role="status" className="copy-13 mt-4 text-amber-900">Restart the daemon, so that it uses the new limits.</p>
       )}
     </div>
   );

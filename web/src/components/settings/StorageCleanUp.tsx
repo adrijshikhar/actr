@@ -101,8 +101,8 @@ function Footer({ storage, measuring, isPhone }: { storage: Storage; measuring: 
   };
   const click = () => (storage.selected.some((item) => item.id === 'daemon_log') ? setAsking(true) : send());
   return (
-    <div className={cn('flex min-h-12 gap-3 py-2', isPhone ? 'flex-col' : 'items-center')}>
-      <p ref={line} role="status" tabIndex={-1} className="copy-13 min-w-0 flex-1 text-gray-900">{statusText(storage)}</p>
+    <div className={cn('flex gap-3 pt-4', isPhone ? 'flex-col' : 'items-center')}>
+      <p ref={line} role="status" tabIndex={-1} className={cn('copy-13 min-w-0 flex-1 text-gray-900', !isPhone && '-my-0.5')}>{statusText(storage)}</p>
       <Button
         variant="secondary"
         size={isPhone ? 'large' : 'small'}
@@ -142,7 +142,7 @@ export function StorageCleanUp({ storage, isPhone }: { storage: Storage; isPhone
         <Footer storage={storage} measuring={measuring} isPhone={isPhone} />
       </div>
       {storage.notDeleted > 0 && (
-        <p role="status" className="copy-13 mt-2 text-amber-900">{notDeletedText(storage.notDeleted)}</p>
+        <p role="status" className="copy-13 mt-4 text-amber-900">{notDeletedText(storage.notDeleted)}</p>
       )}
     </div>
   );
