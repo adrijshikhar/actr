@@ -37,6 +37,7 @@ func (s *Server) setupAuth() {
 	s.auth = webauth.Open(s.cfg.ConfigDir, s.cfg.AuthToken)
 	s.roles = map[string]webauth.Role{}
 	s.remote = !isLoopbackHost(s.cfg.Host) || s.cfg.PublicURL != ""
+	s.auth.NoLocal = s.remote
 	s.now = time.Now
 	s.sleep = sleepContext
 	s.streamRecheck = streamRecheckEvery
