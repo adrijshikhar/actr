@@ -11,8 +11,6 @@ This file is the spec of the web dashboard in `web/`. Change it together with th
 
 Build what the screens show. Every screen has a Dark and a Light frame. Figures and names on the screens are sample data; 19:30:00 is "now".
 
-The sizes here are the approved compact design of January 2027. The released dashboard still has the older, larger sizes until the compact change is built.
-
 ## Design concepts
 
 1. **Space goes to content.** Runs, steps, log lines and charts get the height; padding, heads and fixed heights give it up. At 1440×900 the Dashboard shows 13 runs, History 18, a runner log 24 entries, a run 15 steps, and the Host vitals charts are 310 high; at 390×844 the whole Dashboard with 5 runs, all four host charts and 11 runs of History (and part of the 12th) are in view.
@@ -154,7 +152,7 @@ Lucide, line 1.5 px, default colour `gray-900`. 16 px on desktop, 20 px in phone
 
 | Use | Lucide name |
 | --- | --- |
-| Nav | `layout-dashboard`, `activity`, `server`, `history`, `key-round`, `circle-question-mark` (`CircleHelp` in lucide-react 0.475), `settings` |
+| Nav | `layout-dashboard`, `activity`, `server`, `history`, `key-round`, `circle-question-mark`, `settings` |
 | Status | `loader-circle`, `circle-check`, `circle-x`, `circle-minus`, `circle-slash`, `clock`; runners also `circle-dot`, `wifi-off` |
 | Levels | `info`, `triangle-alert`, `circle-x` |
 | Figures | `power`, `cpu`, `memory-stick`, `hard-drive`, `network`, `info` |
@@ -610,7 +608,7 @@ Settings on the phone is not drawn: full screen, the same content, sections as t
 
 Frames `Phone, run` (failed), `Phone, run steps`, `Phone, run running`, `Phone, run metrics`.
 
-- Top bar: back, workflow name, reload, and the facts of the run as second line: `trade-journal · docker · 8m 0s · 38m ago`, while running `actr · host · started 48s ago`. Bottom bar: History active.
+- Top bar: back, workflow name, reload, and the facts of the run as second line: `web-app · docker · 8m 0s · 38m ago`, while running `actr · host · started 48s ago`. Bottom bar: History active.
 - Under the bar, padding 12 16 8. Failed: only the tinted note `Failed at step 4 of 4, exit code 1`. Running: only the badge `Running`, green dot `Live`, duration at the right. Any other end: only its badge (not drawn).
 - Tabs `Logs`, `Metrics`, 44 high. On `Logs`, `UTC` or `Local` (`label-13` `gray-900`) at the right end of the tabs row.
 - Step bar 44: status icon, chosen step, duration, `chevron-down`. A tap opens the drawer `Steps`: the head has `Steps` and, 8 to its right, `4 steps` (`label-13` `gray-900`). Rows 44 high, name `label-14` weight 500, `label-13` at the right: `All steps` `1,204 lines` (once no step runs), then the steps; chosen row `gray-100`. A failed run opens with the failed step chosen.
