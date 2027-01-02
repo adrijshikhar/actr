@@ -12,57 +12,48 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/config"
-	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/adrijshikhar/actr/internal/storage"
 )
 
+// pruneOrder is the order in which caches go for a size limit: the cheapest to rebuild first.
+var pruneOrder = []string{config.CacheKindGoBuild, config.CacheKindNPM, config.CacheKindPNPM, config.CacheKindGoMod}
+
 // PruneOptions configures automatic threshold-based cache and stale workspace pruning.
 type PruneOptions struct {
-	ConfigDir   string
-	RunningJobs []*monitor.JobInfo
-	DryRun      bool
-	MaxDiskMB   int64
-	MaxAgeDays  int
-	MinFreeGB   int64
-	Now         func() time.Time
-	DiskFreeFn  func(path string) (uint64, error)
+	ConfigDir  string
+	Hold       Hold // nil: the caller knows that no job runs
+	Now        func() time.Time
+	DiskFreeFn func(path string) (uint64, error)
 }
 
 // PruneReport summarizes an automatic Prune pass.
 type PruneReport struct {
-	ConfigDir       string          `json:"config_dir"`
-	CacheDir        string          `json:"cache_dir"`
-	DryRun          bool            `json:"dry_run"`
-	Skipped         bool            `json:"skipped,omitempty"`
-	BeforeBytes     int64           `json:"before_bytes"`
-	AfterBytes      int64           `json:"after_bytes"`
-	TargetMaxBytes  int64           `json:"target_max_bytes,omitempty"`
-	AvailableBefore uint64          `json:"available_before_bytes,omitempty"`
-	AvailableAfter  uint64          `json:"available_after_bytes,omitempty"`
-	Targets         []CleanedTarget `json:"targets"`
-	TotalFreedBytes int64           `json:"total_freed_bytes"`
+	Skipped         bool // no limit is set, or a job runs
+	Targets         []CleanedTarget
+	TotalFreedBytes int64
 }
 
-type measuredCacheTarget struct {
-	spec       cacheTargetSpec
-	fullPath   string
-	bytes      int64
-	newestTime time.Time
+func (r *PruneReport) add(targets ...CleanedTarget) {
+	for _, t := range targets {
+		r.Targets = append(r.Targets, t)
+		r.TotalFreedBytes += t.FreedBytes
+	}
 }
 
-// Prune enforces configured max_disk_mb (with 85% hysteresis target), max_age_days,
-// and min_free_gb thresholds in deterministic rebuild-cost order:
-//  1. Stale completed _work/<job> directories
-//  2. go-build
-//  3. npm
-//  4. pnpm (only for space/free-disk thresholds)
-//  5. go-mod (last, only for space/free-disk thresholds)
+type measuredCache struct {
+	kind   string
+	bytes  int64
+	newest time.Time
+}
+
+// Prune enforces max_disk_mb (down to 85 %), max_age_days and min_free_gb. It decides first, holds
+// the daemon only to rename the caches, and deletes afterwards. What fails does not stop the rest:
+// the report comes with the joined errors.
 func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-
 	cfgDir := opts.ConfigDir
 	if cfgDir == "" {
 		cfgDir = config.DefaultConfigDir()
@@ -72,275 +63,248 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 		return nil, err
 	}
 
-	maxDiskMB := loaded.MaxDiskMB
-	if opts.MaxDiskMB > 0 {
-		maxDiskMB = opts.MaxDiskMB
-	}
-	maxAgeDays := loaded.MaxAgeDays
-	if opts.MaxAgeDays > 0 {
-		maxAgeDays = opts.MaxAgeDays
-	}
-	minFreeGB := loaded.MinFreeGB
-	if opts.MinFreeGB > 0 {
-		minFreeGB = opts.MinFreeGB
-	}
-
-	report := &PruneReport{
-		ConfigDir: cfgDir,
-		CacheDir:  loaded.Dir,
-		DryRun:    opts.DryRun,
-		Targets:   []CleanedTarget{},
-	}
-
-	if maxDiskMB <= 0 && maxAgeDays <= 0 && minFreeGB <= 0 {
+	report := &PruneReport{Targets: []CleanedTarget{}}
+	targets, errs := removeSetAside(ctx, cfgDir, loaded.Dir, leftovers(loaded.Dir))
+	report.add(targets...)
+	if !loaded.HasLimit() {
 		report.Skipped = true
-		return report, nil
+		return report, errors.Join(errs...)
 	}
 
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
+	jobs, kinds, planErrs := plan(cfgDir, loaded, opts)
+	errs = append(errs, planErrs...)
+	if len(jobs) == 0 && len(kinds) == 0 {
+		return report, errors.Join(errs...)
 	}
-	now := nowFn()
+	errs = append(errs, report.remove(ctx, cfgDir, loaded.Dir, opts.Hold, jobs, kinds)...)
+	return report, errors.Join(errs...)
+}
 
-	diskFreeFn := opts.DiskFreeFn
-	if diskFreeFn == nil {
-		diskFreeFn = platform.AvailableDiskBytes
-	}
+// plan measures what is there and decides what goes. It changes nothing.
+func plan(cfgDir string, loaded config.ResolvedCacheConfig, opts PruneOptions) ([]storage.StaleWorkDir, []string, []error) {
+	caches, errs := measureCaches(cfgDir, loaded.Dir)
 
-	specs := collectTargetSpecs(loaded)
-	byKind := make(map[string]measuredCacheTarget)
-	var totalCacheBytes int64
-
-	for _, spec := range specs {
-		if err := verifyTargetContainmentAndNoSymlinks(cfgDir, spec.rootDir, spec.rel); err != nil {
-			return nil, err
+	var jobs []storage.StaleWorkDir
+	if loaded.MaxAgeDays > 0 || loaded.MinFreeGB > 0 {
+		var err error
+		// Running jobs are in this list too; they have ended once the hold succeeds.
+		if jobs, err = storage.ListStaleWorkDirs(cfgDir, nil); err != nil {
+			errs = logged(errs, fmt.Errorf("list stale work dirs: %w", err))
 		}
-		fullPath := filepath.Join(spec.rootDir, spec.rel)
-		info, lerr := os.Lstat(fullPath)
-		if errors.Is(lerr, fs.ErrNotExist) {
+	}
+
+	var free uint64
+	if loaded.MinFreeGB > 0 {
+		diskFree := opts.DiskFreeFn
+		if diskFree == nil {
+			diskFree = platform.AvailableDiskBytes
+		}
+		var err error
+		if free, err = diskFree(loaded.Dir); err != nil {
+			// Without the free space nothing may go for this limit; the other limits still count.
+			errs = logged(errs, fmt.Errorf("check available disk space for %q: %w", loaded.Dir, err))
+			loaded.MinFreeGB = 0
+		}
+	}
+
+	now := time.Now
+	if opts.Now != nil {
+		now = opts.Now
+	}
+	jobs, kinds := decide(loaded, jobs, caches, free, now())
+	return jobs, kinds, errs
+}
+
+func measureCaches(cfgDir, cacheDir string) ([]measuredCache, []error) {
+	var caches []measuredCache
+	var errs []error
+	for _, kind := range pruneOrder {
+		rel := filepath.Join("global", kind)
+		if err := verifyTargetContainmentAndNoSymlinks(cfgDir, cacheDir, rel); err != nil {
+			errs = logged(errs, err)
 			continue
 		}
-		if lerr != nil {
-			return nil, fmt.Errorf("stat cache target %q: %w", fullPath, lerr)
+		path := filepath.Join(cacheDir, rel)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("refusing symlink inside cache path %q", fullPath)
-		}
-
-		sz, err := storage.MeasureDir(fullPath)
 		if err != nil {
-			return nil, fmt.Errorf("measure cache target %q: %w", fullPath, err)
+			errs = logged(errs, fmt.Errorf("stat cache target %q: %w", path, err))
+			continue
 		}
-		newest, err := newestTreeModTime(fullPath, info.ModTime())
+		size, err := storage.MeasureDir(path)
 		if err != nil {
-			return nil, fmt.Errorf("inspect mtime for %q: %w", fullPath, err)
+			errs = logged(errs, fmt.Errorf("measure cache target %q: %w", path, err))
+			continue
 		}
-		totalCacheBytes += sz
-		byKind[spec.kind] = measuredCacheTarget{
-			spec:       spec,
-			fullPath:   fullPath,
-			bytes:      sz,
-			newestTime: newest,
-		}
+		caches = append(caches, measuredCache{kind: kind, bytes: size, newest: newestFileTime(path, info.ModTime())})
 	}
+	return caches, errs
+}
 
-	report.BeforeBytes = totalCacheBytes
-
-	const mib = int64(1024 * 1024)
-	const gib = uint64(1024 * 1024 * 1024)
-
-	maxDiskBytes := maxDiskMB * mib
-	targetMaxBytes := (maxDiskBytes * 85) / 100
-	report.TargetMaxBytes = targetMaxBytes
-
-	var minFreeBytes uint64
-	if minFreeGB > 0 {
-		minFreeBytes = uint64(minFreeGB) * gib
-	}
-
-	checkAvail := func() (uint64, error) {
-		if minFreeBytes == 0 {
-			return 0, nil
-		}
-		return diskFreeFn(loaded.Dir)
-	}
-
-	availBefore, err := checkAvail()
-	if err != nil {
-		return nil, fmt.Errorf("check available disk space for %q: %w", loaded.Dir, err)
-	}
-	report.AvailableBefore = availBefore
-	report.AvailableAfter = availBefore
-
-	needDiskPrune := maxDiskBytes > 0 && totalCacheBytes > maxDiskBytes
-	needFreePrune := minFreeBytes > 0 && availBefore < minFreeBytes
-
-	updateThresholds := func(freedCacheBytes int64) error {
-		if freedCacheBytes > 0 {
-			totalCacheBytes -= min(totalCacheBytes, freedCacheBytes)
-		}
-		if needDiskPrune && totalCacheBytes <= targetMaxBytes {
-			needDiskPrune = false
-		}
-		if minFreeBytes > 0 {
-			avail, err := checkAvail()
-			if err != nil {
-				return fmt.Errorf("re-check available disk space for %q: %w", loaded.Dir, err)
-			}
-			report.AvailableAfter = avail
-			needFreePrune = avail < minFreeBytes
-		}
-		return nil
-	}
-
-	// 1. Stale completed _work/<job> dirs (oldest first).
-	staleWork, err := storage.ListStaleWorkDirs(cfgDir, opts.RunningJobs)
-	if err != nil {
-		return nil, fmt.Errorf("list stale work dirs: %w", err)
-	}
-	slices.SortFunc(staleWork, func(a, b storage.StaleWorkDir) int {
-		if !a.ModTime.Equal(b.ModTime) {
-			return a.ModTime.Compare(b.ModTime)
+// decide picks what goes, without looking at any file. Caches come in pruneOrder. max_disk_mb counts
+// and takes only caches; for min_free_gb the finished job folders go before the caches.
+func decide(limits config.ResolvedCacheConfig, jobs []storage.StaleWorkDir, caches []measuredCache, free uint64, now time.Time) ([]storage.StaleWorkDir, []string) {
+	jobs = slices.SortedFunc(slices.Values(jobs), func(a, b storage.StaleWorkDir) int {
+		if c := a.ModTime.Compare(b.ModTime); c != 0 {
+			return c
 		}
 		return strings.Compare(a.Rel, b.Rel)
 	})
-	for _, sw := range staleWork {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		expired := isAgeExpired(sw.ModTime, maxAgeDays, now)
-		if !needDiskPrune && !needFreePrune && !expired {
-			continue
-		}
-		fullPath := filepath.Join(sw.WorkFolder, sw.Rel)
-		if opts.DryRun {
-			report.Targets = append(report.Targets, CleanedTarget{
-				Kind:       "work",
-				Path:       fullPath,
-				FreedBytes: sw.Bytes,
-				Deleted:    false,
-				DryRun:     true,
-			})
-			report.TotalFreedBytes += sw.Bytes
-			continue
-		}
-
-		freed, err := storage.SafeRemoveAll(sw.WorkFolder, sw.Rel)
-		if err != nil {
-			return nil, fmt.Errorf("prune stale work dir %q: %w", fullPath, err)
-		}
-		if sw.TempRel != "" {
-			tempFreed, terr := storage.SafeRemoveAll(sw.WorkFolder, sw.TempRel)
-			if terr != nil {
-				return nil, fmt.Errorf("prune stale work temp dir %q: %w", filepath.Join(sw.WorkFolder, sw.TempRel), terr)
-			}
-			freed += tempFreed
-		}
-		report.Targets = append(report.Targets, CleanedTarget{
-			Kind:       "work",
-			Path:       fullPath,
-			FreedBytes: freed,
-			Deleted:    true,
-		})
-		report.TotalFreedBytes += freed
-		// Stale work dirs free disk space without changing _cache totalCacheBytes.
-		if err := updateThresholds(0); err != nil {
-			return nil, err
-		}
+	s := &selection{jobs: jobs, caches: caches, goneJobs: make([]bool, len(jobs)), goneCaches: make([]bool, len(caches)), free: free}
+	if limits.MaxAgeDays > 0 {
+		s.olderThan(now.AddDate(0, 0, -limits.MaxAgeDays))
 	}
-
-	removeCacheTarget := func(t measuredCacheTarget) error {
-		if opts.DryRun {
-			report.Targets = append(report.Targets, CleanedTarget{
-				Kind:       t.spec.kind,
-				Path:       t.fullPath,
-				FreedBytes: t.bytes,
-				Deleted:    false,
-				DryRun:     true,
-			})
-			report.TotalFreedBytes += t.bytes
-			totalCacheBytes -= min(totalCacheBytes, t.bytes)
-			if needDiskPrune && totalCacheBytes <= targetMaxBytes {
-				needDiskPrune = false
-			}
-			return nil
-		}
-
-		freed, err := storage.SafeRemoveAll(t.spec.rootDir, t.spec.rel)
-		if err != nil {
-			return fmt.Errorf("prune cache target %q: %w", t.fullPath, err)
-		}
-		report.Targets = append(report.Targets, CleanedTarget{
-			Kind:       t.spec.kind,
-			Path:       t.fullPath,
-			FreedBytes: freed,
-			Deleted:    true,
-		})
-		report.TotalFreedBytes += freed
-		return updateThresholds(freed)
+	if limits.MaxDiskMB > 0 {
+		s.shrinkCaches(limits.MaxDiskMB << 20)
 	}
-
-	// 2-5. Each cache is deleted whole; pnpm and go-mod never by age.
-	for _, step := range []struct {
-		kind  string
-		byAge bool
-	}{
-		{config.CacheKindGoBuild, true},
-		{config.CacheKindNPM, true},
-		{config.CacheKindPNPM, false},
-		{config.CacheKindGoMod, false},
-	} {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		t, ok := byKind[step.kind]
-		if !ok {
-			continue
-		}
-		expired := step.byAge && isAgeExpired(t.newestTime, maxAgeDays, now)
-		if !needDiskPrune && !needFreePrune && !expired {
-			continue
-		}
-		if err := removeCacheTarget(t); err != nil {
-			return nil, err
-		}
-	}
-
-	report.AfterBytes = totalCacheBytes
-	return report, nil
+	s.freeUp(uint64(limits.MinFreeGB) << 30)
+	return s.chosen()
 }
 
-func isAgeExpired(modTime time.Time, maxAgeDays int, now time.Time) bool {
-	if maxAgeDays <= 0 || modTime.IsZero() {
-		return false
-	}
-	cutoff := now.Add(-time.Duration(maxAgeDays) * 24 * time.Hour)
-	return modTime.Before(cutoff)
+// selection is what decide has picked so far; free counts what picking it frees.
+type selection struct {
+	jobs                 []storage.StaleWorkDir
+	caches               []measuredCache
+	goneJobs, goneCaches []bool
+	free                 uint64
 }
 
-func newestTreeModTime(root string, fallback time.Time) (time.Time, error) {
-	newest := fallback
-	hasFile := false
-	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+func (s *selection) takeJob(i int) {
+	if !s.goneJobs[i] {
+		s.goneJobs[i] = true
+		s.free += uint64(s.jobs[i].Bytes)
+	}
+}
+
+func (s *selection) takeCache(i int) {
+	if !s.goneCaches[i] {
+		s.goneCaches[i] = true
+		s.free += uint64(s.caches[i].bytes)
+	}
+}
+
+// olderThan takes old job folders, and go-build and npm when their newest file is old.
+func (s *selection) olderThan(cutoff time.Time) {
+	old := func(t time.Time) bool { return !t.IsZero() && t.Before(cutoff) }
+	for i, job := range s.jobs {
+		if old(job.ModTime) {
+			s.takeJob(i)
+		}
+	}
+	for i, c := range s.caches {
+		if (c.kind == config.CacheKindGoBuild || c.kind == config.CacheKindNPM) && old(c.newest) {
+			s.takeCache(i)
+		}
+	}
+}
+
+// shrinkCaches takes caches down to 85 % of limit, when all of them together were above it.
+func (s *selection) shrinkCaches(limit int64) {
+	var total, left int64
+	for i, c := range s.caches {
+		total += c.bytes
+		if !s.goneCaches[i] {
+			left += c.bytes
+		}
+	}
+	if total <= limit {
+		return
+	}
+	for i := 0; i < len(s.caches) && left > limit*85/100; i++ {
+		if !s.goneCaches[i] {
+			left -= s.caches[i].bytes
+			s.takeCache(i)
+		}
+	}
+}
+
+func (s *selection) freeUp(minFree uint64) {
+	for i := 0; i < len(s.jobs) && s.free < minFree; i++ {
+		s.takeJob(i)
+	}
+	for i := 0; i < len(s.caches) && s.free < minFree; i++ {
+		s.takeCache(i)
+	}
+}
+
+func (s *selection) chosen() ([]storage.StaleWorkDir, []string) {
+	var jobs []storage.StaleWorkDir
+	var kinds []string
+	for i, job := range s.jobs {
+		if s.goneJobs[i] {
+			jobs = append(jobs, job)
+		}
+	}
+	for i, c := range s.caches {
+		if s.goneCaches[i] {
+			kinds = append(kinds, c.kind)
+		}
+	}
+	return jobs, kinds
+}
+
+// remove renames the caches under the hold, lets go, and then deletes them and the job folders.
+func (r *PruneReport) remove(ctx context.Context, cfgDir, cacheDir string, hold Hold, jobs []storage.StaleWorkDir, kinds []string) []error {
+	release, err := take(ctx, hold)
+	if errors.Is(err, ErrBusy) {
+		r.Skipped = true
+		return nil
+	}
+	if err != nil {
+		return []error{fmt.Errorf("hold the daemon: %w", err)}
+	}
+	renamed, errs := setAsideCaches(cfgDir, cacheDir, kinds)
+	release()
+
+	// Job folders need no rename: their names are never used twice.
+	for _, job := range jobs {
+		if err := ctx.Err(); err != nil {
+			return logged(errs, err)
+		}
+		target, err := removeJob(job)
 		if err != nil {
+			errs = logged(errs, err)
+		}
+		r.add(target)
+	}
+	targets, removeErrs := removeSetAside(ctx, cfgDir, cacheDir, renamed)
+	r.add(targets...)
+	return append(errs, removeErrs...)
+}
+
+// removeJob deletes the job folder first: without its _temp folder it would never be found again.
+func removeJob(job storage.StaleWorkDir) (CleanedTarget, error) {
+	path := filepath.Join(job.WorkFolder, job.Rel)
+	freed, err := storage.SafeRemoveAll(job.WorkFolder, job.Rel)
+	if err == nil && job.TempRel != "" {
+		var temp int64
+		temp, err = storage.SafeRemoveAll(job.WorkFolder, job.TempRel)
+		freed += temp
+	}
+	if err != nil {
+		err = fmt.Errorf("delete job folder %q: %w", path, err)
+	}
+	return CleanedTarget{Kind: "work", Path: path, FreedBytes: freed, Deleted: err == nil}, err
+}
+
+// newestFileTime is the time of the newest file below root, or fallback when there is none.
+// Links are skipped.
+func newestFileTime(root string, fallback time.Time) time.Time {
+	var newest time.Time
+	// The function never returns an error, so neither does WalkDir.
+	_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			return nil //nolint:nilerr // unreadable or disappearing entry shouldn't abort pruning
 		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("refusing symlink inside cache path %q", root)
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		info, ierr := entry.Info()
-		if ierr != nil {
-			return nil //nolint:nilerr // file may have vanished concurrently
-		}
-		if !hasFile || info.ModTime().After(newest) {
+		if info, err := entry.Info(); err == nil && info.ModTime().After(newest) {
 			newest = info.ModTime()
-			hasFile = true
 		}
 		return nil
 	})
-	return newest, err
+	if newest.IsZero() {
+		return fallback
+	}
+	return newest
 }

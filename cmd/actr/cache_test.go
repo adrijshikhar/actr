@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -139,91 +138,76 @@ func TestCacheCommand_CleanRefusesLockedDaemonWithoutSocket(t *testing.T) {
 	assert.Contains(t, stderr.String(), "Warning: daemon lock is held")
 }
 
-type recordingHolder struct {
-	mu            sync.Mutex
-	active        int
-	polling       int
-	holdDurations []time.Duration
-	releaseCalls  int
+type jobsHolder struct {
+	active   int
+	released int
 }
 
-func (h *recordingHolder) Hold(d time.Duration) (int, int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.holdDurations = append(h.holdDurations, d)
-	return h.active, h.polling
-}
+func (h *jobsHolder) Hold(time.Duration) (int, int) { return h.active, 0 }
+func (h *jobsHolder) Release()                      { h.released++ }
 
-func (h *recordingHolder) Release() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.releaseCalls++
-}
-
-func (h *recordingHolder) holdCount() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.holdDurations)
-}
-
-func (h *recordingHolder) releaseCount() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.releaseCalls
-}
-
-func (h *recordingHolder) durations() []time.Duration {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	cp := make([]time.Duration, len(h.holdDurations))
-	copy(cp, h.holdDurations)
-	return cp
-}
-
-func TestEnsureDaemonSafeForCacheClean_RenewsAndReleasesHold(t *testing.T) {
-	origTTL := cacheCleanHoldTTL
-	origInterval := cacheCleanHoldRenewInterval
-	origTimeout := cacheCleanCallTimeout
-	cacheCleanHoldTTL = 10 * time.Second
-	cacheCleanHoldRenewInterval = 15 * time.Millisecond
-	cacheCleanCallTimeout = time.Second
-	t.Cleanup(func() {
-		cacheCleanHoldTTL = origTTL
-		cacheCleanHoldRenewInterval = origInterval
-		cacheCleanCallTimeout = origTimeout
-	})
-
+// cleanWithDaemon runs `cache clean` against a daemon socket on a go-build and an npm cache.
+func cleanWithDaemon(t *testing.T, holder monitor.Holder) (code int, stderr, goBuildFile string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	cfgDir, err := os.MkdirTemp("", "actr-c")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(cfgDir) })
+	goBuildFile = filepath.Join(cfgDir, "_cache", "global", "go-build", "a.o")
+	require.NoError(t, os.MkdirAll(filepath.Dir(goBuildFile), 0o755))
+	require.NoError(t, os.WriteFile(goBuildFile, []byte("cached"), 0o644))
 
-	holder := &recordingHolder{}
 	srv := monitor.NewServer(filepath.Join(cfgDir, "daemon.sock"), "test-daemon")
 	srv.SetHolder(holder)
 	require.NoError(t, srv.Start())
 	t.Cleanup(func() { _ = srv.Stop() })
 
-	var stderr bytes.Buffer
-	release, err := ensureDaemonSafeForCacheClean(context.Background(), cfgDir, false, &stderr)
+	var out, errOut bytes.Buffer
+	code = dispatchWithContext(context.Background(), []string{"cache", "clean", "--config-dir", cfgDir}, &out, &errOut)
+	return code, errOut.String(), goBuildFile
+}
+
+func TestCacheCommand_CleanHoldsAndReleases(t *testing.T) {
+	holder := &jobsHolder{}
+	code, stderr, goBuildFile := cleanWithDaemon(t, holder)
+	require.Equal(t, 0, code, stderr)
+	assert.Equal(t, 1, holder.released)
+	assert.NoFileExists(t, goBuildFile)
+}
+
+func TestCacheCommand_CleanRefusesWhenTheHoldReportsJobs(t *testing.T) {
+	holder := &jobsHolder{active: 2}
+	code, stderr, goBuildFile := cleanWithDaemon(t, holder)
+	require.NotEqual(t, 0, code)
+	assert.Contains(t, stderr, "cannot clean caches while daemon has 2 active job(s) running; wait for jobs to finish or use --dry-run")
+	assert.Equal(t, 1, holder.released)
+	assert.FileExists(t, goBuildFile)
+}
+
+func TestCacheCommand_HoldBusyIsErrBusy(t *testing.T) {
+	cfgDir, err := os.MkdirTemp("", "actr-c")
 	require.NoError(t, err)
-	require.NotNil(t, release)
+	t.Cleanup(func() { _ = os.RemoveAll(cfgDir) })
+	srv := monitor.NewServer(filepath.Join(cfgDir, "daemon.sock"), "test-daemon")
+	srv.SetHolder(&jobsHolder{active: 1})
+	require.NoError(t, srv.Start())
+	t.Cleanup(func() { _ = srv.Stop() })
 
-	// Initial hold + at least two ticker renewals while held.
-	require.Eventually(t, func() bool {
-		return holder.holdCount() >= 3
-	}, 2*time.Second, 5*time.Millisecond)
+	_, err = cacheCleanHold(cfgDir)(context.Background())
+	assert.ErrorIs(t, err, cache.ErrBusy)
+}
 
-	for _, d := range holder.durations() {
-		assert.Equal(t, 10*time.Second, d)
-	}
-	assert.Equal(t, 0, holder.releaseCount())
+func TestCacheCommand_CleanPrintsReportAndError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfgDir := t.TempDir()
+	global := filepath.Join(cfgDir, "_cache", "global")
+	require.NoError(t, os.MkdirAll(filepath.Join(global, "npm"), 0o755))
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(global, "go-build")))
 
-	// Release cancels renewal, waits for the goroutine, and releases the hold once.
-	release()
-	release()
-	assert.Equal(t, 1, holder.releaseCount())
-
-	countAtRelease := holder.holdCount()
-	time.Sleep(50 * time.Millisecond)
-	assert.Equal(t, countAtRelease, holder.holdCount())
+	var stdout, stderr bytes.Buffer
+	code := dispatchWithContext(context.Background(), []string{"cache", "clean", "--config-dir", cfgDir}, &stdout, &stderr)
+	require.NotEqual(t, 0, code)
+	assert.Contains(t, stdout.String(), "npm")
+	assert.Contains(t, stderr.String(), "symlink")
+	assert.NoDirExists(t, filepath.Join(global, "npm"))
 }

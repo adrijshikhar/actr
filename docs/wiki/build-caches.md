@@ -40,12 +40,12 @@ A value from the `env:` of the workflow or the job wins, in any letter case. In 
 
 ## Above a limit
 
-actr deletes only when no job runs. It deletes a whole cache, never single files from it. The limits also work with `isolate: false`.
+actr cleans up only when no job runs. It takes a whole cache, never single files from it: it renames the cache first and deletes it afterwards. A job that starts meanwhile gets a new one and does not wait. The limits also work with `isolate: false`.
 
 | Limit | What is deleted |
 |---|---|
 | `max_disk_mb` | When the caches are larger than this: whole caches, in this order: `go-build`, `npm`, `pnpm`, `go-mod`, until 85 % of the limit is reached |
-| `max_age_days` | Finished job folders older than this, and the `go-build` and `npm` caches that nobody used for that long |
+| `max_age_days` | Finished job folders older than this, and the `go-build` and `npm` caches in which no file was written for that long |
 | `min_free_gb` | When the disk has less free space than this: finished job folders first, then whole caches in the same order |
 
 ## Your own caches
@@ -61,7 +61,7 @@ actr cache clean                   # delete the caches of actr
 actr cache clean --kind go-build   # delete one kind only
 ```
 
-`--json` works with `status` and `clean`. `actr cache clean` deletes nothing while a job runs.
+`--json` works with `status` and `clean`. `actr cache clean` deletes nothing while a job runs. A cache that cannot be deleted, or that is a link, is reported; the others are still deleted.
 
 ## Known limits
 

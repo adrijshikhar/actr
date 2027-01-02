@@ -18,12 +18,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var (
-	cacheCleanHoldTTL           = 60 * time.Second
-	cacheCleanHoldRenewInterval = 20 * time.Second
-	cacheCleanCallTimeout       = 2 * time.Second
-)
-
 func newCacheCmd() *cobra.Command {
 	var configDirFlag string
 
@@ -101,28 +95,25 @@ func newCacheCleanCmd(configDirFlag *string) *cobra.Command {
 				ctx = context.Background()
 			}
 
-			releaseHold, err := ensureDaemonSafeForCacheClean(ctx, cfgDir, dryRunFlag, cmd.ErrOrStderr())
-			if err != nil {
-				return err
+			if dryRunFlag {
+				warnCacheCleanDryRun(ctx, cfgDir, cmd.ErrOrStderr())
 			}
-			if releaseHold != nil {
-				defer releaseHold()
-			}
-
-			report, err := cache.Clean(ctx, cache.CleanOptions{
+			report, cleanErr := cache.Clean(ctx, cache.CleanOptions{
 				ConfigDir:          cfgDir,
 				DryRun:             dryRunFlag,
 				Kind:               kindFlag,
 				IncludeHostGoCache: includeHostGoCacheFlag,
+				Hold:               cacheCleanHold(cfgDir),
 			})
-			if err != nil {
-				return err
+			if report == nil {
+				return cleanErr
 			}
 
+			printFn := printCacheClean
 			if jsonFlag {
-				return writeIndentedJSON(cmd.OutOrStdout(), report)
+				printFn = func(w io.Writer, r *cache.CleanReport) error { return writeIndentedJSON(w, r) }
 			}
-			return printCacheClean(cmd.OutOrStdout(), report)
+			return errors.Join(printFn(cmd.OutOrStdout(), report), cleanErr)
 		},
 	}
 
@@ -134,56 +125,50 @@ func newCacheCleanCmd(configDirFlag *string) *cobra.Command {
 	return cmd
 }
 
-func ensureDaemonSafeForCacheClean(ctx context.Context, cfgDir string, dryRun bool, errOut io.Writer) (func(), error) {
+// busyDaemonError is cache.ErrBusy with the message for the user.
+type busyDaemonError struct{ jobs int }
+
+func (e busyDaemonError) Error() string {
+	return fmt.Sprintf("cannot clean caches while daemon has %d active job(s) running; wait for jobs to finish or use --dry-run", e.jobs)
+}
+
+func (e busyDaemonError) Is(target error) bool { return target == cache.ErrBusy }
+
+func cacheCleanHold(cfgDir string) cache.Hold {
 	sockPath := filepath.Join(cfgDir, "daemon.sock")
-	if !dryRun {
-		release, err := monitor.AcquireDaemonHold(ctx, monitor.HoldOptions{
-			SockPath:      sockPath,
-			HoldTTL:       cacheCleanHoldTTL,
-			RenewInterval: cacheCleanHoldRenewInterval,
-			CallTimeout:   cacheCleanCallTimeout,
-			DaemonLocked:  func() (bool, error) { return daemonLocked(cfgDir) },
-		})
-		if err == nil {
-			return release, nil
-		}
+	return func(ctx context.Context) (func(), error) {
+		release, err := monitor.AcquireDaemonHold(ctx, sockPath, func() (bool, error) { return daemonLocked(cfgDir) })
 		var busy *monitor.DaemonBusyError
 		if errors.As(err, &busy) {
-			return nil, fmt.Errorf("cannot clean caches while daemon has %d active job(s) running; wait for jobs to finish or use --dry-run", busy.ActiveJobs)
+			return nil, busyDaemonError{jobs: busy.ActiveJobs}
 		}
 		if errors.Is(err, monitor.ErrDaemonLocked) {
 			return nil, fmt.Errorf("cannot clean caches: daemon lock is held in %s but monitor socket %s is unreachable", cfgDir, sockPath)
 		}
-		return nil, err
+		return release, err
 	}
-
-	if _, statErr := os.Lstat(sockPath); errors.Is(statErr, fs.ErrNotExist) {
-		return checkDaemonLockForCacheCleanDryRun(cfgDir, errOut)
-	}
-
-	client := monitor.NewClient(sockPath)
-	snapCtx, cancel := context.WithTimeout(ctx, cacheCleanCallTimeout)
-	snap, err := client.GetSnapshot(snapCtx)
-	cancel()
-	if err == nil {
-		if snap != nil && len(snap.ActiveJobs) > 0 {
-			fmt.Fprintf(errOut, "Warning: daemon has %d active job(s) running\n", len(snap.ActiveJobs))
-		}
-		return nil, nil
-	}
-	if monitor.IsMonitorUnreachable(err) {
-		return checkDaemonLockForCacheCleanDryRun(cfgDir, errOut)
-	}
-	fmt.Fprintf(errOut, "Warning: cannot verify daemon job state (%v)\n", err)
-	return nil, nil
 }
 
-func checkDaemonLockForCacheCleanDryRun(cfgDir string, errOut io.Writer) (func(), error) {
-	locked, lockErr := daemonLocked(cfgDir)
-	if lockErr != nil || locked {
-		fmt.Fprintf(errOut, "Warning: daemon lock is held in %s and monitor socket is unreachable\n", cfgDir)
+// warnCacheCleanDryRun says when a real clean would be refused.
+func warnCacheCleanDryRun(ctx context.Context, cfgDir string, errOut io.Writer) {
+	sockPath := filepath.Join(cfgDir, "daemon.sock")
+	var snap *monitor.Snapshot
+	_, err := os.Lstat(sockPath)
+	if !errors.Is(err, fs.ErrNotExist) {
+		snapCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		snap, err = monitor.NewClient(sockPath).GetSnapshot(snapCtx)
 	}
-	return nil, nil
+	switch {
+	case err == nil && snap != nil && len(snap.ActiveJobs) > 0:
+		fmt.Fprintf(errOut, "Warning: daemon has %d active job(s) running\n", len(snap.ActiveJobs))
+	case monitor.IsMonitorUnreachable(err):
+		if locked, lockErr := daemonLocked(cfgDir); lockErr != nil || locked {
+			fmt.Fprintf(errOut, "Warning: daemon lock is held in %s and monitor socket is unreachable\n", cfgDir)
+		}
+	case err != nil:
+		fmt.Fprintf(errOut, "Warning: cannot verify daemon job state (%v)\n", err)
+	}
 }
 
 func printCacheStatus(w io.Writer, r *cache.StatusReport) error {

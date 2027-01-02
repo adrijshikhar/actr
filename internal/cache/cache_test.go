@@ -202,7 +202,6 @@ func TestStatus_HostHintsWhenOffAndStaleWorkDirs(t *testing.T) {
 
 	rep, err := Status(context.Background(), StatusOptions{
 		ConfigDir:   cfgDir,
-		LogPath:     filepath.Join(cfgDir, "daemon.log"),
 		RunningJobs: []*monitor.JobInfo{{ID: runID, Name: "live"}},
 		HostGoEnv: func(name string) string {
 			switch name {

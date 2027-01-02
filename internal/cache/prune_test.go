@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/engine"
-	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,15 +48,10 @@ repos:
 	workDir := filepath.Join(cfgDir, "repos", "oldrepo", "_work")
 
 	doneID := "aaaa1111-0000-4444-8888-123456789012"
-	runID := "bbbb2222-0000-4444-8888-123456789012"
 	doneWork := filepath.Join(workDir, engine.JobDirName("done", doneID), "out")
 	doneTemp := filepath.Join(workDir, "_temp", doneID, "t")
-	liveWork := filepath.Join(workDir, engine.JobDirName("live", runID), "out")
-	liveTemp := filepath.Join(workDir, "_temp", runID, "t")
 	writeSizedFile(t, doneWork, 64*1024)
 	writeSizedFile(t, doneTemp, 1024)
-	writeSizedFile(t, liveWork, 64*1024)
-	writeSizedFile(t, liveTemp, 1024)
 
 	// Total cache = 2.5 MiB (> 2 MiB max_disk_mb). 85% target = 1.7 MiB (1782579 bytes).
 	// Removing go-build (512 KiB) leaves 2.0 MiB (> 1.7 MiB).
@@ -73,28 +67,21 @@ repos:
 	writeSizedFile(t, pnpmFile, halfMiB)
 	writeSizedFile(t, goMod, 2*halfMiB)
 
-	rep, err := Prune(context.Background(), PruneOptions{
-		ConfigDir:   cfgDir,
-		RunningJobs: []*monitor.JobInfo{{ID: runID, Name: "live"}},
-	})
+	rep, err := Prune(context.Background(), PruneOptions{ConfigDir: cfgDir})
 	require.NoError(t, err)
 	assert.False(t, rep.Skipped)
 
-	// Order: stale work -> go-build -> npm.
-	require.Len(t, rep.Targets, 3)
-	assert.Equal(t, "work", rep.Targets[0].Kind)
-	assert.Equal(t, "go-build", rep.Targets[1].Kind)
-	assert.Equal(t, "npm", rep.Targets[2].Kind)
+	// Order: go-build -> npm. Job folders do not count for max_disk_mb and stay.
+	require.Len(t, rep.Targets, 2)
+	assert.Equal(t, "go-build", rep.Targets[0].Kind)
+	assert.Equal(t, "npm", rep.Targets[1].Kind)
 
-	assert.NoFileExists(t, doneWork)
-	assert.NoFileExists(t, doneTemp)
-	assert.FileExists(t, liveWork)
-	assert.FileExists(t, liveTemp)
+	assert.FileExists(t, doneWork)
+	assert.FileExists(t, doneTemp)
 	assert.NoFileExists(t, goBuild)
 	assert.NoFileExists(t, npmFile)
 	assert.FileExists(t, pnpmFile)
 	assert.FileExists(t, goMod)
-	assert.LessOrEqual(t, rep.AfterBytes, rep.TargetMaxBytes)
 }
 
 func TestPrune_PNPMWholeThenGoModLast(t *testing.T) {
@@ -118,9 +105,9 @@ func TestPrune_PNPMWholeThenGoModLast(t *testing.T) {
 	assert.NoFileExists(t, pnpmBlob)
 	assert.FileExists(t, goMod)
 
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("cache:\n  min_free_gb: 10\n"), 0o600))
 	rep, err = Prune(context.Background(), PruneOptions{
 		ConfigDir:  cfgDir,
-		MinFreeGB:  10,
 		DiskFreeFn: func(string) (uint64, error) { return 1024, nil },
 	})
 	require.NoError(t, err)
@@ -199,16 +186,10 @@ func TestPrune_MinFreeGBStopsAfterStaleWork(t *testing.T) {
 	writeSizedFile(t, staleTemp, 512)
 	writeSizedFile(t, goBuild, 8192)
 
-	checks := 0
 	rep, err := Prune(context.Background(), PruneOptions{
 		ConfigDir: cfgDir,
-		DiskFreeFn: func(string) (uint64, error) {
-			checks++
-			if checks == 1 {
-				return 9 * 1024 * 1024 * 1024, nil // below 10 GiB before stale _work cleanup
-			}
-			return 11 * 1024 * 1024 * 1024, nil // satisfied after stale _work cleanup
-		},
+		// 4 KiB short of 10 GiB: the job folder alone makes up for it.
+		DiskFreeFn: func(string) (uint64, error) { return 10<<30 - 4096, nil },
 	})
 	require.NoError(t, err)
 	assert.NoFileExists(t, staleWork)
