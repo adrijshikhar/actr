@@ -6,6 +6,7 @@ import { Command } from 'lucide-react';
 import { Check } from '@/components/animate-ui/icons/check';
 import { Copy } from '@/components/animate-ui/icons/copy';
 import { Highlight, HighlightItem } from './motion';
+import { copyText } from '@/lib/copy';
 import { cn } from '@/lib/utils';
 
 export interface ToggleProps {
@@ -175,15 +176,10 @@ export function CommandBox({ command, size = 'default', className }: CommandBoxP
   }, []);
 
   const handleCopy = async () => {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard unavailable: the icon stays "copy", so nothing claims success.
-    }
+    const ok = await copyText(command);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setCopied(ok);
+    if (ok) timerRef.current = setTimeout(() => setCopied(false), 2000);
   };
 
   return (

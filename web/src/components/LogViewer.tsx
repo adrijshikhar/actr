@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { ArrowDown } from 'lucide-react';
+import { copyText } from '@/lib/copy';
 import type { LogTimeMode } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { isEndGroupLine, parseLogLine, stripAnsi, type ParsedLogLine } from '@/views/run-detail/log-lines';
@@ -246,12 +247,10 @@ export function LogViewer({
   const matchCount = Math.max(1, c.searchMatches.length);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(logs.map(stripAnsi).join('\n'));
-      c.setCopied(true);
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => c.setCopied(false), 2000);
-    } catch { /* Clipboard unavailable */ }
+    const ok = await copyText(logs.map(stripAnsi).join('\n'));
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    c.setCopied(ok);
+    if (ok) copyTimer.current = setTimeout(() => c.setCopied(false), 2000);
   };
   const toggleSearch = () => {
     c.setIsSearchOpen((p) => !p);
