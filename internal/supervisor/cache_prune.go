@@ -14,9 +14,27 @@ import (
 
 const defaultIdleMaintenanceInterval = 5 * time.Minute
 
-// RunIdleMaintenance checks whether idle cache pruning is enabled with at least
-// one threshold > 0, acquires the ResourceManager maintenance gate without
-// blocking jobs, and runs cache.Prune before releasing the gate.
+type maintenancePolicy struct {
+	baseDir     string
+	pruneCache  bool
+	maxLogBytes int64
+}
+
+func buildMaintenancePolicy(cfg *config.SupervisorConfig, sockPath string) maintenancePolicy {
+	if cfg == nil {
+		return maintenancePolicy{}
+	}
+	baseDir := supervisorConfigBaseDir(cfg, sockPath)
+	return maintenancePolicy{
+		baseDir:     baseDir,
+		pruneCache:  shouldRunIdleCachePrune(cfg, baseDir),
+		maxLogBytes: maxDaemonLogBytes(cfg),
+	}
+}
+
+// RunIdleMaintenance checks whether idle cache pruning or daemon log rotation
+// is enabled, acquires the ResourceManager maintenance gate without blocking jobs,
+// and executes maintenance before releasing the gate.
 func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -26,20 +44,12 @@ func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 	}
 
 	s.mu.RLock()
-	cfg := s.cfg
-	sockPath := s.sockPath
+	policy := s.maintPolicy
 	resMgr := s.resMgr
 	pruneFn := s.pruneCacheFn
 	s.mu.RUnlock()
 
-	if cfg == nil || resMgr == nil {
-		return nil
-	}
-
-	baseDir := supervisorConfigBaseDir(cfg, sockPath)
-	pruneCache := shouldRunIdleCachePrune(cfg, baseDir)
-	maxLogBytes := maxDaemonLogBytes(cfg)
-	if !pruneCache && maxLogBytes <= 0 {
+	if resMgr == nil || (!policy.pruneCache && policy.maxLogBytes <= 0) {
 		return nil
 	}
 
@@ -53,12 +63,12 @@ func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 	defer release()
 
 	var firstErr error
-	if pruneCache {
+	if policy.pruneCache {
 		if pruneFn == nil {
 			pruneFn = cache.Prune
 		}
 		rep, err := pruneFn(ctx, cache.PruneOptions{
-			ConfigDir: baseDir,
+			ConfigDir: policy.baseDir,
 		})
 		if err != nil {
 			logger.Warn("supervisor: idle cache prune failed", "error", err)
@@ -71,9 +81,9 @@ func (s *Supervisor) RunIdleMaintenance(ctx context.Context) error {
 		}
 	}
 
-	if maxLogBytes > 0 {
-		logPath := service.DaemonLogPath(baseDir)
-		rotated, freed, err := storage.RotateLogIfExceeds(logPath, maxLogBytes)
+	if policy.maxLogBytes > 0 {
+		logPath := service.DaemonLogPath(policy.baseDir)
+		rotated, freed, err := storage.RotateLogIfExceeds(logPath, policy.maxLogBytes)
 		if err != nil {
 			logger.Warn("supervisor: daemon log rotation failed", "path", logPath, "error", err)
 			if firstErr == nil {
@@ -92,15 +102,13 @@ func (s *Supervisor) triggerIdleMaintenance() {
 	s.mu.RLock()
 	running := s.running
 	ctx := s.pollingCtx
-	cfg := s.cfg
-	sockPath := s.sockPath
+	policy := s.maintPolicy
 	s.mu.RUnlock()
 
-	if !running || ctx == nil || ctx.Err() != nil || cfg == nil {
+	if !running || ctx == nil || ctx.Err() != nil {
 		return
 	}
-	baseDir := supervisorConfigBaseDir(cfg, sockPath)
-	if !shouldRunIdleCachePrune(cfg, baseDir) && maxDaemonLogBytes(cfg) <= 0 {
+	if !policy.pruneCache && policy.maxLogBytes <= 0 {
 		return
 	}
 	if !s.maintRunning.CompareAndSwap(false, true) {

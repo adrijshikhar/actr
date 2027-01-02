@@ -52,6 +52,7 @@ func TestRunIdleMaintenance_SkipsWhenDisabledOrNoThreshold(t *testing.T) {
 	// Enable PruneOnIdle without any threshold > 0 -> still skips.
 	cfg.Global.Cache.PruneOnIdle = boolPtr(true)
 	cfg.Global.Cache.MaxDiskMB = int64Ptr(0)
+	require.NoError(t, s.Reload(cfg))
 	require.NoError(t, s.RunIdleMaintenance(context.Background()))
 	assert.Equal(t, int32(0), calls.Load())
 }

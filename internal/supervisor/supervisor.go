@@ -25,6 +25,7 @@ type Supervisor struct {
 	mu                sync.RWMutex
 	reloadMu          sync.Mutex
 	cfg               *config.SupervisorConfig
+	maintPolicy       maintenancePolicy
 	sockPath          string
 	resMgr            *ResourceManager
 	monServer         *monitor.Server
@@ -87,6 +88,7 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 
 	sup := &Supervisor{
 		cfg:               cfg,
+		maintPolicy:       buildMaintenancePolicy(cfg, sockPath),
 		sockPath:          sockPath,
 		resMgr:            resMgr,
 		monServer:         monServer,
@@ -267,6 +269,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 	}
 
 	baseDir := supervisorConfigBaseDir(newCfg, s.sockPath)
+	newMaintPolicy := buildMaintenancePolicy(newCfg, s.sockPath)
 	resolvedCaches := make(map[string]config.ResolvedCacheConfig, len(newCfg.Repos))
 	for alias, repoCfg := range newCfg.Repos {
 		cc, err := config.ResolveRepoCacheConfig(baseDir, newCfg.Global.Cache, repoCfg.Cache)
@@ -403,6 +406,7 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 	}
 
 	s.cfg = newCfg
+	s.maintPolicy = newMaintPolicy
 	s.mu.Unlock()
 
 	// Drain removed workers concurrently, tracked by drainWg so Start cannot exit prematurely
