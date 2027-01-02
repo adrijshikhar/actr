@@ -167,6 +167,12 @@
   }
 }
 
+/* Outside the layers, so that no hover utility brings a disabled control back. */
+[data-needs-admin] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 @layer components {
   /* Geist type classes */
   .heading-32 {

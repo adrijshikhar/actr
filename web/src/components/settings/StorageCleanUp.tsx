@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { Trash2 } from 'lucide-react';
 import { CancelButton } from '@/components/dialogs/CancelButton';
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Button } from '@/components/ui/button';
 import { Checkbox, Skeleton } from '@/components/ui/controls';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
+import { ServerTitle, useAskedServer } from '@/components/ui/server-title';
 import { formatBytes } from '@/lib/format';
 import type { StorageItem, StorageItemId } from '@/lib/settings-api';
 import { cn } from '@/lib/utils';
@@ -28,6 +30,7 @@ function captionFor(row: (typeof ROWS)[number], status: Storage['status'], item:
 }
 
 function ItemRow({ row, storage, measuring }: { row: (typeof ROWS)[number]; storage: Storage; measuring: boolean }) {
+  const admin = useRole() === 'admin';
   const item = storage.status?.items.find((other) => other.id === row.id);
   const disabled = storage.running || measuring || !item || Boolean(item.blocked) || item.bytes === 0;
   const checked = storage.running
@@ -38,12 +41,14 @@ function ItemRow({ row, storage, measuring }: { row: (typeof ROWS)[number]; stor
   const off = disabled && !storage.running && !measuring;
   return (
     <label className={cn('flex min-h-16 items-center gap-3 py-1.5', !disabled && 'cursor-pointer')}>
-      <Checkbox
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={() => storage.toggle(row.id)}
-        aria-label={[row.name, size, caption].filter(Boolean).join(', ')}
-      />
+      <AdminOnly allowed={admin}>
+        <Checkbox
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={() => storage.toggle(row.id)}
+          aria-label={[row.name, size, caption].filter(Boolean).join(', ')}
+        />
+      </AdminOnly>
       <span className="min-w-0 flex-1">
         <span className={cn('label-14 block font-medium', off ? 'text-gray-700' : 'text-gray-1000')}>{row.name}</span>
         <span className="copy-13 block text-gray-900">{caption}</span>
@@ -58,17 +63,21 @@ function ItemRow({ row, storage, measuring }: { row: (typeof ROWS)[number]; stor
 }
 
 function ConfirmLog({ open, isPhone, onClose, onConfirm }: { open: boolean; isPhone: boolean; onClose: () => void; onConfirm: () => void }) {
+  const admin = useRole() === 'admin';
   const size = isPhone ? 'large' : 'medium';
+  const server = useAskedServer();
   return (
     <ResponsiveDialog
       isPhone={isPhone}
       open={open}
       onOpenChange={(next) => { if (!next) onClose(); }}
-      title="Empty the daemon log?"
+      title={<ServerTitle server={server} isPhone={isPhone}>Empty the daemon log</ServerTitle>}
       footer={
         <>
           <CancelButton size={size} onClick={onClose} />
-          <Button variant="error" size={size} onClick={() => { onClose(); onConfirm(); }}>Clean up</Button>
+          <AdminOnly allowed={admin}>
+            <Button variant="error" size={size} onClick={() => { onClose(); onConfirm(); }}>Clean up</Button>
+          </AdminOnly>
         </>
       }
     >
@@ -92,6 +101,7 @@ function notDeletedText(count: number): string {
 
 function Footer({ storage, measuring, isPhone }: { storage: Storage; measuring: boolean; isPhone: boolean }) {
   const [asking, setAsking] = React.useState(false);
+  const admin = useRole() === 'admin';
   const line = React.useRef<HTMLParagraphElement>(null);
   const sum = storage.selected.reduce((total, item) => total + item.bytes, 0);
   const send = () => {
@@ -103,18 +113,20 @@ function Footer({ storage, measuring, isPhone }: { storage: Storage; measuring: 
   return (
     <div className={cn('flex gap-3 pt-4', isPhone ? 'flex-col' : 'items-center')}>
       <p ref={line} role="status" tabIndex={-1} className={cn('copy-13 min-w-0 flex-1 text-gray-900', !isPhone && '-my-0.5')}>{statusText(storage)}</p>
-      <Button
-        variant="secondary"
-        size={isPhone ? 'large' : 'small'}
-        className={isPhone ? 'w-full' : undefined}
-        disabled={measuring || sum === 0}
-        pending={storage.running}
-        pendingLabel="Cleaning up…"
-        onClick={click}
-      >
-        <Trash2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        <span>{sum > 0 && !measuring ? `Clean up ${formatBytes(sum)}` : 'Clean up'}</span>
-      </Button>
+      <AdminOnly allowed={admin}>
+        <Button
+          variant="secondary"
+          size={isPhone ? 'large' : 'small'}
+          className={isPhone ? 'w-full' : undefined}
+          disabled={measuring || sum === 0}
+          pending={storage.running}
+          pendingLabel="Cleaning up…"
+          onClick={click}
+        >
+          <Trash2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>{sum > 0 && !measuring ? `Clean up ${formatBytes(sum)}` : 'Clean up'}</span>
+        </Button>
+      </AdminOnly>
       <ConfirmLog open={asking} isPhone={isPhone} onClose={() => setAsking(false)} onConfirm={send} />
     </div>
   );

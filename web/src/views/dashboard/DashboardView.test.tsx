@@ -125,6 +125,8 @@ describe('DashboardView metrics and recent runs', () => {
     expect(screen.queryByText('View', { exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reload' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Driver info' })).toBeInTheDocument();
+    expect(screen.getByText('CPU', { exact: true })).toBeInTheDocument();
+    expect(screen.getByText('Memory', { exact: true })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Slots info' })).toBeInTheDocument();
 
     const failedTile = await screen.findByRole('button', { name: /Failed in 24 hours/i });

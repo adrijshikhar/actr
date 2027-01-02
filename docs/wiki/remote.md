@@ -173,6 +173,32 @@ actr keys rotate <name>
 
 `list` shows the names. Or make a new key with `actr keys create <name> --role admin`.
 
+## Several servers
+
+One dashboard can manage several computers that run actr. You add the others to it, and switch between them at the top of the page. This computer is called `host` in the list.
+
+**Example with two computers.** On the one you do not sit at (register the runner first):
+
+```sh
+actr web install --host 192.168.1.20 --name home-server
+actr web start
+```
+
+The first command prints the address and, if no access key works there yet, a new key `main` with the role `admin`. Otherwise use a key you have, or make one: `actr keys create dashboard --role admin`. As in [way 3](#three-ways-to-reach-the-server), this connection is not encrypted. On your own computer:
+
+```sh
+actr web
+```
+
+In the page, open **Settings → Servers → Add server**, and enter the printed address (here `http://192.168.1.20:18490`) and the key. The page then shows `home-server`. A key with the role `observer` works too, if you only want to look.
+
+- **Log in.** `actr web` logs in the browser that it opens, so you need no key for this computer. If the dashboard already runs, `actr web` opens that one. Adding servers and managing keys always need a login: if the page says `Run actr web to log in`, run that command. A dashboard that others can reach (a network `host` or a `public_url`) asks for an access key instead.
+- **Switch.** Choose `host` or a saved server. The choice is part of the page address (`?server=home-server`), so you can bookmark it.
+- **Saved keys.** The servers and their keys are stored on this computer, in `servers.yaml` in the config folder (`~/.actr`), readable only by you.
+- **Access keys.** **Settings → Access keys** lists the keys of the chosen server. There you make a key (role `observer` or `admin`, with or without an expiry), rotate one and revoke one. A new key is shown one time. You cannot revoke the key you are using.
+- **Observer.** With an `observer` key you see the controls, but they are disabled and say `Needs an admin key`. The role of the saved key counts for that server. To manage the server list, you need the role `admin` on this computer.
+- **Job containers** cannot mount the actr config folder, a folder that contains it, or anything inside it. The job's own workspace and temporary folder are not affected. Such a job fails with `reaches the actr config folder and is not allowed`.
+
 ## `web.yaml`
 
 The web settings are in `web.yaml` in the config folder (`~/.actr`).

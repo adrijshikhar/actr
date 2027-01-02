@@ -1,10 +1,12 @@
 import * as React from 'react';
 import { ExternalLink } from 'lucide-react';
 import { CancelButton } from '@/components/dialogs/CancelButton';
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { CommandBox } from '@/components/ui/controls';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
 import { Select } from '@/components/ui/select';
+import { ServerTitle, useAskedServer } from '@/components/ui/server-title';
 import type { AppContextValue } from '@/context/AppContext';
 import { formatRelativeTime } from '@/lib/format';
 import type { UpdatePolicy, UpdateStatus } from '@/lib/settings-api';
@@ -19,8 +21,14 @@ interface ViewProps {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+// Every action here changes something.
 function Action({ isPhone, ...props }: ButtonProps & { isPhone: boolean }) {
-  return <Button size={isPhone ? 'large' : 'small'} className={isPhone ? 'w-full' : undefined} {...props} />;
+  const admin = useRole() === 'admin';
+  return (
+    <AdminOnly allowed={admin}>
+      <Button size={isPhone ? 'large' : 'small'} className={isPhone ? 'w-full' : undefined} {...props} />
+    </AdminOnly>
+  );
 }
 
 /** The row that is announced and that takes the focus. */
@@ -62,17 +70,21 @@ function Waiting({ app, update, isPhone }: ViewProps) {
 function ConfirmNow({ open, jobs, isPhone, onOpenChange, onConfirm }: {
   open: boolean; jobs: number; isPhone: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void;
 }) {
+  const admin = useRole() === 'admin';
   const size = isPhone ? 'large' : 'medium';
+  const server = useAskedServer();
   return (
     <ResponsiveDialog
       isPhone={isPhone}
       open={open}
       onOpenChange={onOpenChange}
-      title="Update now?"
+      title={<ServerTitle server={server} isPhone={isPhone}>Update now</ServerTitle>}
       footer={
         <>
           <CancelButton size={size} onClick={() => onOpenChange(false)} />
-          <Button variant="error" size={size} onClick={() => { onOpenChange(false); onConfirm(); }}>Update now</Button>
+          <AdminOnly allowed={admin}>
+            <Button variant="error" size={size} onClick={() => { onOpenChange(false); onConfirm(); }}>Update now</Button>
+          </AdminOnly>
         </>
       }
     >
@@ -131,12 +143,13 @@ function WhatsNew({ url }: { url: string }) {
 }
 
 function Available({ app, update, isPhone }: ViewProps) {
+  const server = useAskedServer();
   return (
     <div>
       <Group>
         <Status>
           <Row name={`actr v${update.latest} is available`}
-            caption={`This computer runs v${update.current}. Updating restarts the daemon.`}>
+            caption={`${server || 'This computer'} runs v${update.current}. Updating restarts the daemon.`}>
             <WhatsNew url={update.release_url} />
           </Row>
         </Status>
@@ -221,14 +234,17 @@ const POLICIES: [UpdatePolicy, string][] = [
 export function AutomaticUpdates({ update, isPhone, disabled, onChange }: {
   update: UpdateStatus; isPhone: boolean; disabled: boolean; onChange: (policy: UpdatePolicy) => Promise<void>;
 }) {
+  const admin = useRole() === 'admin';
   return (
     <Group title="Automatic updates">
       <Row name="Install updates" caption="Looks for a new version once a day while this dashboard runs." stack={isPhone}>
         <div className={isPhone ? 'w-full' : 'w-[200px]'}>
-          <Select aria-label="Install updates" sizeVariant={isPhone ? 'large' : 'small'} value={update.policy} disabled={disabled}
-            onChange={(e) => void onChange(e.target.value as UpdatePolicy)}>
-            {POLICIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </Select>
+          <AdminOnly allowed={admin}>
+            <Select aria-label="Install updates" sizeVariant={isPhone ? 'large' : 'small'} value={update.policy} disabled={disabled}
+              onChange={(e) => void onChange(e.target.value as UpdatePolicy)}>
+              {POLICIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </Select>
+          </AdminOnly>
         </div>
       </Row>
     </Group>

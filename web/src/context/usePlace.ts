@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { chosenServer, serverHref } from '@/lib/server';
 import type { NavTab } from './AppContext';
 
 const PATHS: Record<Exclude<NavTab, 'run-detail'>, string> = {
@@ -17,6 +18,7 @@ interface Place {
 
 const currentPath = () => window.location.pathname.replace(/\/+$/, '') || '/';
 const pathOf = (tab: NavTab) => (tab === 'run-detail' ? PATHS.history : PATHS[tab]);
+const hrefOf = (path: string) => path + serverHref(chosenServer()).slice(1); // keeps ?server=
 
 function readPlace(): Place {
   const path = currentPath();
@@ -47,7 +49,7 @@ export function usePlace(onBrowserMove: () => void) {
 
   const go = React.useCallback((path: string) => {
     const from = currentPath();
-    if (path !== from) window.history.pushState({ from }, '', path);
+    if (path !== from) window.history.pushState({ from }, '', hrefOf(path));
     setPlace(readPlace());
   }, []);
   const setActiveTab = React.useCallback((tab: NavTab) => go(pathOf(tab)), [go]);
@@ -58,7 +60,7 @@ export function usePlace(onBrowserMove: () => void) {
       window.history.back();
       return;
     }
-    window.history.replaceState(null, '', pathOf(tab));
+    window.history.replaceState(window.history.state, '', hrefOf(pathOf(tab)));
     setPlace(readPlace());
   }, []);
 

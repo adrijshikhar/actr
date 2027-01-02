@@ -16,11 +16,11 @@ type session struct {
 	Proof   []byte    `json:"proof"`
 	Key     []byte    `json:"key"` // hash of the key it was made with
 	Expires time.Time `json:"expires"`
+	Local   bool      `json:"local,omitempty"` // no key
 }
 
 type loginCode struct {
 	Code    []byte    `json:"code"`
-	Key     []byte    `json:"key"`
 	Expires time.Time `json:"expires"`
 }
 
@@ -57,29 +57,6 @@ func (s *Store) LogIn(candidate string) (Login, bool, error) {
 	return login, found, nil
 }
 
-// NewCode makes a one-time login code for a key, valid for 60 seconds.
-func (s *Store) NewCode(candidate string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_ = s.load()
-	key := hash(candidate)
-	if _, _, ok := s.resolve(s.data.Keys, key); !ok {
-		return "", ErrNoSuchKey
-	}
-	code := token()
-	err := s.modify(func(st *state) error {
-		if _, _, ok := s.resolve(st.Keys, key); !ok {
-			return ErrNoSuchKey
-		}
-		st.Codes = append(st.Codes, loginCode{Code: hash(code), Key: key, Expires: s.now().Add(codeLifetime)})
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return code, nil
-}
-
 // UseCode turns a code into a session, once.
 func (s *Store) UseCode(code string) (Login, bool, error) {
 	s.mu.Lock()
@@ -93,12 +70,12 @@ func (s *Store) UseCode(code string) (Login, bool, error) {
 			return errUnchanged
 		}
 		c := st.Codes[i]
-		access, _, ok := s.resolve(st.Keys, c.Key)
-		if !ok || !s.now().Before(c.Expires) {
+		if s.NoLocal || !s.now().Before(c.Expires) {
 			return errUnchanged
 		}
 		st.Codes = slices.Delete(st.Codes, i, i+1)
-		login, found = s.addSession(st, c.Key, access.Role), true
+		login, found = s.addSession(st, nil, Admin), true
+		st.Sessions[len(st.Sessions)-1].Local = true
 		return nil
 	}
 	_ = s.load()
@@ -120,6 +97,12 @@ func (s *Store) CheckSession(id, proof string) (Access, bool) {
 	for _, se := range s.data.Sessions {
 		if !same(se.ID, idHash) || !same(se.Proof, proofHash) || !s.now().Before(se.Expires) {
 			continue
+		}
+		if se.Local {
+			if s.NoLocal {
+				return Access{}, false
+			}
+			return Access{Role: Admin, Local: true}, true
 		}
 		access, i, ok := s.resolve(s.data.Keys, se.Key)
 		if ok {
@@ -163,10 +146,9 @@ func (s *Store) prune(st *state) {
 	st.Codes = slices.DeleteFunc(st.Codes, func(c loginCode) bool { return !now.Before(c.Expires) })
 }
 
-// dropGrants removes the sessions and codes of one key.
+// dropGrants removes the sessions of one key.
 func dropGrants(st *state, key []byte) {
 	st.Sessions = slices.DeleteFunc(st.Sessions, func(se session) bool { return same(se.Key, key) })
-	st.Codes = slices.DeleteFunc(st.Codes, func(c loginCode) bool { return same(c.Key, key) })
 }
 
 func token() string { return base64.RawURLEncoding.EncodeToString(random()) }

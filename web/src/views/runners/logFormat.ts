@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { CircleX, Info, TriangleAlert } from 'lucide-react';
+import { copyText } from '@/lib/copy';
 import { formatClockTime, type LogTimeMode } from '@/lib/format';
 
 export const LEVELS = {
@@ -51,12 +52,7 @@ export function useCopy(name: string) {
     return () => clearTimeout(timer);
   }, [result]);
   const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setResult('done');
-    } catch {
-      setResult('failed');
-    }
+    setResult((await copyText(text)) ? 'done' : 'failed');
   };
   const message = { '': '', done: `${name} copied.`, failed: `Could not copy the ${name.toLowerCase()}.` }[result];
   return { copied: result === 'done', message, copy, clear: () => setResult('') };

@@ -87,6 +87,15 @@ describe('LoginPage and App 401 gate', () => {
     expect(note.compareDocumentPosition(screen.getByLabelText('Access key'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it('asks this machine about the connection, not the chosen server', () => {
+    window.history.replaceState(null, '', '/?server=box');
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<LoginPage onDone={vi.fn()} />);
+    window.history.replaceState(null, '', '/');
+    expect(fetchMock).toHaveBeenCalledWith('/api/health', expect.anything());
+  });
+
   it('shows the text of the server for other errors', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('fetch', vi.fn((url: string) => (url === '/api/login'

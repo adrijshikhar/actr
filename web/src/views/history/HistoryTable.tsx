@@ -10,7 +10,7 @@ import type { RunRecord } from '@/lib/api';
 import { formatRelativeTime, formatRunDuration } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-const DRIVER_TOOLTIP = 'host runs the steps on this computer. docker runs them in a container.';
+const DRIVER_TOOLTIP = 'host runs the steps on the machine itself. docker runs them in a container.';
 
 export interface HistoryTableProps {
   runs: RunRecord[];

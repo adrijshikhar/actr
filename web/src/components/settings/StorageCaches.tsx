@@ -1,3 +1,4 @@
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Skeleton, Toggle } from '@/components/ui/controls';
 import { Row } from './SettingsRows';
 import type { Storage } from './useStorage';
@@ -13,6 +14,7 @@ function captionFor(separate: boolean | null): string {
 
 export function StorageCaches({ storage, onSaved }: { storage: Storage; onSaved: () => void }) {
   const { separate, switchFailed } = storage;
+  const admin = useRole() === 'admin';
   const flip = async (next: boolean) => {
     if (await storage.switchCaches(next)) onSaved();
   };
@@ -28,7 +30,11 @@ export function StorageCaches({ storage, onSaved }: { storage: Storage; onSaved:
     >
       {separate === null
         ? <Skeleton className="h-4 w-7" />
-        : <Toggle checked={separate} onCheckedChange={(next) => void flip(next)} aria-label={NAME} />}
+        : (
+          <AdminOnly allowed={admin}>
+            <Toggle checked={separate} onCheckedChange={(next) => void flip(next)} aria-label={NAME} />
+          </AdminOnly>
+        )}
     </Row>
   );
 }

@@ -49,16 +49,6 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status(proof, cookie))
 }
 
-// A code logs in once.
-func TestLoginWithCode(t *testing.T) {
-	srv := authServer(t, ServerConfig{PublicURL: "https://a.example"})
-	code, err := srv.auth.NewCode(newKey(t, srv, "boss", webauth.Admin))
-	require.NoError(t, err)
-	body := `{"code":"` + code + `"}`
-	assert.Equal(t, http.StatusOK, serve(t, srv, call{method: "POST", target: "/api/login", body: body}).Code)
-	assert.Equal(t, http.StatusUnauthorized, serve(t, srv, call{method: "POST", target: "/api/login", body: body}).Code)
-}
-
 func TestLoginBodyLimits(t *testing.T) {
 	srv := authServer(t, ServerConfig{PublicURL: "https://a.example"})
 	login := func(body string) *httptest.ResponseRecorder {

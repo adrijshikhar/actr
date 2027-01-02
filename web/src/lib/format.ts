@@ -141,3 +141,13 @@ export function formatAppVersion(raw?: string | null): { display: string; full: 
   }
   return { display: clean.length > 12 ? `${clean.slice(0, 10)}…` : clean, full: clean };
 }
+
+const RELEASE = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/;
+
+/** Whether release a is newer than release b; false if either is not a release. */
+export function isNewerVersion(a: string, b: string): boolean {
+  const [x, y] = [RELEASE.exec(a), RELEASE.exec(b)];
+  if (!x || !y) return false;
+  const i = [1, 2, 3].find((n) => Number(x[n]) !== Number(y[n]));
+  return i !== undefined && Number(x[i]) > Number(y[i]);
+}

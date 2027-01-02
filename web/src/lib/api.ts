@@ -1,4 +1,5 @@
 // API Client for actr embedded web dashboard
+import { apiPath, chosenServer } from './server';
 import { authHeaders } from './session';
 
 export class ApiError extends Error {
@@ -23,12 +24,41 @@ export function isUnauthorizedError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
 
+/** What is wrong with the chosen server, as the passing-on server reports it. */
+export type ServerProblem = '' | 'no_answer' | 'wrong_key' | 'login_local' | 'unknown_server';
+
+const PROBLEMS: Partial<Record<string, ServerProblem>> = {
+  no_answer: 'no_answer', bad_answer: 'no_answer', wrong_key: 'wrong_key',
+  login_local: 'login_local', unknown_server: 'unknown_server',
+};
+
+export function serverProblemOf(err: unknown): ServerProblem {
+  return err instanceof ApiError && chosenServer() ? (PROBLEMS[err.code ?? ''] ?? '') : '';
+}
+
 export function isNetworkError(err: unknown): boolean {
   return err instanceof NetworkError;
 }
 
+const absolute = (endpoint: string) => (endpoint.startsWith('/') ? endpoint : `/${endpoint}`);
+
+/** Asks the chosen server. */
 export async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const path = absolute(endpoint);
+  const url = apiPath(path);
+  try {
+    return await requestLocal<T>(url, options);
+  } catch (err) {
+    if (url !== path && err instanceof ApiError && err.status === 404 && err.message === 'api endpoint not found') {
+      throw new ApiError(404, `Needs a newer actr on ${chosenServer()}`, 'too_old');
+    }
+    throw err;
+  }
+}
+
+/** Asks the machine that served the page. */
+export async function requestLocal<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const url = absolute(endpoint);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -64,7 +94,13 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
     throw new ApiError(res.status, errMsg, code);
   }
 
-  return res.json() as Promise<T>;
+  try {
+    return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    // An answer that breaks off is no answer: the request may have done its work.
+    throw new NetworkError();
+  }
 }
 
 export interface StatusResponse {
@@ -222,9 +258,9 @@ export interface NameInfo {
   unencrypted: boolean;
 }
 
-/** Public: answers before the login. */
+/** Public: answers before the login, which is always one on the machine that served the page. */
 export async function fetchHealth(signal?: AbortSignal): Promise<{ unencrypted?: boolean }> {
-  return request('/api/health', { signal });
+  return requestLocal('/api/health', { signal });
 }
 
 export async function fetchName(signal?: AbortSignal): Promise<NameInfo> {

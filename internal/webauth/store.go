@@ -55,6 +55,7 @@ func (k Key) Usable(now time.Time) bool { return k.Expires.IsZero() || now.Befor
 type Access struct {
 	KeyName string
 	Role    Role
+	Local   bool // from a local code, bound to no key
 }
 
 type storedKey struct {
@@ -77,6 +78,9 @@ func (e *damagedError) Unwrap() error { return e.err }
 // Store holds the keys and sessions of one config folder. It is safe for
 // concurrent use, also by several processes.
 type Store struct {
+	// NoLocal refuses local codes and sessions; set it before use when others can reach the server.
+	NoLocal bool
+
 	mu  sync.Mutex
 	dir string
 	now func() time.Time

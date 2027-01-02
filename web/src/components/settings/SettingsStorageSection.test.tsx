@@ -49,7 +49,19 @@ beforeEach(() => {
   vi.mocked(api.fetchLimits).mockResolvedValue(LIMITS);
   vi.mocked(api.previewLimits).mockResolvedValue({ runs_to_delete: 39 });
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+  delete (ctx as { servers?: unknown }).servers;
+});
+
+it('does not let an observer switch the build caches', async () => {
+  Object.assign(ctx, { servers: { chosen: '', info: { role: 'observer' } } });
+  await open();
+  const toggle = screen.getByRole('switch', { name: 'Separate build caches for jobs' });
+  expect(toggle).toHaveAttribute('aria-disabled', 'true');
+  await click(toggle);
+  expect(api.saveCaches).not.toHaveBeenCalled();
+});
 
 describe('clean up files', () => {
   it('shows sizes with only job folders checked and sends nothing by itself', async () => {

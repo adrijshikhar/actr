@@ -112,15 +112,16 @@ export function OptionGroup<T extends string>({ label, value, options, onValueCh
 const ABOVE_BOTTOM_BAR = 'fixed right-4 z-40 bottom-[calc(var(--bottom-bar,0px)+16px)]';
 
 /** The one main action of a page. A list under it needs 88 px of free space. */
-export function FloatingButton({ label, onClick, icon: Icon = Plus }: { label: string; onClick: () => void; icon?: ButtonIcon }) {
+export function FloatingButton({ label, onClick, disabled, icon: Icon = Plus }: { label: string; onClick: () => void; disabled?: boolean; icon?: ButtonIcon }) {
   return (
     <AnimateIcon animateOnHover asChild>
       <button
         type="button"
+        disabled={disabled}
         onClick={onClick}
         aria-label={label}
         data-floating-button
-        className={cn(ABOVE_BOTTOM_BAR, 'flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-gray-1000 text-background-100')}
+        className={cn(ABOVE_BOTTOM_BAR, 'flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-gray-1000 text-background-100 disabled:pointer-events-none disabled:opacity-50')}
       >
         <Icon size={24} strokeWidth={1.5} aria-hidden="true" />
       </button>

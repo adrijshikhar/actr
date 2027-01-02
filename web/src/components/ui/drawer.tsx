@@ -12,10 +12,12 @@ export interface DrawerProps {
   footer?: React.ReactNode;
   children?: React.ReactNode;
   className?: string;
+  /** No close cross: only a button in the sheet closes it. */
+  locked?: boolean;
 }
 
 /** Phone sheet from the bottom. Focus trap, Escape and focus return come from the dialog. Toasts wait until it is closed. */
-export function Drawer({ open, onOpenChange, title, footer, children, className }: DrawerProps) {
+export function Drawer({ open, onOpenChange, title, footer, children, className, locked = false }: DrawerProps) {
   const holdToasts = useOptionalAppContext()?.setExternalDialogOpen;
   React.useEffect(() => {
     if (!open) return;
@@ -34,16 +36,18 @@ export function Drawer({ open, onOpenChange, title, footer, children, className 
           className
         )}
       >
-        <div className="flex h-13 shrink-0 items-center justify-between gap-2 pl-4 pr-1">
+        <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 pl-4 pr-1">
           <DialogTitle className="heading-16 truncate">{title}</DialogTitle>
-          <AnimateIcon animateOnHover asChild>
-          <DialogClose
-            aria-label="Close"
-            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-gray-1000"
-          >
-            <X size={20} strokeWidth={1.8} aria-hidden="true" />
-          </DialogClose>
-          </AnimateIcon>
+          {!locked && (
+            <AnimateIcon animateOnHover asChild>
+              <DialogClose
+                aria-label="Close"
+                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-gray-1000"
+              >
+                <X size={20} strokeWidth={1.8} aria-hidden="true" />
+              </DialogClose>
+            </AnimateIcon>
+          )}
         </div>
         <div
           className={cn(

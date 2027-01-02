@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '@/components/shell/AppShell';
@@ -117,6 +118,24 @@ describe('useUpdate while the server restarts', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('loads the page again only after a held new key is gone', async () => {
+    const server = fakeServer({ policy: 'idle' });
+    let hold!: (on: boolean) => void;
+    function Hold() {
+      hold = useAppContext().holdAuthErrors;
+      return null;
+    }
+    render(<AppProvider><Hold /></AppProvider>);
+    await pass(0);
+    act(() => hold(true));
+    server.update = { ...server.update, current: '0.6.0', available: false };
+    await pass(300_000);
+    expect(reload).not.toHaveBeenCalled();
+    act(() => hold(false));
+    await pass(300_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('still reports a lost connection when no update runs', async () => {
     const server = fakeServer({ policy: 'idle' });
     app();
@@ -145,6 +164,39 @@ describe('new version toast', () => {
     app();
     await pass(0);
     expect(screen.queryByText('actr v0.6.0 is available')).not.toBeInTheDocument();
+  });
+});
+
+describe('while a key is rotated', () => {
+  function Held() {
+    const { holdAuthErrors, updateFailed } = useAppContext();
+    React.useEffect(() => { holdAuthErrors(true); }, [holdAuthErrors]);
+    return <span>failed: {String(updateFailed)}</span>;
+  }
+
+  it('does not count a 401 as a failed update check', async () => {
+    const server = fakeServer();
+    server.updateCode = 401;
+    render(<AppProvider><Held /></AppProvider>);
+    await pass(0);
+    expect(gets(server.calls)).toBe(1);
+    expect(screen.getByText('failed: false')).toBeInTheDocument();
+  });
+});
+
+describe('another server', () => {
+  it('keeps the seen update per server', async () => {
+    localStorage.setItem('actr-update-toast', '0.6.0');
+    sessionStorage.setItem('actr-updated', '0.4.0');
+    vi.stubGlobal('location', { pathname: '/', search: '?server=lab', reload });
+    fakeServer();
+    const local = window.fetch;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => local(url.replace('/servers/lab', ''), init));
+    app();
+    await pass(0);
+    expect(screen.getByText('actr v0.6.0 is available')).toBeInTheDocument();
+    expect(screen.queryByText('actr was updated to v0.4.0')).not.toBeInTheDocument();
+    expect(localStorage.getItem('actr-update-toast:lab')).toBe('0.6.0');
   });
 });
 

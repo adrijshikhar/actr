@@ -284,6 +284,9 @@ func (s *Server) routes() {
 	s.handle("DELETE /api/update/install", webauth.Admin, s.handleUpdateCancel)
 	s.handle("PUT /api/update/policy", webauth.Admin, s.handleUpdatePolicy)
 
+	s.serverRoutes()
+	s.keyRoutes()
+
 	// Catch-all API 404 to ensure API routes never return HTML SPA fallback
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "api endpoint not found")

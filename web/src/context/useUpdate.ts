@@ -8,6 +8,8 @@ import {
   type UpdatePolicy,
   type UpdateStatus,
 } from '@/lib/settings-api';
+import { isUnauthorizedError } from '@/lib/api';
+import { storageKey } from '@/lib/server';
 import type { ToastItemInput } from '@/lib/toast-queue';
 
 /** '' while the server answers; 'away' while it restarts for an update; 'lost' after 2 minutes. */
@@ -38,7 +40,7 @@ function stored<T>(use: () => T): T | null {
 }
 
 /** Reads the status and reloads the page once when the program behind it changed. */
-function useUpdateStatus() {
+function useUpdateStatus(held?: React.RefObject<boolean>) {
   const [update, setUpdate] = React.useState<UpdateStatus | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [answers, setAnswers] = React.useState(0);
@@ -50,9 +52,10 @@ function useUpdateStatus() {
 
   const apply = React.useCallback((next: UpdateStatus) => {
     if (reloading.current) return;
-    if (version.current && next.current && next.current !== version.current) {
+    // Held (a new key is on screen): a later answer loads the page again.
+    if (!held?.current && version.current && next.current && next.current !== version.current) {
       reloading.current = true;
-      stored(() => sessionStorage.setItem(UPDATED_KEY, next.current));
+      stored(() => sessionStorage.setItem(storageKey(UPDATED_KEY), next.current));
       window.location.reload();
       return;
     }
@@ -61,7 +64,7 @@ function useUpdateStatus() {
     setUpdate(next);
     setFailed(false);
     setAnswers((n) => n + 1);
-  }, []);
+  }, [held]);
 
   /** For answers to a button: a poll that started before is old. */
   const replace = React.useCallback((next: UpdateStatus) => {
@@ -79,14 +82,14 @@ function useUpdateStatus() {
       const next = await fetchUpdate(limit.signal);
       if (!isStatus(next)) throw new Error('no update status');
       if (asked === generation.current) apply(next);
-    } catch {
-      // Expected while the server restarts; the Updates section shows it otherwise.
-      if (asked === generation.current) setFailed(true);
+    } catch (error) {
+      // Expected while the server restarts, or a held 401; the Updates section shows it otherwise.
+      if (asked === generation.current && !(held?.current && isUnauthorizedError(error))) setFailed(true);
     } finally {
       clearTimeout(timer);
       busy.current = false;
     }
-  }, [apply]);
+  }, [apply, held]);
 
   return { update, setUpdate, failed, answers, running, load, replace };
 }
@@ -127,16 +130,16 @@ function useAway(isRunning: boolean, failed: boolean, answers: number, pushToast
 
 function useUpdateToasts(update: UpdateStatus | null, pushToast: Push, openUpdates: () => void) {
   React.useEffect(() => {
-    const version = stored(() => sessionStorage.getItem(UPDATED_KEY));
+    const version = stored(() => sessionStorage.getItem(storageKey(UPDATED_KEY)));
     if (!version) return;
-    stored(() => sessionStorage.removeItem(UPDATED_KEY));
+    stored(() => sessionStorage.removeItem(storageKey(UPDATED_KEY)));
     pushToast({ id: 'updated', kind: 'success', title: `actr was updated to v${version}` });
   }, [pushToast]);
 
   const news = update?.available && update.state === 'idle' && update.policy === 'ask' ? update.latest : '';
   React.useEffect(() => {
-    if (!news || stored(() => localStorage.getItem(SEEN_KEY)) === news) return;
-    stored(() => localStorage.setItem(SEEN_KEY, news));
+    if (!news || stored(() => localStorage.getItem(storageKey(SEEN_KEY))) === news) return;
+    stored(() => localStorage.setItem(storageKey(SEEN_KEY), news));
     pushToast({
       id: `update-${news}`, kind: 'info', title: `actr v${news} is available`,
       action: { label: 'See update', arrow: true, onClick: openUpdates },
@@ -196,8 +199,8 @@ function useUpdateActions({ update, load, replace, setUpdate }: Status, pushToas
   return { ...actions, updateError };
 }
 
-export function useUpdate(pushToast: Push, openSettings: (section: 'updates') => void) {
-  const status = useUpdateStatus();
+export function useUpdate(pushToast: Push, openSettings: (section: 'updates') => void, held?: React.RefObject<boolean>) {
+  const status = useUpdateStatus(held);
   const { update, failed, answers, running, load } = status;
   const isRunning = update !== null && runs(update.state);
   useUpdatePolling(load, isRunning);

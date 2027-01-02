@@ -90,6 +90,7 @@ func newWebCmd() *cobra.Command {
 		Use:   "web [flags]",
 		Short: "Run the actr web dashboard",
 		Long: `Run the actr web dashboard in this terminal until Ctrl+C.
+If a dashboard already runs for the config folder, it is opened instead.
 
 To run it in the background as an OS service:
   actr web install
@@ -289,12 +290,19 @@ func runWebForeground(cmd *cobra.Command, opts webOptions) (retErr error) {
 	lockPath := filepath.Join(cfgDir, "web.lock")
 	wLock, err := acquireFileLock(lockPath)
 	if errors.Is(err, ErrAlreadyLocked) {
+		if openRunningDashboard(cmd, opts, lockPath) {
+			return nil
+		}
 		return fmt.Errorf("a dashboard already runs for %s. Stop it with Ctrl+C in its terminal, or with \"actr web stop\". For a second one use another --config-dir and --port", cfgDir)
 	}
 	if err != nil {
 		return fmt.Errorf("acquire web lock (%s): %w", lockPath, err)
 	}
 	defer func() { _ = wLock.Release() }()
+	// The address of an earlier run must not be read while this one starts.
+	if err := wLock.f.Truncate(0); err != nil {
+		return fmt.Errorf("empty web lock: %w", err)
+	}
 	showFirstKey(cmd, opts)
 
 	webCfg, err := config.LoadWebYAMLConfig(cfgDir)
@@ -378,6 +386,9 @@ func runWebForeground(cmd *cobra.Command, opts webOptions) (retErr error) {
 	}
 
 	serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(actualPort)))
+	if err := wLock.writeWebAddress(webAddress{URL: serverURL, PublicURL: opts.publicURL, Remote: isRemoteWeb(host, opts.publicURL)}); err != nil {
+		logger.Warn("web: a second \"actr web\" cannot open this dashboard", "error", err)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard running at %s (PID %d)\n", serverURL, os.Getpid())
 	warnUnencrypted(cmd.OutOrStdout(), opts)
 	if os.Getenv("ACTR_DEV_PROXY_URL") != "" {
@@ -389,7 +400,7 @@ func runWebForeground(cmd *cobra.Command, opts webOptions) (retErr error) {
 		go func() {
 			select {
 			case <-time.After(100 * time.Millisecond):
-				_ = openBrowserFunc(cmp.Or(opts.publicURL, serverURL))
+				_ = openBrowserFunc(cmp.Or(opts.publicURL, browserURL(cfgDir, serverURL, isRemoteWeb(host, opts.publicURL))))
 			case <-ctx.Done():
 			}
 		}()

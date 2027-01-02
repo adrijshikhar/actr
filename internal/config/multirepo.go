@@ -189,6 +189,8 @@ type RepoConfig struct {
 	Driver            string           `json:"driver,omitempty" yaml:"driver,omitempty"`
 	Limits            LimitsYAMLConfig `json:"limits" yaml:"limits"`
 	Vault             VaultYAMLConfig  `json:"vault,omitempty" yaml:"vault,omitempty"`
+	// BaseDir is the folder of the multi-repo config file.
+	BaseDir string `json:"-" yaml:"-"`
 }
 
 func (l LimitsYAMLConfig) Parse(errPrefix string) (*LimitsConfig, error) {
@@ -294,6 +296,7 @@ func LoadSupervisorConfig(configPath string) (*SupervisorConfig, error) {
 		if _, err := repo.ParseLimits(); err != nil {
 			return nil, fmt.Errorf("repo %q: %w", alias, err)
 		}
+		repo.BaseDir = absBaseDir
 		cfg.Repos[alias] = repo
 	}
 

@@ -53,6 +53,14 @@ var wantRoles = map[string]webauth.Role{
 	"POST /api/update/install":        webauth.Admin,
 	"DELETE /api/update/install":      webauth.Admin,
 	"PUT /api/update/policy":          webauth.Admin,
+	"GET /api/servers":                webauth.Admin,
+	"POST /api/servers":               webauth.Admin,
+	"PUT /api/servers/{name}":         webauth.Admin,
+	"DELETE /api/servers/{name}":      webauth.Admin,
+	"GET /api/keys":                   webauth.Admin,
+	"POST /api/keys":                  webauth.Admin,
+	"POST /api/keys/{name}/rotate":    webauth.Admin,
+	"DELETE /api/keys/{name}":         webauth.Admin,
 }
 
 // authServer has fakes for everything that would reach this computer's service.
@@ -110,7 +118,7 @@ func bearer(key string) map[string]string {
 // split turns a route pattern into a method and a request path.
 func split(pattern string) (method, target string) {
 	method, target, _ = strings.Cut(pattern, " ")
-	return method, strings.NewReplacer("{id}", "x", "{key}", "x").Replace(target)
+	return method, strings.NewReplacer("{id}", "x", "{key}", "x", "{name}", "x").Replace(target)
 }
 
 func TestRoutesHaveTheirRole(t *testing.T) {

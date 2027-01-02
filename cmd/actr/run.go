@@ -371,6 +371,7 @@ func newRunCmd() *cobra.Command {
 			if dockerErr != nil {
 				logger.Debug("Docker driver not available", "error", dockerErr)
 			}
+			protectConfigDirs(dockerDrv, cfgDir)
 
 			if resolvedDriver == "docker" && dockerDrv == nil {
 				if dockerErr != nil {

@@ -224,7 +224,7 @@ actr web uninstall                                      # remove the service
 
 Web settings are in `~/.actr/web.yaml`. `actr web install` writes it. An option of `actr web` wins over the file, for that run only. All fields are in [the web.yaml table](docs/wiki/remote.md#webyaml).
 
-If others can reach the dashboard, you log in with an **access key**, with the role `admin` or `observer`. `actr web install` prints the first one. Manage keys with `actr keys`. See [**use actr from another computer**](docs/wiki/remote.md).
+If others can reach the dashboard, you log in with an **access key**, with the role `admin` or `observer`. `actr web install` prints the first one. Manage keys with `actr keys`. See [**use actr from another computer**](docs/wiki/remote.md). One dashboard can also manage [several servers](docs/wiki/remote.md#several-servers).
 
 ---
 

@@ -3,6 +3,7 @@ import { deleteSecret } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
+import { ServerTitle, useAskedServer } from '@/components/ui/server-title';
 import { cn } from '@/lib/utils';
 import { extractErrorMessage } from './helpers';
 
@@ -68,13 +69,14 @@ export function DeleteSecretDialog({ targetKey, isPhone, onClose, onDeleted, onR
   if (targetKey) shownKey.current = targetKey;
   const handleOpenChange = (open: boolean) => { if (!open && !deleting) onClose(); };
   const size = isPhone ? 'large' : 'medium';
+  const server = useAskedServer();
 
   return (
     <ResponsiveDialog
       isPhone={isPhone}
       open={Boolean(targetKey)}
       onOpenChange={handleOpenChange}
-      title="Delete secret"
+      title={<ServerTitle server={server} isPhone={isPhone} end="">Delete secret</ServerTitle>}
       footer={
         <>
           <Button autoFocus variant="secondary" size={size} disabled={deleting} onClick={() => handleOpenChange(false)}>

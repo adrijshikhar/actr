@@ -13,9 +13,9 @@ Build what the screens show. Every screen has a Dark and a Light frame. Figures 
 
 ## Design concepts
 
-1. **Space goes to content.** Runs, steps, log lines and charts get the height; padding, heads and fixed heights give it up. At 1440×900 the Dashboard shows 13 runs, History 18, a runner log 24 entries, a run 15 steps, and the Host vitals charts are 310 high; at 390×844 the whole Dashboard with 5 runs, all four host charts and 11 runs of History (and part of the 12th) are in view.
+1. **Space goes to content.** Runs, steps, log lines and charts get the height; padding, heads and fixed heights give it up. At 1440×900 the Dashboard shows 13 runs, History 18, a runner log 24 entries, a run 15 steps, and the Vitals charts are 310 high; at 390×844 the whole Dashboard with 5 runs, all four host charts and 11 runs of History (and part of the 12th) are in view.
 2. **Roomy where you press or recognise.** The sidebar menu (rows 40, 4 apart), the phone bottom bar, the drawer options and the logo are not tightened. A tap target on the phone stays 44 px when the row or button gets smaller.
-3. **A page answers its question on the first screen.** Dashboard: is it running, is anything failing. Runners: who is free, what happened last. Host vitals: all four graphs.
+3. **A page answers its question on the first screen.** Dashboard: is it running, is anything failing. Runners: who is free, what happened last. Vitals: all four graphs.
 4. **One fact, one place.** A page does not repeat a value (the status bar, which is on every page, is the exception): the facts of a run are one compact card on desktop and the second line of the top bar on the phone. The slots ring holds only used/total.
 5. **An action sits on what it acts on.** Reload is on the card it reloads, `Start daemon` in the message that says the daemon is stopped, `Add secret` beside the list. Rarely used things, such as the daemon log, are behind Settings.
 6. **One line for the eye.** One left and one right edge per page and per card, and text and icon share a centre. The line of the active tab lies on the grey line, and the words of the tabs and the icon of a message bar start on the same edge as the text of the cards below.
@@ -159,7 +159,7 @@ Lucide, line 1.5 px, default colour `gray-900`. 16 px on desktop, 20 px in phone
 | Actions | `refresh-cw` (reload), `search`, `copy`, `maximize-2`, `minimize-2`, `x`, `plus`, `trash-2`, `arrow-left`, `arrow-right`, `arrow-down`, `external-link`, `pause`, `play`, `rotate-cw` (restart), `eye`, `sliders-horizontal`, `chevron-left`, `chevron-right`, `chevron-down`, `check` |
 | Other | `boxes`, `terminal`, `layers`, `list`, `lock`, `download`, `keyboard`, `command` |
 
-- `activity` stands for Host vitals and Active jobs. It never means a status.
+- `activity` stands for Vitals and Active jobs. It never means a status.
 - A link arrow is the `arrow-right` icon, 16 px, 4 px after the text; `[arrow]` in this file means that. The ⌘ key is the `command` icon. Do not type either character: Geist lacks them.
 
 ## Motion
@@ -193,7 +193,7 @@ With reduced motion only fades stay. Status words, figures and results are there
 
 ## Words and status
 
-- Always "daemon". Pages: `Dashboard`, `Host vitals`, `Runners`, `History`, `Secrets`. Sidebar foot: `Help`, `Settings`. Buttons: `Stop daemon`, `Start daemon`.
+- Always "daemon". Pages: `Dashboard`, `Vitals`, `Runners`, `History`, `Secrets`. Sidebar foot: `Help`, `Settings`. Buttons: `Stop daemon`, `Start daemon`.
 - A run screen is titled with the workflow name. It has no nav entry; `History` stays active.
 - Times: 24-hour clock. Durations: 48s, 2m 14s, 3d 4h. Running runs count from `started_at`. A running step shows a duration only when the server sends its start.
 
@@ -260,9 +260,9 @@ Desktop:
 
 | Part | Size | Content |
 | --- | --- | --- |
-| Sidebar | 256 wide, right line, on `background-200` | Brand row 56 (padding 0 24, line under it): lockup, version. Nav padding 16 12, gap 4. Foot (line above, padding 12): `Help`, `Settings` |
+| Sidebar | 256 wide, right line, on `background-200` | Brand row 56 (padding 0 24, line under it): lockup, server switch at the right (see "Server switch"). Nav padding 16 12, gap 4. Foot (line above, padding 12): `Help`, `Settings` |
 | Nav item | 40 high, padding 0 12, gap 12, radius 6 | Icon 16, `label-14`. Active: `gray-200`, `gray-1000`. Marks at the right: Runners count (`label-12`); History 8 px `blue-700` dot while jobs run; Settings 8 px `blue-700` dot when an update is available |
-| Top bar | 56 high, padding 0 16, gap 12, line under it | Page title `heading-16`. Only Host vitals has controls here. No reload |
+| Top bar | 56 high, padding 0 16, gap 12, line under it | Page title `heading-16`. Only Vitals has controls here. No reload |
 | Content | padding 16 | Blocks 16 apart |
 | Status bar | 32 high, padding 0 16, gap 16, line above, `label-12` `gray-900` | Left: 8 px dot + `Daemon running`; `clock` `Up 3d 4h`; `cpu` `CPU 22.0%`; `memory-stick` `Memory 15.4 of 24 GB`. Right: `3 active jobs` (or `No active jobs`); `Refreshed 19:30:00` |
 
@@ -270,7 +270,26 @@ Status bar states: **Stopped**: red dot `Daemon stopped`, no uptime, no job coun
 
 The dot and word come from `GET /api/service`. When the bar is too narrow, `Refreshed` goes first (under about 752 px), then `Up`; it never makes the page wider than the window. `Help` opens Settings at Help; `Settings` opens it at General.
 
-**Reload** is a Secondary icon button (`refresh-cw`, accessible name `Reload`) on the card that it reloads: Recent runs, Runner log, History filters, run log, Secrets, and the Daemon log view. Host vitals has no reload.
+**Roles.** A key with the role `observer` may only look. Every control stays where it is: one that the key may not use is disabled, with the tooltip `Needs an admin key`. Nothing is hidden. The role counts for the chosen server; the list of servers needs the role `admin` on this computer.
+
+**Server switch.** One dashboard can show several servers. This computer is always called `host`.
+
+- Desktop: a button in the brand row, 32 high, at most 145 wide, name `label-14` weight 500 and `chevron-down` 16. It opens a menu, 264 to 384 wide, radius 12: first `host` / `Runs this dashboard` (52 high), then the saved servers (40 high). At the right of each row the runner version (`label-12-mono`) and a check mark at the chosen one (`gray-200`). Under a line `Manage servers` (`settings`; Settings at Servers), under another line `This dashboard` with the version of the dashboard.
+- Phone: the same button in the top bar, with a `gray-400` border, at most 160 wide. It opens a drawer `Servers` with the same rows, 68 and 52 high. Not on detail pages.
+- While a version is asked: a skeleton. If there is none, the row says why: `Wrong key`, `Too old` or `No answer`.
+- The tab title and questions such as "Stop the daemon?" name the chosen server.
+
+Notes above the page when the chosen server has a problem. On the phone their button stands full width and large under the note.
+
+| Problem | Note | Button |
+| --- | --- | --- |
+| No answer | Red tinted: `<name> does not answer` / `Is it switched on, and are you in the same network? Has its address changed? Edit it in Settings > Servers.` | `Try again` |
+| Wrong key | Red tinted: `<name> does not accept the saved key` / `Change it in Settings > Servers.` | `Edit server` |
+| Not logged in on this computer | Amber: `Run actr web to log in` with the command box | `Try again` |
+| Not in the list | Amber: `<name> is not in your list` | `Open host` |
+| Newer actr there | Blue: `<name> has a newer actr. Update this machine to see everything.` | none |
+
+**Reload** is a Secondary icon button (`refresh-cw`, accessible name `Reload`) on the card that it reloads: Recent runs, Runner log, History filters, run log, Secrets, and the Daemon log view. Vitals has no reload.
 
 Phone: see Phone.
 
@@ -303,9 +322,9 @@ Info icons (desktop only): after `Slots` and in the `Driver` header. The tooltip
 | Slots | One slot runs one job. The config file sets the slots for each runner and a limit for all of them. |
 | Driver | host runs the steps on this computer. docker runs them in a container. |
 
-### 2  Host vitals
+### 2  Vitals
 
-Frames `Host vitals` and `Host vitals, no job running`.
+Frames `Vitals` and `Vitals, no job running`.
 
 1. Top bar controls: range select (small, 180 wide, `clock`, `Last 5 minutes`), interval select (small, 92 wide, `refresh-cw`, `5s`), pause/play icon button, gap 8. Options and behaviour stay as now.
 2. Four cards, 128 high:
@@ -460,7 +479,7 @@ Commands and addresses are mono, `gray-1000`, and the text wraps. Take the addre
 
 Frames: `Settings, General`, `Settings, Daemon`, `Settings, Stop daemon`, `Settings, Daemon stopped`, `Settings, Daemon stopping`, `Settings, Daemon did not start`, `Settings, Updates`, `Settings, Update waiting`, `Settings, Storage`, `Settings, Storage, separate caches`, `Settings, Storage, scrolled down`, `Settings, Shortcuts`, `Settings, Help`, `Tooltip open`.
 
-**Dialog:** 840×640, radius 12, over the current page with the backdrop. Left column 200, `background-200`, padding 0 12: `Settings` (`heading-16`, row 64), then items 36 high, gap 4: `General` (`sliders-horizontal`), `Daemon` (`server`), `Updates` (`download`, blue dot when available), `Storage` (`hard-drive`), `Shortcuts` (`keyboard`), `Help` (`circle-question-mark`). Right: head 64, padding 0 16 0 24, section name `heading-16`, plain close cross. Both titles sit 24 from the top and 24 from the left; the cross has 16 on both sides. Pane padding 8 24 24, groups 24 apart. A group has a `heading-14` title and rows with a line between them (no box); rows 48, or 64 with a caption: name `label-14` weight 500, caption `copy-13` `gray-900`, one control at the right. The button of a group (`Clean up`, `Save changes`) stands 16 below what is above it: the line under the rows, or the input fields, and then without a line between them. Its text is at the left, centred with it. On the phone the text stands 16 below and the button, full width, 12 below the text. Storage is the one section that scrolls.
+**Dialog:** 840×640, radius 12, over the current page with the backdrop. Left column 200, `background-200`, padding 0 12: `Settings` (`heading-16`, row 64), then items 36 high, gap 4: `General` (`sliders-horizontal`), `Servers` (`network`), `Daemon` (`server`), `Updates` (`download`, blue dot when available), `Storage` (`hard-drive`), `Access keys` (`key-round`), `Shortcuts` (`keyboard`), `Help` (`circle-question-mark`). Right: head 64, padding 0 16 0 24, section name `heading-16`, plain close cross. Both titles sit 24 from the top and 24 from the left; the cross has 16 on both sides. Pane padding 8 24 24, groups 24 apart. A group has a `heading-14` title and rows with a line between them (no box); rows 48, or 64 with a caption: name `label-14` weight 500, caption `copy-13` `gray-900`, one control at the right. The button of a group (`Clean up`, `Save changes`) stands 16 below what is above it: the line under the rows, or the input fields, and then without a line between them. Its text is at the left, centred with it. On the phone the text stands 16 below and the button, full width, 12 below the text. Storage is the one section that scrolls.
 
 Theme, log times and alerts apply at once, with no Save button. Only the storage limits have `Save changes`.
 
@@ -473,6 +492,8 @@ Theme, log times and alerts apply at once, with no Save button. Only the storage
 | Daemon did not start | Stopped, button `Try again`. In place of the `Daemon log` row a red tinted note `It started and then stopped. The daemon log shows the cause.` with Secondary `View log`. If the start command itself failed (not drawn): `The start command failed. The cause is in ~/.actr/web.log`, no `View log` |
 | Updates | `actr v0.4.2 is available` / `This computer runs v0.4.1. Updating restarts the daemon.`, link `What's new` (external). `3 jobs are running` / `Update now interrupts them.`, Secondary `Update now`, Primary `Update when jobs finish`. Under the group, right: `Update when jobs finish: new jobs wait until then.` Waiting: `Update to v0.4.2 is waiting` / `Starts when 3 running jobs finish. New jobs wait.`, `Cancel update`. Group `Automatic updates`: `Install updates` / `Looks for a new version once a day.`, select 200: `Ask me first` (default), `When no jobs run`, `Every night at 03:00` |
 | Storage | Group `Clean up files`, `4.1 GB in use` at the right. Rows with checkbox and size: `Job folders` / `Code and build files of finished jobs.` (on, 2.2 GB); `Downloaded actions` (310 MB) and `Tools` (1.5 GB) / `Not while jobs run.` (disabled, off); `Daemon log` / `Shows why the daemon failed. Deleted for good.` (off, 117 MB). When no job runs, the two rows are enabled with the captions `Downloaded again when a job needs them.` and `Node, Go and others. The next job has to download them.` Last row: `Running jobs keep their files.`, Secondary `Clean up 2.2 GB` (`trash-2`; sum of the checked rows). Group `Keep at most`, at the right `Above a limit, the oldest runs are deleted.`: three fields `Runs` (unit `runs`), `Logs` (`MB`), `Metrics` (`days`). Then the warning `Saving deletes the 39 oldest runs with their logs.` (`amber-900`) and Primary `Save changes`. Running runs are never deleted and do not count. Ask the server for the number; do not calculate it in the browser. Build caches, between the two groups: `Separate build caches for jobs` / `Jobs use your own Go, npm and pnpm caches. When on, the first job takes longer.` (toggle); when on `New jobs use their own Go, npm and pnpm caches, not yours.` The toggle applies at once. When on, `Keep at most` has a fourth field `Build caches` (`GB`, empty shows `No limit`; below 1024 px two fields in a row), its text is `Above a limit, old runs or whole caches are deleted.`, and the warning is `Saving deletes some or all build caches when no job runs.` `Clean up files` has the row `Build caches` / `Downloads and build results of Go, npm and pnpm. The next job takes longer.` (off; `Not while jobs run.` and disabled while a job runs) as soon as there are any |
+| Servers | `3 servers` and Primary `Add server` (`plus`). Rows 64: `host` / `Runs this dashboard`; then name over address (`label-13-mono`), state with dot (`Connected` green, `Wrong key` and `No answer` red, `Checking…`), Secondary `Edit` and `Remove`. `Add server` asks for `Address`, `Access key` and `Name`. The name comes from the server; you can change it |
+| Access keys | The keys of the chosen server. `2 keys` and Primary `New key` (`plus`). Rows at least 64: name, badge `This key` on the one in use, caption with the expiry and the last use; role; Secondary `Rotate` and `Revoke`. The key in use has no `Revoke`. None: empty state (`key-round`) `No keys yet`. A new key is shown one time, in the dialog `Key for <name>` with a copy button; only `Done` closes it |
 | Shortcuts | `Everywhere`: `Open Help` `?`; `Close a dialog, the search or full screen` `Esc`. `Run logs`: `Search` `⌘` `F`; `Next match` `Enter`; `Previous match` `Shift` `Enter`; `Full screen` `Z`. Note: `On Windows and Linux, use Ctrl for the first key.` |
 | Help | `Get started`, numbered rows: `Connect a repository` / `Run this in its folder. For a second repository, see Documentation.` `actr register`; `Install the background service` `actr runner install`; `Start the daemon` `actr runner start`; `Send jobs to this computer` / `Add this to the workflow file.` `runs-on: self-hosted`. `Something is wrong?`: `A job stays queued` / `All slots are in use, no runner has its labels, or the daemon is stopped.`, `Runners` [arrow]; `Check this computer` / `Looks for Git and Node.js.` `actr doctor`; rows `Documentation`, `Report a problem` (external) |
 
@@ -576,7 +597,7 @@ Frames are 390×844, on page `9 Phone`. The phone has its own layout, not a sque
 | Part | Rule |
 | --- | --- |
 | Top bar | 56 high, `background-200`, line under it, title `heading-16`. Page: title at 16, then 44 px buttons reload (`refresh-cw`) and `settings`. Detail: back arrow, title, reload. A detail page may have a second line under the title: title `heading-14`, 2 apart, `label-12` `gray-900`, one line, cut with an ellipsis |
-| Bottom bar | 56 high plus a line. Five sections, equal width: icon 20 + `label-12`: Dashboard, Host vitals, Runners, History, Secrets. Active: `gray-1000`, weight 500. Blue 8 px dot on History while jobs run. No menu drawer |
+| Bottom bar | 56 high plus a line. Five sections, equal width: icon 20 + `label-12`: Dashboard, Vitals, Runners, History, Secrets. Active: `gray-1000`, weight 500. Blue 8 px dot on History while jobs run. No menu drawer |
 | Page | Padding 16, gap 12. A page that is one list goes edge to edge |
 | Rows, two lines | 56 high: status icon, in the middle of the first line; name `label-14` weight 500 over `label-13` `gray-900`, gap 2; at the right `label-13` `gray-1000` over `label-13` `gray-900`. No tables |
 | Rows, one line | 44 high, name `label-14` weight 500 |
@@ -602,6 +623,7 @@ Settings on the phone is not drawn: full screen, the same content, sections as t
   - Last line `Refreshed 19:30:00`. The counts stay at any height.
 - `Phone, daemon stopped`: tinted note `Daemon is stopped` / `Jobs will not run until you start it.`, full-width large Primary `Start daemon` (`play`). Slots card `Not running`, `on 4 runners`, ring `--`. `Active jobs` `--`. Daemon row `Stopped`, red dot. No History dot.
 - `Phone, loading`: skeletons of the same blocks, in the size of the real content.
+- Settings, Servers and Access keys: rows 68 high. A server opens its edit drawer, with `Remove` at the end. A key opens a drawer with `Role`, `Expires`, `Last used`, and `Rotate` and `Revoke` in the foot. `Add server` and `New key` stand full width under the list.
 - `Phone, not logged in`: the login page, see "Login" in "6  States". Field and button are large.
 - `Phone, first start`: card with `terminal`, `Connect a repository`, `Run this on the computer, in the folder of the repository:`, command `actr register` full width.
 
@@ -631,7 +653,7 @@ Frames `Phone, run` (failed), `Phone, run steps`, `Phone, run running`, `Phone, 
 - `Phone, runner log filters`: drawer `Filter entries`: `Level` (`All levels`, `Info`, `Warning`, `Error`), `Runner` (`All runners`, each runner, `daemon`); `Clear`, `Show 15 entries`.
 - `Phone, daemon log`: opened from Settings > Daemon; the back arrow goes back there; no bottom bar section is active. Detail bar `Daemon log`, second line `Times in UTC`; search `Search lines` and filter button (level only, drawer not drawn). Entries spaced as in the runner log: time and level icon; message `copy-13-mono`; fields under it in `gray-900`. Lines wrap.
 
-### Phone: Host vitals
+### Phone: Vitals
 
 `Phone, vitals`: range select (large) and pause button; no interval select. Four chart cards, about 152 high, all in view without scrolling. Padding 12 16. One block 34 high: at the left the name (`label-14` weight 500) over the caption (`label-12`), at the right the figure (`heading-24`) with unit. 8 below, the plot, three times under it.
 

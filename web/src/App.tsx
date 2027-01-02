@@ -2,6 +2,7 @@ import * as React from 'react';
 import { AnimateUIProvider } from '@animate-ui/react/provider';
 import { AppShell } from '@/components/shell/AppShell';
 import { StopDaemonDialog, shouldConfirmStop } from '@/components/dialogs/StopDaemonDialog';
+import { ShownKeyDialog } from '@/components/settings/KeyDialogs';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import { AppToastViewport } from '@/components/toasts/AppToastViewport';
 import { AppProvider, useAppContext, type AppShellSlots, type NavTab } from '@/context/AppContext';
@@ -36,7 +37,7 @@ function ActiveView() {
           onNavigateTab={(tab) => setActiveTab(tab as NavTab)}
           onToggleService={() => {
             if (status?.daemon_connected) {
-              if (shouldConfirmStop(activeJobs)) {
+              if (shouldConfirmStop(activeJobs, ctx.servers.others)) {
                 ctx.setStopModalOpen(true);
               } else {
                 void ctx.handleStopDaemon();
@@ -71,8 +72,8 @@ const APP_SLOTS: AppShellSlots = {
 };
 
 function Gate({ onLogin }: { onLogin: () => void }) {
-  const { isUnauthorized } = useAppContext();
-  if (isUnauthorized) return <LoginPage onDone={onLogin} />;
+  const { isUnauthorized, serverProblem } = useAppContext();
+  if (isUnauthorized && !serverProblem) return <LoginPage onDone={onLogin} />;
   return (
     <AppShell slots={APP_SLOTS}>
       <ActiveView />
@@ -87,6 +88,7 @@ export default function App() {
     <AnimateUIProvider tempo={0.8} reducedMotion="user" checkAnimation="draw">
       <AppProvider key={login}>
         <Gate onLogin={() => setLogin((n) => n + 1)} />
+        <ShownKeyDialog />
       </AppProvider>
     </AnimateUIProvider>
   );

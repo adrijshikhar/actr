@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import { ActionLink } from '@/components/ui/card';
 import { CommandBox } from '@/components/ui/controls';
+import { useOtherServer } from '@/components/ui/server-title';
 import { cn } from '@/lib/utils';
 import { Group, Row } from './SettingsRows';
 
@@ -18,6 +19,13 @@ const STEPS = [
   { name: 'Start the daemon', command: 'actr runner start' },
   { name: 'Send jobs to this computer', caption: 'Add this to the workflow file.', command: 'runs-on: self-hosted' },
 ];
+
+/** For another server the caption says where the command has to run. */
+function captionFor({ command, caption }: (typeof STEPS)[number], other: string): string | undefined {
+  if (!other) return caption;
+  if (command === 'actr register') return `For a second repository, see Documentation. Run this on ${other}, in the folder of the repository:`;
+  return command.startsWith('actr runner') ? `Run this on ${other}:` : caption;
+}
 
 function Command({ command, isPhone }: { command: string; isPhone: boolean }) {
   return <CommandBox command={command} size={isPhone ? 'default' : 'small'} className={isPhone ? 'w-full' : 'w-[260px]'} />;
@@ -49,11 +57,12 @@ function ExternalRow({ href, label }: { href: string; label: string }) {
 }
 
 export function SettingsHelpSection({ onOpenRunners, isPhone = false }: SettingsHelpSectionProps) {
+  const other = useOtherServer();
   return (
     <>
       <Group title="Get started">
         {STEPS.map((step, index) => (
-          <Row key={step.command} name={step.name} caption={step.caption} lead={<StepNumber value={index + 1} />} stack={isPhone}>
+          <Row key={step.command} name={step.name} caption={captionFor(step, other)} lead={<StepNumber value={index + 1} />} stack={isPhone}>
             <Command command={step.command} isPhone={isPhone} />
           </Row>
         ))}
@@ -62,7 +71,7 @@ export function SettingsHelpSection({ onOpenRunners, isPhone = false }: Settings
         <Row name="A job stays queued" caption="All slots are in use, no runner has its labels, or the daemon is stopped.">
           <ActionLink label="Runners" onClick={onOpenRunners} className={cn(isPhone && 'min-h-10')} />
         </Row>
-        <Row name="Check this computer" caption="Looks for Git and Node.js." stack={isPhone}>
+        <Row name={`Check ${other || 'this computer'}`} caption="Looks for Git and Node.js." stack={isPhone}>
           <Command command="actr doctor" isPhone={isPhone} />
         </Row>
         <ExternalRow href={DOCS_URL} label="Documentation" />

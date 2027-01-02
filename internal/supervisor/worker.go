@@ -170,7 +170,7 @@ func NewRepoWorker(alias string, repoCfg config.RepoConfig, resMgr *ResourceMana
 				return nil, fmt.Errorf("initialize docker client for repo %q: %w", alias, err)
 			}
 			w.dockerCloser = cli
-			dockerDrv = docker.NewDriver(cli, true)
+			dockerDrv = docker.NewDriver(cli, true).WithConfigDirs(repoCfg.BaseDir, repoCfg.ConfigDir)
 			primaryDriver = dockerDrv
 		}
 

@@ -131,8 +131,8 @@ export function DashboardMetricGrid(props: DashboardMetricGridProps) {
   const { isLoading } = props;
   const plain = [
     { title: 'Daemon', icon: icon(Power), body: daemonBody, bar: false },
-    { title: 'Host CPU', icon: icon(Cpu), body: cpuBody, bar: true },
-    { title: 'Host memory', icon: icon(MemoryStick), body: memoryBody, bar: true },
+    { title: 'CPU', icon: icon(Cpu), body: cpuBody, bar: true },
+    { title: 'Memory', icon: icon(MemoryStick), body: memoryBody, bar: true },
   ];
   return (
     <div className="grid shrink-0 grid-cols-2 gap-4 xl:grid-cols-4">

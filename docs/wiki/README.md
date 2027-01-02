@@ -16,10 +16,11 @@ To install and register a runner, read the [repository README](../../README.md).
 | Cancelling a job | [cancelling.md](cancelling.md) |
 | Step logs and where they are stored | [logs.md](logs.md) |
 | Own build caches for jobs | [build-caches.md](build-caches.md) |
-| Host vitals and telemetry | [vitals.md](vitals.md) |
+| Vitals and telemetry | [vitals.md](vitals.md) |
 | Which workflow features work | [workflow-support.md](workflow-support.md) |
 | Android and Termux | [android.md](android.md) |
 | Using actr from another computer; access keys | [remote.md](remote.md) |
+| Managing several servers in one dashboard | [remote.md](remote.md#several-servers) |
 | Which folder holds which file | [what-and-why.md](what-and-why.md#the-folder-actr) |
 | Why the design rules exist | [PRINCIPLES.md](../../PRINCIPLES.md) |
 | How to install and register | [repository README](../../README.md) |

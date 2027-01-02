@@ -4,6 +4,7 @@ import {
   type RunnerInfo,
   type RunRecord,
   type SecretMetadata,
+  type ServerProblem,
   type ServiceStatusResponse,
   type StatusResponse,
 } from '@/lib/api';
@@ -24,9 +25,18 @@ import { useDashboardData } from './useDashboardData';
 import { useIsPhone, useToastController } from './useToastController';
 import { useUpdate } from './useUpdate';
 import { usePlace } from './usePlace';
+import { secretsAccess, useServers, type ServersState } from './useServers';
 
 export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
-export type SettingsSection = 'general' | 'daemon' | 'updates' | 'storage' | 'shortcuts' | 'help';
+export type SettingsSection = 'general' | 'servers' | 'daemon' | 'updates' | 'storage' | 'keys' | 'shortcuts' | 'help';
+
+/** A new access key while it is on screen. */
+export interface ShownKey {
+  name: string;
+  key: string;
+  saving?: boolean;
+  saveError?: string;
+}
 
 export interface AppShellSlots {
   renderSettingsDialog?: () => React.ReactNode;
@@ -47,6 +57,7 @@ export interface AppContextValue {
   isLoading: boolean;
   isRefreshing: boolean;
   isUnauthorized: boolean;
+  serverProblem: ServerProblem;
   connectionLost: boolean;
   requestError: string | null;
   lastRefreshed: Date | null;
@@ -95,6 +106,13 @@ export interface AppContextValue {
   setExternalDialogOpen: (open: boolean) => void;
   anyDialogOpen: boolean;
   isPhone: boolean;
+  servers: ServersState;
+  /** While on, a 401 changes no state and the page does not load again. */
+  holdAuthErrors: (on: boolean) => void;
+  /** On from asking for a key until Done or a failure: one at a time, across layouts. */
+  keyLock: React.MutableRefObject<boolean>;
+  shownKey: ShownKey | null;
+  setShownKey: React.Dispatch<React.SetStateAction<ShownKey | null>>;
 }
 
 const AppContext = React.createContext<AppContextValue | null>(null);
@@ -230,16 +248,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const refreshHandlerRef = React.useRef<(() => void | Promise<void>) | null>(null);
   const isPhone = useIsPhone();
-  const anyDialogOpen = Boolean(nav.settingsSection) || nav.stopModalOpen || nav.externalDialogOpen;
+  const [shownKey, setShownKey] = React.useState<ShownKey | null>(null);
+  const keyLock = React.useRef(false);
+  const authHeld = React.useRef(false);
+  const holdAuthErrors = React.useCallback((on: boolean) => { authHeld.current = on; }, []);
+  const anyDialogOpen = Boolean(nav.settingsSection) || nav.stopModalOpen || nav.externalDialogOpen || shownKey !== null;
   const { visibleToasts, pushToast, dismissToast } = useToastController(anyDialogOpen, isPhone);
-  const { pushDataToast, ...updates } = useUpdate(pushToast, nav.openSettings);
-  const data = useDashboardData(pushDataToast);
+  const { pushDataToast, ...updates } = useUpdate(pushToast, nav.openSettings, authHeld);
+  const data = useDashboardData(pushDataToast, authHeld);
   // A retry comes later, so it counts the jobs of that moment and confirms like the first click.
   const activeJobs = React.useRef(0);
   activeJobs.current = Math.max(data.status?.active_jobs ?? 0, data.runs.filter((r) => isRunningStatus(r.status)).length);
   const { setStopModalOpen, openSettings } = nav;
+  const severalServers = React.useRef(false);
   const askAgain = React.useCallback((action: DaemonAction) => {
-    if (action === 'start' || activeJobs.current === 0) return false;
+    if (action === 'start' || (activeJobs.current === 0 && !severalServers.current)) return false;
     if (action === 'stop') setStopModalOpen(true);
     else openSettings('daemon'); // the restart confirmation lives there
     return true;
@@ -247,14 +270,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast, nav.openDaemonLog, askAgain);
   serviceBusy.current = service.serviceActionPending;
   const prefs = useThemeState();
+  const servers = useServers();
+
+  // Adding a server loads the page again; this says afterwards that it worked.
+  React.useEffect(() => {
+    let added: string | null = null;
+    try {
+      added = sessionStorage.getItem('actr.added');
+      sessionStorage.removeItem('actr.added');
+    } catch {
+      // A browser without storage only misses the toast.
+    }
+    if (!added) return;
+    pushToast({ id: `server-added-${added}`, kind: 'success', title: `${added} was added` });
+  }, [pushToast]);
 
   const { refreshRunners, refreshRuns, refreshSecrets, pollGlobal } = data;
   React.useEffect(() => {
     if (data.isUnauthorized) return;
     if (nav.activeTab === 'runners') void refreshRunners();
     if (nav.activeTab === 'history') void refreshRuns();
-    if (nav.activeTab === 'secrets') void refreshSecrets();
-  }, [nav.activeTab, data.isUnauthorized, refreshRunners, refreshRuns, refreshSecrets]);
+  }, [nav.activeTab, data.isUnauthorized, refreshRunners, refreshRuns]);
+
+  const secrets = secretsAccess(servers);
+  React.useEffect(() => {
+    if (!data.isUnauthorized && nav.activeTab === 'secrets' && secrets === 'yes') void refreshSecrets();
+  }, [nav.activeTab, data.isUnauthorized, secrets, refreshSecrets]);
+
+  React.useLayoutEffect(() => { severalServers.current = servers.others; }, [servers.others]);
 
   const refreshAll = React.useCallback(async () => {
     setIsRefreshing(true);
@@ -271,7 +314,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const value: AppContextValue = {
     ...data, ...service, ...prefs, ...nav, ...updates,
     isRefreshing, refreshHandlerRef, refreshAll,
-    visibleToasts, pushToast, dismissToast, anyDialogOpen, isPhone,
+    visibleToasts, pushToast, dismissToast, anyDialogOpen, isPhone, servers,
+    holdAuthErrors, keyLock, shownKey, setShownKey,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -59,7 +59,7 @@ func TestKeyIsShownOnceAndStoredAsHash(t *testing.T) {
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
 	l := logIn(t, s, key)
-	code, err := s.NewCode(key)
+	code, err := s.NewLocalCode()
 	require.NoError(t, err)
 	file := readAuth(t, dir)
 	for _, secret := range []string{key, l.SessionID, l.Proof, code} {
@@ -84,8 +84,6 @@ func TestKeyIsShownOnceAndStoredAsHash(t *testing.T) {
 		_, ok, err := s.LogIn(bad)
 		require.NoError(t, err)
 		assert.False(t, ok)
-		_, err = s.NewCode(bad)
-		assert.Error(t, err)
 	}
 }
 
@@ -199,39 +197,6 @@ func TestSessionExpiresAfter30Days(t *testing.T) {
 	assert.True(t, live(s, l))
 	*now = now.Add(time.Second)
 	assert.False(t, live(s, l))
-}
-
-func TestCodeWorksOnceFor60Seconds(t *testing.T) {
-	dir := t.TempDir()
-	s := Open(dir)
-	now := clock(s)
-	key := newKey(t, s, "a", Observer, 0)
-
-	code, err := s.NewCode(key)
-	require.NoError(t, err)
-	*now = now.Add(59 * time.Second)
-	l, ok, err := s.UseCode(code)
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, Observer, l.Role)
-	assert.True(t, live(s, l))
-	_, ok, err = s.UseCode(code)
-	require.NoError(t, err)
-	assert.False(t, ok)
-
-	late, err := s.NewCode(key)
-	require.NoError(t, err)
-	*now = now.Add(time.Minute)
-	_, ok, err = s.UseCode(late)
-	require.NoError(t, err)
-	assert.False(t, ok)
-
-	dead, err := s.NewCode(key)
-	require.NoError(t, err)
-	require.NoError(t, s.RevokeKey("a"))
-	_, ok, err = s.UseCode(dead)
-	require.NoError(t, err)
-	assert.False(t, ok)
 }
 
 func TestFileOfAnOlderVersionStillOpens(t *testing.T) {

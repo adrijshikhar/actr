@@ -99,6 +99,19 @@ describe('UI clipboard and toast timing', () => {
     expect(writeText).toHaveBeenCalledWith('actr register');
   });
 
+  it('CommandBox shows no check mark when copying fails', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    document.execCommand = vi.fn(() => false);
+    render(<CommandBox command="actr register" />);
+    const button = screen.getByRole('button', { name: 'Copy command actr register' });
+    const idle = button.innerHTML;
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(document.execCommand).toHaveBeenCalledWith('copy');
+    expect(button.innerHTML).toBe(idle);
+  });
+
   it('ToastCard pauses auto-dismiss on hover without resetting remaining time', () => {
     vi.useFakeTimers();
     const onDismiss = vi.fn();

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
 import { UnencryptedNote } from '@/components/shell/UnencryptedNote';
@@ -112,6 +113,7 @@ function useDashboardModel(props: DashboardViewProps, ctx: ReturnType<typeof use
 function UpdateWaitingNote() {
   const ctx = useOptionalAppContext();
   const update = ctx?.update;
+  const admin = useRole() === 'admin';
   if (!ctx || update?.state !== 'waiting') return null;
   const jobs = update.jobs_running;
   const when = jobs === 0 ? 'It starts in a moment.' : `It starts when ${jobs} running ${jobs === 1 ? 'job finishes' : 'jobs finish'}.`;
@@ -120,9 +122,11 @@ function UpdateWaitingNote() {
       tone="blue"
       title={`Update to v${update.latest} is waiting`}
       action={
-        <Button variant="secondary" size={ctx.isPhone ? 'large' : 'small'} onClick={() => void ctx.cancelUpdate()}>
-          Cancel update
-        </Button>
+        <AdminOnly allowed={admin}>
+          <Button variant="secondary" size={ctx.isPhone ? 'large' : 'small'} onClick={() => void ctx.cancelUpdate()}>
+            Cancel update
+          </Button>
+        </AdminOnly>
       }
     >
       {`${when} New jobs wait.`}

@@ -35,6 +35,7 @@ func (s *Server) setupAuth() {
 	s.auth = webauth.Open(s.cfg.ConfigDir)
 	s.roles = map[string]webauth.Role{}
 	s.remote = !isLoopbackHost(s.cfg.Host) || s.cfg.PublicURL != ""
+	s.auth.NoLocal = s.remote
 	s.now = time.Now
 	s.sleep = sleepContext
 	s.streamRecheck = streamRecheckEvery
@@ -171,8 +172,8 @@ func (s *Server) sessionCookie(value string, maxAge int, r *http.Request) *http.
 }
 
 // credentials copies what the request logs in with, so that an open stream can check it again.
-// wrongKey is true when the request offers a Bearer key and nothing passes.
-func (s *Server) credentials(r *http.Request) (check func() (webauth.Access, bool), wrongKey bool) {
+// A sent Bearer key alone decides; hasKey says that there is one.
+func (s *Server) credentials(r *http.Request) (check func() (webauth.Access, bool), hasKey bool) {
 	var session string
 	if c, err := r.Cookie(s.sessionCookieName()); err == nil {
 		session = c.Value
@@ -182,13 +183,13 @@ func (s *Server) credentials(r *http.Request) (check func() (webauth.Access, boo
 	bearer = strings.TrimSpace(bearer)
 
 	check = func() (webauth.Access, bool) {
+		if hasBearer {
+			return s.auth.CheckKey(bearer)
+		}
 		if session != "" && proof != "" {
 			if access, ok := s.auth.CheckSession(session, proof); ok {
 				return access, true
 			}
-		}
-		if hasBearer {
-			return s.auth.CheckKey(bearer)
 		}
 		return webauth.Access{}, false
 	}
@@ -238,18 +239,20 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) (_ *http.Requ
 		return r, stop, true
 	}
 
-	if !s.remote {
+	check, hasBearer := s.credentials(r)
+	if !s.remote && !hasBearer {
 		return r.WithContext(context.WithValue(r.Context(), roleContextKey{}, webauth.Admin)), stop, true
 	}
 
-	check, hasBearer := s.credentials(r)
 	access, valid := check()
 	if !valid {
+		code := "login_key"
 		if hasBearer {
 			s.slowWrongKey(r.Context())
+			code = "wrong_key"
 		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="actr"`)
-		writeCodedError(w, http.StatusUnauthorized, "unauthorized", "login_key")
+		writeCodedError(w, http.StatusUnauthorized, "unauthorized", code)
 		return r, stop, false
 	}
 	if !access.Role.Allows(min) {
@@ -291,7 +294,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 	api := strings.HasPrefix(r.URL.Path, "/api/")
-	if api {
+	proxied := strings.HasPrefix(r.URL.Path, serversPrefix)
+	if api || proxied {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 
@@ -300,12 +304,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !api {
+	if !api && !proxied {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
 
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.requireLocalOrigin(w, r) {
+		return
+	}
+	if proxied {
+		s.serveServerProxy(w, r)
 		return
 	}
 	r, stop, ok := s.authorize(w, r)
