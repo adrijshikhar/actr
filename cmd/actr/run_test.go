@@ -1293,7 +1293,7 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 		jobSpec: &protocol.JobSpecification{JobID: "j1", PlanID: "p1"},
 	}
 	coord := &tokenCapturingCoordinator{}
-	ok, err := executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
+	ok, err := executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, engine.NewJobCancels(), "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
 	if err != nil || !ok {
 		t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 	}
@@ -1310,7 +1310,7 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 		PlanID:    "p2",
 		Variables: map[string]string{"system.accessToken": "job-access-tok"},
 	}
-	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
+	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rs, coord, engine.NewJobCancels(), "https://run.test", protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
 	if err != nil || !ok {
 		t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 	}
@@ -1351,7 +1351,7 @@ func TestExecuteSingleTenantJob_DoesNotFallbackToBrokerToken(t *testing.T) {
 			Steps:  []protocol.JobStep{{ID: "s1", Name: "check", Script: "echo ok"}},
 		},
 	}
-	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rsReal, realCoord, renewSrv.URL, protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
+	ok, err = executeSingleTenantJob(context.Background(), power.NewManager(), rsReal, realCoord, engine.NewJobCancels(), renewSrv.URL, protocol.JobRequestReference{}, "broker-auth-tok", true, nil, "")
 	if err != nil || !ok {
 		t.Fatalf("unexpected real coordinator error: ok=%v err=%v", ok, err)
 	}

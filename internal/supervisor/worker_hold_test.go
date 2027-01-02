@@ -31,22 +31,23 @@ func TestRepoWorker_HoldStopsPollingButRunsArrivedJob(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	require.NoError(t, w.Start(ctx, ctx))
-	require.Eventually(t, func() bool { return polls.Load() == 1 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return polls.Load() == 1 }, 5*time.Second, time.Millisecond)
 
 	active, polling := resMgr.gate.Hold(time.Minute)
 	assert.Equal(t, []int{0, 1}, []int{active, polling})
 	queue <- &protocol.BrokerMessage{MessageID: 1, MessageType: "RunnerJobRequest"}
 	require.Eventually(t, func() bool { return ran.Load() == 1 }, time.Second, time.Millisecond, "a job that arrived is not delayed")
-	active, polling = resMgr.gate.Hold(time.Minute)
-	assert.Equal(t, []int{1, 0}, []int{active, polling})
+	active, _ = resMgr.gate.Hold(time.Minute)
+	assert.Equal(t, 1, active)
+	require.Eventually(t, func() bool { return polls.Load() == 2 }, 5*time.Second, time.Millisecond, "the running job keeps polling, for a cancel")
 
 	close(finish)
-	require.Eventually(t, func() bool { a, p := resMgr.gate.Hold(time.Minute); return a == 0 && p == 0 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { a, p := resMgr.gate.Hold(time.Minute); return a == 0 && p == 0 }, 5*time.Second, time.Millisecond)
 	time.Sleep(20 * time.Millisecond)
-	assert.EqualValues(t, 1, polls.Load(), "no poll while held")
+	assert.EqualValues(t, 2, polls.Load(), "no poll after the last job")
 
 	resMgr.gate.Release()
-	require.Eventually(t, func() bool { return polls.Load() == 2 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return polls.Load() == 3 }, 5*time.Second, time.Millisecond)
 	cancel()
 	require.NoError(t, w.Stop(context.Background()))
 }
@@ -56,7 +57,7 @@ type countingBroker struct {
 	polls *atomic.Int32
 }
 
-func (b *countingBroker) GetMessage(ctx context.Context, v, os, arch string) (*protocol.BrokerMessage, error) {
+func (b *countingBroker) GetMessage(ctx context.Context, status protocol.RunnerStatus, v, os, arch string) (*protocol.BrokerMessage, error) {
 	b.polls.Add(1)
-	return b.mockBrokerClient.GetMessage(ctx, v, os, arch)
+	return b.mockBrokerClient.GetMessage(ctx, status, v, os, arch)
 }

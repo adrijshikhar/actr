@@ -1,42 +1,37 @@
-Checked against v0.5.0.
+Checked against v0.5.0. Polling and cancel were checked against the code after it.
 
 # Runner states: what GitHub shows and what actr does
 
 ## Short answer
 
-- GitHub may show a runner as **offline** while a job runs. That alone is not a crash.
-- GitHub learns that a runner is alive only from actr's broker polls. Every poll sends status `Online`. actr never sends a busy status. `GetMessage` and `AcknowledgeMessage` in `internal/protocol/broker.go` both set `status=Online`, and no other status string exists in `internal/protocol`.
-- actr does not poll while it has no free slot. A running job can hold the last slot, so the runner goes silent for the whole job.
+- actr keeps polling while a job runs. It sends the status `Busy` while it has no free slot, and `Online` otherwise.
+- GitHub learns that a runner is alive only from these polls.
+- While an update or a clean-up holds the daemon back, only a running job is polled for.
 
-## When polling stops
+## When actr polls, and with which status
 
-Two run modes exist. A `config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map means multi-repo mode. Otherwise, the runner is in single-runner mode.
+Two run modes exist. A `config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map means multi-repo mode. Otherwise, the runner is in single-runner mode. Both modes use `PollMessage` (`internal/protocol/poll.go`). When a change of the free slots changes the status, it ends the open poll and the loop starts a new one with the new status, as GitHub's own runner does.
 
-**Multi-repo mode** (`RepoWorker.runLoop` in `internal/supervisor/worker.go`). Each repo has its own worker and its own broker session. One loop pass does this, in order:
+**Multi-repo mode** (`RepoWorker.runLoop` in `internal/supervisor/worker.go`). Each repo has its own worker and its own broker session. A slot is free when the repo is below its `max_concurrent_jobs` (default 1) and all repos together are below `global.max_concurrent_jobs` (default 2).
 
-1. Take a slot from the repo's semaphore. Size: the repo's `max_concurrent_jobs` (default 1).
-2. Wait in `ResourceManager.WaitAvailable` (`internal/supervisor/resource.go`) until the global count is below `global.max_concurrent_jobs` (default 2).
-3. Call `GetMessage`. This is the only poll.
+**Single-runner mode** (`runJobLoop` in `cmd/actr/run_loop.go`). There is one slot.
 
-The repo slot from step 1 is released only when the job goroutine ends. So:
+| Situation | Status of the polls |
+|---|---|
+| A slot is free | `Online` |
+| The repo's slots are all in use | `Busy` |
+| The global limit is full | `Busy`, also for idle repos |
+| Hold, and this repo has a running job | `Busy` |
+| Hold, and this repo has no running job | no poll |
+| The daemon is stopping and waits for jobs | no poll |
 
-| Situation | Polls? | What GitHub sees |
-|---|---|---|
-| Repo max 1, one job running | No | may show offline during the job |
-| Repo max 2, one job running | Yes, one slot is free | online |
-| Repo max 2, two jobs running | No | may show offline |
-| Global limit full (any repo) | No, the loop waits at step 2 | may show offline, including idle repos |
-| Message received, global permit full | No, the loop waits in `resMgr.Acquire` before it acknowledges | may show offline |
+A hold does not end a poll that is already open.
 
-Each repo has its own runner session. A busy repo can look offline while another repo still shows online.
-
-**Single-runner mode** (the loop in `cmd/actr/run.go`, which calls `executeSingleTenantJob`). The job runs inside the loop, so there is no poll while a job runs. This is so whatever the limits. GitHub may show the runner as offline during the job.
-
-GitHub's own runner does this differently: it keeps polling during a job and sends the status `Busy` (`BrokerMessageListener.cs` in `actions/runner`). How long GitHub waits before it shows a silent runner as offline is not documented here.
+GitHub should send no job to a `Busy` runner. If one arrives anyway, it waits for a slot, and actr does not acknowledge it before it has one. With `--once`, actr ignores it.
 
 ## How to tell a busy runner from a dead one
 
-A running daemon with a step shell under it is busy. GitHub may show it as offline during that time. Do not stop it unless you mean to cancel the job.
+A running daemon with a step shell under it is busy. Do not stop it unless you mean to cancel the job.
 
 **1. Service state.** Same answer on all systems:
 
@@ -84,9 +79,9 @@ Use the config dir that was given at install. The default is `~/.actr`. In singl
 
 | Service | Daemon process | Step shell | Meaning | What to do |
 |---|---|---|---|---|
-| running | yes | yes | Busy. GitHub may show it as offline. | Leave it alone. |
+| running | yes | yes | Busy. | Leave it alone. |
 | running | yes | no | Idle, waiting for a slot, or running a step with no host shell (a Node action or a Docker step). | Check `actr monitor` for an active step. If there is none and it stays offline, read the log. |
-| running | no | n/a | Service says running, daemon is gone. | Read the log. Linux unit has `Restart=always` with `RestartSec=5`, and the macOS plist has `KeepAlive`, so the service manager restarts it. A single runner also exits by itself after a job that could not be prepared or reported ([why](life-of-a-job.md#13-report-the-result)). If it keeps dying, the log has the reason. |
+| running | no | n/a | Service says running, daemon is gone. | Read the log. Linux unit has `Restart=always` with `RestartSec=5`, and the macOS plist has `KeepAlive`, so the service manager restarts it. If it keeps dying, the log has the reason. |
 | installed/stopped | no | n/a | Not running. | `actr runner start` |
 | not installed | no | n/a | No service. | Install it: `actr runner install`. |
 
@@ -94,6 +89,5 @@ A runner that is offline at GitHub while the service runs and the daemon is aliv
 
 ## Known limits
 
-- actr sends no busy status. GitHub may show it as offline while a job runs.
-- When all slots are in use, or the global limit is full, actr does not poll. Nothing is wrong in that case.
+- While the daemon stops and waits for running jobs, it does not poll. GitHub may show it as offline then.
 - The time GitHub waits before it shows offline is not known.

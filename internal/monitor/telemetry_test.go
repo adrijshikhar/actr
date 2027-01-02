@@ -181,10 +181,6 @@ func TestSampleProcessGroup_CurrentProcess(t *testing.T) {
 	}
 }
 
-func TestGetAllDescendants_NilOrEmpty(t *testing.T) {
-	assert.Nil(t, getAllDescendants(nil))
-}
-
 func TestTelemetrySampler_EnrichedMetrics(t *testing.T) {
 	sampler := NewTelemetrySampler()
 	pid := int32(os.Getpid()) // #nosec G115 -- PID fits in int32

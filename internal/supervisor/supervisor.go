@@ -42,6 +42,8 @@ type Supervisor struct {
 	idleMaintInterval time.Duration
 	pruneCacheFn      func(context.Context, cache.PruneOptions) (*cache.PruneReport, error)
 	running           bool
+
+	reloadDrainTimeout time.Duration // how long Reload waits for a replaced worker
 }
 
 // NewSupervisor constructs a new multi-tenant Supervisor.
@@ -85,6 +87,8 @@ func NewSupervisor(cfg *config.SupervisorConfig, sockPath string) (*Supervisor, 
 		powerMgr:          powerMgr,
 		workers:           workers,
 		idleMaintInterval: MaintenanceInterval,
+
+		reloadDrainTimeout: 30 * time.Second,
 	}
 	for _, w := range workers {
 		w.SetOnJobDone(sup.triggerIdleMaintenance)
@@ -324,20 +328,31 @@ func (s *Supervisor) Reload(newCfg *config.SupervisorConfig) error {
 		drainParentCtx = baseJobCtx
 	}
 	drainAndCloseWorker := func(worker *RepoWorker, label string) {
-		defer s.drainWg.Done()
-		drainCtx, drainCancel := context.WithTimeout(drainParentCtx, 30*time.Second)
+		closeWorker := func() {
+			defer s.drainWg.Done()
+			if err := worker.Close(); err != nil {
+				logger.Warn("failed to close "+label+" worker resources", "repo", worker.repoAlias, "error", err)
+			}
+		}
+		drainCtx, drainCancel := context.WithTimeout(drainParentCtx, s.reloadDrainTimeout)
 		defer drainCancel()
 		if err := worker.Stop(drainCtx); err != nil {
 			logger.Warn("failed to cleanly stop "+label+" worker", "repo", worker.repoAlias, "error", err)
-			if engine.IsDaemonShutdown(drainCtx) {
-				windDownCtx, cancel := context.WithTimeout(context.WithoutCancel(drainCtx), workerWindDownTimeout)
-				defer cancel()
-				worker.waitForShutdown(windDownCtx)
+			// It polls no more, and a replacement needs a session of its own.
+			worker.deleteSession(context.WithoutCancel(drainCtx))
+			if !engine.IsDaemonShutdown(drainCtx) {
+				// Its job still runs: shutdown must wait for it, Reload must not.
+				go func() {
+					worker.waitForShutdown(context.Background())
+					closeWorker()
+				}()
+				return
 			}
+			windDownCtx, cancel := context.WithTimeout(context.WithoutCancel(drainCtx), workerWindDownTimeout)
+			defer cancel()
+			worker.waitForShutdown(windDownCtx)
 		}
-		if err := worker.Close(); err != nil {
-			logger.Warn("failed to close "+label+" worker resources", "repo", worker.repoAlias, "error", err)
-		}
+		closeWorker()
 	}
 
 	// For replaced workers, stop the old worker without holding s.mu before starting the replacement worker on the same repo

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/logger"
+	"github.com/adrijshikhar/actr/internal/platform"
 	"github.com/docker/docker/api/types/container"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -356,7 +357,7 @@ func (s *TelemetrySampler) Sample() (sample *RunnerMetrics) {
 					}
 
 					// Aggregate all descendant processes recursively
-					descendants := getAllDescendants(p)
+					descendants := platform.Descendants(targetPID)
 					sample.ProcessCount += len(descendants)
 					for _, ch := range descendants {
 						if cCPU, err := ch.CPUPercent(); err == nil {
@@ -478,33 +479,4 @@ func (s *TelemetrySampler) sampleHostIO(now time.Time, sample *RunnerMetrics) {
 func sampleProcessGroup(pgid int32) (cpu float64, rss uint64, count int, err error) {
 	cpu, rss, count, _, _, err = sampleProcessGroupPlatform(pgid, time.Now(), nil)
 	return cpu, rss, count, err
-}
-
-// getAllDescendants recursively gathers all descendant processes of p, guarding against PID cycles.
-func getAllDescendants(p *process.Process) []*process.Process {
-	if p == nil {
-		return nil
-	}
-	visited := map[int32]struct{}{p.Pid: {}}
-	var all []*process.Process
-	var walk func(cur *process.Process)
-	walk = func(cur *process.Process) {
-		children, err := cur.Children()
-		if err != nil || len(children) == 0 {
-			return
-		}
-		for _, ch := range children {
-			if ch == nil {
-				continue
-			}
-			if _, seen := visited[ch.Pid]; seen {
-				continue
-			}
-			visited[ch.Pid] = struct{}{}
-			all = append(all, ch)
-			walk(ch)
-		}
-	}
-	walk(p)
-	return all
 }

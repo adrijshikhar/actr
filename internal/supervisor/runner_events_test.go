@@ -38,7 +38,7 @@ type offlineBroker struct {
 	mockBrokerClient
 }
 
-func (*offlineBroker) GetMessage(context.Context, string, string, string) (*protocol.BrokerMessage, error) {
+func (*offlineBroker) GetMessage(context.Context, protocol.RunnerStatus, string, string, string) (*protocol.BrokerMessage, error) {
 	return nil, errors.New("no active session")
 }
 
@@ -95,6 +95,7 @@ func TestRepoWorkerJobCompletesWhileRunnerEventWriteIsBlocked(t *testing.T) {
 	worker := &RepoWorker{
 		repoAlias:        "demo",
 		runnerEvents:     recorder,
+		resMgr:           &ResourceManager{},
 		runServiceClient: &mockRunServiceClient{},
 		coordinator: &mockCoordinator{
 			executeFn: func(ctx context.Context, _ *protocol.JobSpecification, _, _ string) (*protocol.CompleteJobRequest, error) {

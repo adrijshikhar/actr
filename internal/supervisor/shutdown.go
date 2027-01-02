@@ -22,7 +22,9 @@ func (s *Supervisor) shutdownWorkers(ctx context.Context, cancelJobs context.Can
 			defer s.drainWg.Done()
 			if err := worker.Stop(drainCtx); err != nil {
 				logger.Warn("worker drain timed out", "repo", worker.repoAlias, "error", err)
-				worker.waitForShutdown(shutdownCtx)
+				if worker.waitForShutdown(shutdownCtx) {
+					worker.deleteSession(shutdownCtx)
+				}
 			}
 			if err := worker.Close(); err != nil {
 				logger.Warn("failed to close worker resources", "repo", worker.repoAlias, "error", err)

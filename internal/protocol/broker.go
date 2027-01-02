@@ -748,7 +748,7 @@ func (b *BrokerClient) fetchMessage(ctx context.Context, reqURL string) (*Broker
 // Returns (nil, nil) on HTTP 204 No Content or empty responses.
 // Decrypts the body with AES-CBC when IV is present.
 // Automatically refreshes the OAuth token and retries once on HTTP 401 Unauthorized.
-func (b *BrokerClient) GetMessage(ctx context.Context, runnerVersion, os, arch string) (*BrokerMessage, error) {
+func (b *BrokerClient) GetMessage(ctx context.Context, status RunnerStatus, runnerVersion, os, arch string) (*BrokerMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -774,7 +774,7 @@ func (b *BrokerClient) GetMessage(ctx context.Context, runnerVersion, os, arch s
 
 	q := reqURL.Query()
 	q.Set("sessionId", sessionID)
-	q.Set("status", "Online")
+	q.Set("status", string(status))
 	q.Set("runnerVersion", runnerVersion)
 	q.Set("os", os)
 	q.Set("architecture", arch)

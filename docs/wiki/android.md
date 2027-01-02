@@ -95,7 +95,7 @@ Set them under `limits:` in the runner config, in multi-repo mode under `repos.<
 - First try: write cgroup v2 limits under `/sys/fs/cgroup/actr` (`tryCgroupsV2`). This needs that directory to be writable. Not checked on Termux.
 - Fallback (`applyWatchdog`):
   - CPU: only lowers the priority (nice 10). It is not a cap.
-  - Memory: every 100 ms, the watchdog reads the RSS of the process tree (`processWatchdog.run`). Above the limit, it sends SIGKILL to the step's process group, or to the step shell if that fails. Processes in other groups can survive. If it cannot read the step shell's memory, it stops watching for the rest of the step.
+  - Memory: every 100 ms, the watchdog reads the RSS of the process tree (`processWatchdog.run`). Above the limit, it sends SIGKILL to the step's process group and to the step's child processes in other groups. Processes that are no longer children of the step can survive. If it cannot read the step shell's memory, it stops watching for the rest of the step.
   - Pids: not enforced.
 - `limits: timeout:` cancels the whole job (`engine/coordinator.go` `ExecuteJob`).
 

@@ -1,46 +1,43 @@
-Checked against v0.5.0.
+Checked against v0.5.0. Polling and cancel were checked against the code after it.
 
 # Cancelling a job
 
 ## Short answer
 
-- Pressing Cancel at GitHub stops the running step late, after about five to six minutes. Until then the step keeps running. That is not a hang.
-- GitHub sends its runners a `JobCancellation` message, and actr does not handle it: with all slots in use it does not poll, and with a free slot it skips the message.
-- actr notices a cancel only when a lease renewal fails. [GitHub ends a cancelled job by force after five minutes](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation), and actr renews every 50 seconds, so the next renewal after that fails.
-- When actr acts, it sends SIGKILL to the running step's process group. Processes outside that group are not killed by this. One exception: on Linux with cgroup limits active (see item 6).
+- Press Cancel at GitHub. GitHub sends the runner a `JobCancellation` message, and actr stops that job and no other.
+- actr sends SIGKILL to the running step's process group and, on macOS, Linux and Android, to the step's child processes that left the group. A process survives this only if it left the group and is no longer a child of the step. One exception: on Linux with cgroup limits active (see item 6).
+- Measured at GitHub, once in each run mode on macOS: the step and its child process were gone at most 7 s after the cancel request, and GitHub showed the job as cancelled after 12 s.
 
 ## What the code does
 
-1. **No broker messages during a job.** The poll loops (`RepoWorker.runLoop` in `internal/supervisor/worker.go`, and the loop in `cmd/actr/run.go`) poll only when no job holds their slot. A message that is not a job request (`RunnerJobRequest` or `PipelineAgentJobRequest`) is skipped. It is not acknowledged, and no job is stopped. No code maps a broker message to a cancel. GitHub's own runner does (`Runner.cs` in `actions/runner`).
+1. **The cancel message.** actr keeps polling during a job, with status `Busy` when it has no free slot ([runner-states.md](runner-states.md)). Both loops (`RepoWorker.runLoop` in `internal/supervisor/worker.go`, and `runJobLoop` in `cmd/actr/run_loop.go`) read the job ID from a `JobCancellation` message and cancel that job (`JobCancels` in `internal/engine/jobcancel.go`). They log "job cancelled by GitHub" with the job ID. A message for a job that does not run here is ignored.
 
-2. **Lease renewal is the only cancel path.** `startLeaseRenewal` in `internal/engine/coordinator.go` starts from `ExecuteJob` after the workspace is ready, and stops when `ExecuteJob` returns. It needs a Run Service client, Run Service URL, plan ID and job ID. Without them actr does not renew, so it cannot notice a cancel.
+2. **Lease renewal is the second path.** `startLeaseRenewal` in `internal/engine/coordinator.go` starts from `ExecuteJob` after the workspace is ready, and stops when `ExecuteJob` returns, so the lease is also renewed while cleanup steps and post hooks run, until a renewal says the job is gone. It needs a Run Service client, Run Service URL, plan ID and job ID.
    - Interval: 50 s, set as the default in `NewCoordinator`. No non-test code calls `WithRenewInterval`.
    - Each tick calls `RunServiceClient.RenewJob` (`internal/protocol/runservice.go`) with a 30 s timeout.
    - `IsJobCancelledOrGoneError` (`internal/protocol/broker.go`) is true for HTTP 404, 409 or 410, or for an error text that contains "cancelled", "canceled" or "expired". The error text includes the server's answer, so a 401 or 5xx with such a word counts too. Execution is cancelled on the first such error.
    - `IsUnauthorizedError` (HTTP 401): execution is cancelled after three unauthorized answers in a row. A successful renewal resets the count.
    - Any other error (5xx, timeout, network) is ignored and resets the count. Renewal keeps going.
-   - Delay: with a cancelled-or-gone error, up to 50 s after the server starts answering with it, plus the time of that call. With HTTP 401, three renewals are needed: up to 150 s, plus call time.
    - When it cancels, it adds `::warning::Job lease lost or cancelled on server` to the monitor's step log (`NotifyJobStepLog`). The line has no step ID. The web run view can show it live, with no step selected. `actr monitor` does not show it, and it is not saved to `history.db` or `daemon.log`. Read from code; not observed.
 
-3. **The cancel reaches the running step.** `cancelExec` cancels the job context, and the running step uses that context. On the host driver (`internal/driver/host/host.go`), `cmd.Cancel` calls `killProcessGroup` (`proc_unix.go`), which sends SIGKILL to `-pid`. The step shell is started with `Setpgid`, so its whole group dies at once. `cmd.WaitDelay` is 5 s.
+3. **The cancel reaches the running step.** Both paths cancel the job context, and the running step uses that context. On the host driver (`internal/driver/host/host.go`), `cmd.Cancel` calls `killProcessGroup` (`proc_unix.go`), which sends SIGKILL to `-pid`. The step shell is started with `Setpgid`, so its whole group dies at once. Child processes in other groups are listed before that and killed one by one (`KillProcessGroup` in `internal/platform/proctree_kill_unix.go`). `cmd.WaitDelay` is 5 s.
 
 4. **After a cancel only cleanup runs.** `executeJobStep` sets `jobCancelled`. A step runs only if its condition calls a status function and evaluates to true, for example `always()`, `cancelled()` or `!success()` (`shouldExecuteStep` in `internal/engine/expression.go`). Those steps and the post hooks run on `context.WithoutCancel` (`internal/engine/coordinator.go`). Each such step gets its own 5-minute limit. All post hooks share one 5-minute limit. The cancel does not stop them. A repo `limits.timeout` cancels the job through the same kill path.
 
 5. **Daemon shutdown (SIGTERM or Ctrl-C).**
    - Single runner: `cmd/actr/main.go` ties SIGINT and SIGTERM to the command context, and the job context comes from it. The running step's group is killed at once.
-   - Multi-repo: `Supervisor.Start` (`internal/supervisor/supervisor.go`) stops polling, gives running jobs 30 s to finish, then cancels the job context and waits up to 3 s for workers to wind down.
+   - Multi-repo: `Supervisor.Start` (`internal/supervisor/supervisor.go`) stops polling, gives running jobs 10 s to finish, then cancels the job context and waits up to 11 s for workers to wind down.
 
 6. **What is not killed.**
    - Processes left behind by a step that has already ended. After the step shell exits, the host driver does not kill its group. The kill in item 3 applies only to the step whose context was cancelled. `CleanupJob` on the host driver only clears limits.
-   - Processes that moved to another process group (`setsid`, `setpgid`) during the running step.
-   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when its shell exits. That kills the processes left in it, including ones that left the process group (`internal/driver/host/limits_linux.go`). Not checked on a machine.
+   - Processes in another group whose parent ended before the cancel, so that they are no longer children of the step (for example a daemon that forks twice), and processes that start while actr is killing.
+   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when its shell exits. That kills the processes left in it, including these (`internal/driver/host/limits_linux.go`). Not checked on a machine.
    - Docker steps: `CleanupJob` in `internal/driver/docker/docker.go` force-removes the container at job end. How fast is not checked.
 
 ## Certain, and only reported
 
 - Certain from code: items 1 to 6.
-- Observed once on v0.5.0: a job ended as cancelled four to five minutes after Cancel, and its later steps were skipped. This fits the five minutes at GitHub plus the next renewal.
-- Not checked: whether `always()` steps can still upload anything. They start only after GitHub has already ended the job. In the observed run, no artifact of that job existed.
+- Observed at GitHub: the `if: always()` step ran after the cancel, and the next queued job started on the same runner.
 
 ## How to stop a job on the machine
 
@@ -60,13 +57,13 @@ A step shell is its own process group leader, so its PGID equals its PID. A Node
 kill -KILL -- -<PGID>
 ```
 
-**3. Stop the runner.** Stops the daemon. Running jobs are handled as in item 5. actr then tries to report a cancelled job to GitHub as cancelled, and its cleanup steps and post hooks can still run. Read from code; not tried.
+**3. Stop the runner.** Stops the daemon. Running jobs are handled as in item 5. actr then tries to report a cancelled job to GitHub as cancelled, and its cleanup steps can still run. Post hooks are skipped. Read from code; not tried.
 
 ```
 actr runner stop
 ```
 
-`actr runner stop` does the same. Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 30 s first. Do not count on these 30 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
+Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 10 s first. Do not count on these 10 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
 
 ```
 ps -axo pid,command | grep "[a]ctr run "
@@ -99,7 +96,9 @@ For Docker steps, run `docker ps`. If a container from a job is still there, rem
 
 ## Known limits
 
-- A cancel depends on lease renewal, not on messages. Delay: up to 50 s, or 150 s for HTTP 401, plus the call time.
-- actr does not kill processes that are outside the running step's group, or that were left by an earlier step (exception: Linux cgroup limits, item 6).
+- A cancel that arrives after a job was received, but before actr has its details from GitHub, is missed. So is one for a job that still waits for a slot. Lease renewal notices it later: GitHub ends a cancelled job after five minutes, and the next renewal fails.
+- The same holds while the daemon stops and waits for running jobs, because it does not poll then.
+- Ending an open poll to change the status could lose a message that GitHub sent at that moment. With the global limit, one repository's job also ends the other repositories' polls, so this can hit a job offered to them. Whether GitHub offers such a job again has not been checked.
+- actr does not kill processes that left the step's group and are no longer its children, or that were left by an earlier step (exception: Linux cgroup limits, item 6).
 - After a cancel, each cleanup step can run for up to 5 minutes. Post hooks share 5 minutes.
 - Not checked: what the OS service manager does to child processes when the service stops.

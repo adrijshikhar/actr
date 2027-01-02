@@ -296,7 +296,7 @@ func TestBrokerClient_GetMessage_Encrypted(t *testing.T) {
 	b.sessionID = sessionID
 	b.sessionKey = rawAESKey
 
-	msg, err := b.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	msg, err := b.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	if err != nil {
 		t.Fatalf("GetMessage failed: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestBrokerClient_GetMessage_Unencrypted(t *testing.T) {
 	b := NewBrokerClient(brokerServer.Client(), brokerServer.URL, "", "client-42", key)
 	b.sessionID = sessionID
 
-	msg, err := b.GetMessage(context.Background(), "3.0.0", "Linux", "X64")
+	msg, err := b.GetMessage(context.Background(), StatusOnline, "3.0.0", "Linux", "X64")
 	if err != nil {
 		t.Fatalf("GetMessage failed: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestBrokerClient_GetMessage_NoContent(t *testing.T) {
 	b := NewBrokerClient(brokerServer.Client(), brokerServer.URL, "", "client-42", key)
 	b.sessionID = "session-nocontent"
 
-	msg, err := b.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	msg, err := b.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	if err != nil {
 		t.Fatalf("expected nil error on 204, got: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestBrokerClient_GetMessage_Accepted202(t *testing.T) {
 	b := NewBrokerClient(brokerServer.Client(), brokerServer.URL, "", "client-42", key)
 	b.sessionID = "session-202"
 
-	msg, err := b.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	msg, err := b.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	if err != nil {
 		t.Fatalf("expected nil error on 202 Accepted, got: %v", err)
 	}
@@ -412,7 +412,7 @@ func TestBrokerClient_GetMessage_EmptyBody(t *testing.T) {
 	b := NewBrokerClient(brokerServer.Client(), brokerServer.URL, "", "client-42", key)
 	b.sessionID = "session-empty"
 
-	msg, err := b.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	msg, err := b.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	if err != nil {
 		t.Fatalf("expected nil error on empty body, got: %v", err)
 	}
@@ -537,7 +537,7 @@ func TestBrokerClient_ErrorCases(t *testing.T) {
 
 	t.Run("GetMessage without session", func(t *testing.T) {
 		b := NewBrokerClient(nil, "http://localhost", "", "c", key)
-		if _, err := b.GetMessage(ctx, "3.0.0", "macOS", "ARM64"); err == nil {
+		if _, err := b.GetMessage(ctx, StatusOnline, "3.0.0", "macOS", "ARM64"); err == nil {
 			t.Error("expected error calling GetMessage without session, got nil")
 		}
 	})
@@ -645,7 +645,7 @@ func TestBrokerClient_ErrorCases(t *testing.T) {
 		b := NewBrokerClient(brokerServer.Client(), brokerServer.URL, "", "c", key)
 		b.sessionID = "ses-123"
 
-		if _, err := b.GetMessage(ctx, "3.0.0", "macOS", "ARM64"); err == nil {
+		if _, err := b.GetMessage(ctx, StatusOnline, "3.0.0", "macOS", "ARM64"); err == nil {
 			t.Error("expected error when broker returns 500 on GetMessage, got nil")
 		}
 	})
@@ -666,7 +666,7 @@ func TestBrokerClient_ErrorCases(t *testing.T) {
 		b.sessionID = "ses-123"
 		b.sessionKey = nil // missing session key!
 
-		if _, err := b.GetMessage(ctx, "3.0.0", "macOS", "ARM64"); err == nil {
+		if _, err := b.GetMessage(ctx, StatusOnline, "3.0.0", "macOS", "ARM64"); err == nil {
 			t.Error("expected error when session key missing for encrypted message, got nil")
 		}
 	})
@@ -736,7 +736,7 @@ func TestBrokerClient_ErrorCases(t *testing.T) {
 		b := NewBrokerClient(brokerServer.Client(), brokerServer.URL, "", "c", key)
 		b.sessionID = "ses-123"
 
-		if _, err := b.GetMessage(ctx, "3.0.0", "macOS", "ARM64"); err == nil {
+		if _, err := b.GetMessage(ctx, StatusOnline, "3.0.0", "macOS", "ARM64"); err == nil {
 			t.Error("expected error for invalid JSON in GetMessage, got nil")
 		}
 	})
@@ -757,7 +757,7 @@ func TestBrokerClient_ErrorCases(t *testing.T) {
 		b.sessionID = "ses-123"
 		b.sessionKey = make([]byte, 32)
 
-		if _, err := b.GetMessage(ctx, "3.0.0", "macOS", "ARM64"); err == nil {
+		if _, err := b.GetMessage(ctx, StatusOnline, "3.0.0", "macOS", "ARM64"); err == nil {
 			t.Error("expected error for invalid IV base64, got nil")
 		}
 	})
@@ -778,7 +778,7 @@ func TestBrokerClient_ErrorCases(t *testing.T) {
 		b.sessionID = "ses-123"
 		b.sessionKey = make([]byte, 32)
 
-		if _, err := b.GetMessage(ctx, "3.0.0", "macOS", "ARM64"); err == nil {
+		if _, err := b.GetMessage(ctx, StatusOnline, "3.0.0", "macOS", "ARM64"); err == nil {
 			t.Error("expected error for invalid body base64, got nil")
 		}
 	})
@@ -799,7 +799,7 @@ func TestBrokerClient_ErrorCases(t *testing.T) {
 		b.sessionID = "ses-123"
 		b.sessionKey = make([]byte, 32)
 
-		if _, err := b.GetMessage(ctx, "3.0.0", "macOS", "ARM64"); err == nil {
+		if _, err := b.GetMessage(ctx, StatusOnline, "3.0.0", "macOS", "ARM64"); err == nil {
 			t.Error("expected error for corrupted ciphertext padding, got nil")
 		}
 	})
@@ -879,7 +879,7 @@ func TestBrokerClient_GetMessage_TokenRefreshOn401(t *testing.T) {
 	b.sessionID = "ses-123"
 	b.token = "initial-token"
 
-	msg, err := b.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	msg, err := b.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	if err != nil {
 		t.Fatalf("unexpected error after 401 retry: %v", err)
 	}
@@ -1180,7 +1180,7 @@ func TestBrokerClient_PropagatesRefreshErr(t *testing.T) {
 	bc.token = "old-tok"
 	bc.mu.Unlock()
 
-	_, err = bc.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	_, err = bc.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refresh oauth token")
 
@@ -1322,16 +1322,16 @@ func TestBrokerClient_CheckSleepWallGap_FlushesIdleConnections(t *testing.T) {
 	bc.mu.Unlock()
 
 	// Normal consecutive polls reuse the same keep-alive connection
-	_, err := bc.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	_, err := bc.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	require.NoError(t, err)
-	_, err = bc.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	_, err = bc.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), connCount.Load())
 
 	// Simulate wall-clock jump > sleepWallGapThresholdSec (e.g. host slept)
 	bc.lastPollWallUnix.Store(time.Now().Unix() - sleepWallGapThresholdSec - 30)
 
-	_, err = bc.GetMessage(context.Background(), "3.0.0", "macOS", "ARM64")
+	_, err = bc.GetMessage(context.Background(), StatusOnline, "3.0.0", "macOS", "ARM64")
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), connCount.Load())
 }

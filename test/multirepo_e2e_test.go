@@ -39,7 +39,7 @@ type multiRepoMockServer struct {
 	server       *httptest.Server
 	aesKey       []byte
 	encKeyHeader string
-	msgCounters  map[string]*atomic.Int64
+	acked        map[string]*atomic.Bool
 	activeJobs   atomic.Int32
 	peakJobs     atomic.Int32
 	completed    atomic.Int32
@@ -56,7 +56,7 @@ func newMultiRepoMockServer(t *testing.T, pubKey *rsa.PublicKey) *multiRepoMockS
 	ms := &multiRepoMockServer{
 		aesKey:       rawAESKey,
 		encKeyHeader: base64.StdEncoding.EncodeToString(encAESKey),
-		msgCounters: map[string]*atomic.Int64{
+		acked: map[string]*atomic.Bool{
 			"aim":          {},
 			"cxstatusline": {},
 		},
@@ -91,14 +91,11 @@ func newMultiRepoMockServer(t *testing.T, pubKey *rsa.PublicKey) *multiRepoMockS
 			}
 		case "message":
 			w.Header().Set("Content-Type", "application/json")
-			counter := ms.msgCounters[repo]
-			if counter == nil {
-				counter = &atomic.Int64{}
-				ms.msgCounters[repo] = counter
-			}
-
-			msgNum := counter.Add(1)
-			if msgNum > 1 {
+			// Like GitHub: no job for a busy runner, and a job stays offered until it is
+			// acknowledged, because actr can end a poll while the answer is on its way.
+			const msgNum = 1
+			if r.URL.Query().Get("status") == "Busy" || ms.acked[repo].Load() {
+				time.Sleep(10 * time.Millisecond)
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -126,6 +123,7 @@ func newMultiRepoMockServer(t *testing.T, pubKey *rsa.PublicKey) *multiRepoMockS
 				"body":        base64.StdEncoding.EncodeToString(ciphertext),
 			})
 		case "acknowledge":
+			ms.acked[repo].Store(true)
 			w.WriteHeader(http.StatusOK)
 		case "acquirejob":
 			cur := ms.activeJobs.Add(1)
