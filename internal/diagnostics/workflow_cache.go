@@ -26,7 +26,7 @@ type workflowJob struct {
 }
 
 type workflowStrategy struct {
-	Matrix map[string]any `yaml:"matrix"`
+	Matrix any `yaml:"matrix"` // a map, or an expression
 }
 
 type workflowStep struct {

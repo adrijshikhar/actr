@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/adrijshikhar/actr/internal/cache"
@@ -104,6 +105,9 @@ func pruneCaches(ctx context.Context, baseDir string, hold cache.Hold, pruneFn p
 }
 
 func rotateDaemonLog(baseDir string, maxBytes int64) error {
+	if runtime.GOOS == "android" {
+		return nil // svlogd owns the log on Termux and rotates it itself
+	}
 	logPath := service.DaemonLogPath(baseDir)
 	rotated, freed, err := storage.RotateLogIfExceeds(logPath, maxBytes)
 	if err != nil {

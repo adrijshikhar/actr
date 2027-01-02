@@ -120,9 +120,13 @@ func Status(ctx context.Context, opts StatusOptions) (*StatusReport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("count stale work dirs: %w", err)
 	}
-	logBytes, err := storage.MeasureFile(logPath)
-	if err != nil {
-		return nil, fmt.Errorf("measure daemon log: %w", err)
+	var logBytes int64
+	for _, path := range []string{logPath, storage.BackupLog(logPath)} {
+		b, err := storage.MeasureFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("measure daemon log: %w", err)
+		}
+		logBytes += b
 	}
 	historyBytes, err := measureHistoryFiles(historyDBPath)
 	if err != nil {

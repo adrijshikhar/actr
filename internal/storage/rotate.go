@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// backupLog is the name of the one old log; without a log there is none.
-func backupLog(logPath string) string {
+// BackupLog is the name of the one old log; without a log there is none.
+func BackupLog(logPath string) string {
 	if logPath == "" {
 		return ""
 	}
@@ -43,7 +43,7 @@ func RotateLogIfExceeds(logPath string, maxBytes int64) (rotated bool, freedByte
 		return false, 0, nil
 	}
 
-	backupPath := backupLog(logPath)
+	backupPath := BackupLog(logPath)
 	if bInfo, bErr := os.Lstat(backupPath); bErr == nil {
 		if bInfo.Mode()&os.ModeSymlink != 0 {
 			return false, 0, fmt.Errorf("refusing symlink backup target %q", backupPath)

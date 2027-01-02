@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -93,6 +94,11 @@ func newCacheCleanCmd(configDirFlag *string) *cobra.Command {
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
+			}
+
+			// An empty value, from an unset variable, must not mean all kinds.
+			if cmd.Flags().Changed("kind") && strings.TrimSpace(kindFlag) == "" {
+				return errors.New("--kind needs a value: go-build, go-mod, npm or pnpm")
 			}
 
 			if dryRunFlag {
@@ -233,7 +239,11 @@ func printCacheClean(w io.Writer, r *cache.CleanReport) error {
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(tw, "KIND\tBYTES\tPATH")
 		for _, t := range r.Targets {
-			fmt.Fprintf(tw, "%s\t%s\t%s\n", t.Kind, formatHumanBytes(t.FreedBytes), t.Path)
+			kind := t.Kind
+			if !t.Deleted && !r.DryRun {
+				kind += " (not deleted)"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", kind, formatHumanBytes(t.FreedBytes), t.Path)
 		}
 		_ = tw.Flush()
 	}

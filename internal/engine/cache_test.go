@@ -34,6 +34,7 @@ func isolatedCaches(baseDir string) func() (config.ResolvedCacheConfig, error) {
 // isolateHostCaches keeps a test away from the caches of this computer.
 func isolateHostCaches(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	for _, name := range []string{"PNPM_HOME", "GOCACHE", "GOMODCACHE", "npm_config_cache",
 		"npm_config_store_dir", "XDG_CACHE_HOME", "XDG_DATA_HOME"} {
 		t.Setenv(name, "")

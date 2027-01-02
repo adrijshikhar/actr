@@ -89,3 +89,30 @@ func TestWorkflowCachesReadOnlyNewestJobFolder(t *testing.T) {
 		t.Fatalf("want a warning from the repository folder, got %+v", results)
 	}
 }
+
+func TestWorkflowCachesReadAFileWithAnExpressionMatrix(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	cfgDir := t.TempDir()
+	dir := filepath.Join(cfgDir, ".github", "workflows")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	workflow := `jobs:
+  fan:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps: []
+  build:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/setup-go@v5
+`
+	if err := os.WriteFile(filepath.Join(dir, "ci.yml"), []byte(workflow), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if results := diagnostics.CheckRegisteredWorkflowCaches(cfgDir); !warns(results) {
+		t.Fatalf("want a warning for the setup-go job, got %+v", results)
+	}
+}

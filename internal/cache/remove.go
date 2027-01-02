@@ -41,7 +41,8 @@ func logged(errs []error, err error) []error {
 func leftovers(cacheDir string) []setAside {
 	var out []setAside
 	for _, name := range storage.SetAsideLeftovers(globalDir(cacheDir)) {
-		kind, _, _ := strings.Cut(strings.TrimPrefix(name, "."), ".")
+		kind := strings.TrimPrefix(name, ".")
+		kind = kind[:strings.LastIndex(kind, ".delete-")]
 		if slices.Contains(config.CacheKinds, kind) {
 			out = append(out, setAside{kind: kind, name: name})
 		}

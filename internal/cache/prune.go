@@ -82,7 +82,7 @@ func Prune(ctx context.Context, opts PruneOptions) (*PruneReport, error) {
 
 // plan measures what is there and decides what goes. It changes nothing.
 func plan(cfgDir string, loaded config.ResolvedCacheConfig, opts PruneOptions) ([]storage.StaleWorkDir, []string, []error) {
-	caches, errs := measureCaches(cfgDir, loaded.Dir)
+	caches, errs := measureCaches(cfgDir, loaded.Dir, loaded.MaxAgeDays > 0)
 
 	var jobs []storage.StaleWorkDir
 	if loaded.MaxAgeDays > 0 || loaded.MinFreeGB > 0 {
@@ -115,7 +115,7 @@ func plan(cfgDir string, loaded config.ResolvedCacheConfig, opts PruneOptions) (
 	return jobs, kinds, errs
 }
 
-func measureCaches(cfgDir, cacheDir string) ([]measuredCache, []error) {
+func measureCaches(cfgDir, cacheDir string, byAge bool) ([]measuredCache, []error) {
 	var caches []measuredCache
 	var errs []error
 	for _, kind := range pruneOrder {
@@ -138,7 +138,11 @@ func measureCaches(cfgDir, cacheDir string) ([]measuredCache, []error) {
 			errs = logged(errs, fmt.Errorf("measure cache target %q: %w", path, err))
 			continue
 		}
-		caches = append(caches, measuredCache{kind: kind, bytes: size, newest: newestFileTime(path, info.ModTime())})
+		c := measuredCache{kind: kind, bytes: size}
+		if byAge {
+			c.newest = newestFileTime(path, info.ModTime())
+		}
+		caches = append(caches, c)
 	}
 	return caches, errs
 }

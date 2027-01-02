@@ -8,6 +8,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/engine"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,7 @@ func writeSizedFile(t *testing.T, path string, size int) {
 func isolateHostCaches(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	for _, name := range []string{"PNPM_HOME", "GOCACHE", "GOMODCACHE", "npm_config_cache",
 		"npm_config_store_dir", "XDG_CACHE_HOME", "XDG_DATA_HOME"} {
 		t.Setenv(name, "")
@@ -192,7 +194,10 @@ func TestStatus_HostHintsWhenOffAndStaleWorkDirs(t *testing.T) {
 	writeSizedFile(t, filepath.Join(workDir, "_temp", doneID, "tmp"), 512)
 	writeSizedFile(t, filepath.Join(workDir, engine.JobDirName("live", runID), "out"), 4096)
 	writeSizedFile(t, filepath.Join(workDir, "_temp", runID, "tmp"), 512)
-	writeSizedFile(t, filepath.Join(cfgDir, "daemon.log"), 1024)
+	t.Setenv("PREFIX", t.TempDir()) // on Termux the log path is below PREFIX
+	logPath := service.DaemonLogPath(cfgDir)
+	writeSizedFile(t, logPath, 4096)
+	writeSizedFile(t, logPath+".1", 4096)
 	writeSizedFile(t, filepath.Join(cfgDir, "history.db"), 2048)
 
 	hostGoBuild := filepath.Join(t.TempDir(), "go-build")
@@ -218,7 +223,7 @@ func TestStatus_HostHintsWhenOffAndStaleWorkDirs(t *testing.T) {
 	assert.False(t, rep.Isolate)
 	assert.Equal(t, 1, rep.StaleWorkDirs)
 	assert.Positive(t, rep.StaleWorkBytes)
-	assert.Positive(t, rep.DaemonLogBytes)
+	assert.GreaterOrEqual(t, rep.DaemonLogBytes, int64(8192), "the old log counts too")
 	assert.Positive(t, rep.HistoryDBBytes)
 	require.Len(t, rep.HostHints, 2)
 	assert.Positive(t, rep.HostHints[0].Bytes)

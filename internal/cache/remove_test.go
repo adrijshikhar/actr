@@ -146,9 +146,13 @@ func TestPruneAndClean_DeleteLeftoversOfAnEarlierPass(t *testing.T) {
 	leftover := filepath.Join(global, ".npm.delete-0123456789abcdef", "f")
 	writeSizedFile(t, leftover, 4096)
 
+	foreign := filepath.Join(global, ".npm.backup.delete-0123456789abcdef", "f")
+	writeSizedFile(t, foreign, 16)
+
 	rep, err := Prune(context.Background(), PruneOptions{ConfigDir: cfgDir})
 	require.NoError(t, err)
 	assert.NoFileExists(t, leftover)
+	assert.FileExists(t, foreign)
 	assert.Positive(t, rep.TotalFreedBytes)
 
 	writeSizedFile(t, leftover, 4096)

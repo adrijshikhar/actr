@@ -211,3 +211,32 @@ func TestCacheCommand_CleanPrintsReportAndError(t *testing.T) {
 	assert.Contains(t, stderr.String(), "symlink")
 	assert.NoDirExists(t, filepath.Join(global, "npm"))
 }
+
+func TestCacheCommand_CleanRefusesAnEmptyKind(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	cfgDir := t.TempDir()
+	npm := filepath.Join(cfgDir, "_cache", "global", "npm")
+	require.NoError(t, os.MkdirAll(npm, 0o755))
+
+	for _, kind := range []string{"", "  "} {
+		var stdout, stderr bytes.Buffer
+		code := dispatchWithContext(context.Background(), []string{"cache", "clean", "--config-dir", cfgDir, "--kind", kind}, &stdout, &stderr)
+		assert.NotEqual(t, 0, code)
+		assert.Contains(t, stderr.String(), "--kind")
+		assert.DirExists(t, npm)
+	}
+}
+
+func TestPrintCacheClean_SaysWhatWasNotDeleted(t *testing.T) {
+	report := &cache.CleanReport{Targets: []cache.CleanedTarget{{Kind: "npm"}, {Kind: "pnpm", Deleted: true}}}
+	var out bytes.Buffer
+	require.NoError(t, printCacheClean(&out, report))
+	assert.Contains(t, out.String(), "npm (not deleted)")
+	assert.NotContains(t, out.String(), "pnpm (not deleted)")
+
+	out.Reset()
+	report.DryRun = true
+	require.NoError(t, printCacheClean(&out, report))
+	assert.NotContains(t, out.String(), "not deleted")
+}

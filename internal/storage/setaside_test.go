@@ -37,6 +37,25 @@ func TestSetAside(t *testing.T) {
 	assert.Empty(t, SetAsideLeftovers(dir))
 }
 
+// A hard link shares its mode with the file outside, so a file keeps its mode.
+func TestSafeRemoveAllLeavesTheModeOfAHardLinkedFile(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	write(t, outside, "x")
+	require.NoError(t, os.Chmod(outside, 0o444))
+	ro := filepath.Join(dir, "go-mod")
+	require.NoError(t, os.Mkdir(ro, 0o755))
+	require.NoError(t, os.Link(outside, filepath.Join(ro, "f")))
+	require.NoError(t, os.Chmod(ro, 0o555))
+
+	_, err := SafeRemoveAll(dir, "go-mod")
+	require.NoError(t, err)
+	assert.False(t, exists(ro))
+	info, err := os.Stat(outside)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+}
+
 func TestSetAsideRefuses(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "dir")

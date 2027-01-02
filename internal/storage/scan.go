@@ -264,7 +264,7 @@ func (m *Manager) scan() []target {
 	for _, folder := range folders {
 		targets = append(targets, listFolder(folder)...)
 	}
-	for _, path := range []string{m.opts.LogPath, backupLog(m.opts.LogPath)} {
+	for _, path := range []string{m.opts.LogPath, BackupLog(m.opts.LogPath)} {
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 			targets = append(targets, target{item: web.StorageDaemonLog, rel: path})
 		}

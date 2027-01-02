@@ -197,3 +197,13 @@ func TestPrune_MinFreeGBStopsAfterStaleWork(t *testing.T) {
 	require.Len(t, rep.Targets, 1)
 	assert.Equal(t, "work", rep.Targets[0].Kind)
 }
+
+func TestMeasureCaches_LooksForTheNewestFileOnlyForAnAgeLimit(t *testing.T) {
+	cfgDir, _ := limitedSetup(t, "max_disk_mb: 1")
+	for _, byAge := range []bool{false, true} {
+		caches, errs := measureCaches(cfgDir, filepath.Join(cfgDir, "_cache"), byAge)
+		require.Empty(t, errs)
+		require.Len(t, caches, 4)
+		assert.Equal(t, byAge, !caches[0].newest.IsZero())
+	}
+}

@@ -20,6 +20,7 @@ import (
 func maintenanceSupervisor(t *testing.T, cfgDir, global string) *Supervisor {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	for _, name := range []string{"PNPM_HOME", "GOCACHE", "GOMODCACHE", "npm_config_cache",
 		"npm_config_store_dir", "XDG_CACHE_HOME", "XDG_DATA_HOME"} {
 		t.Setenv(name, "")
@@ -37,6 +38,15 @@ func writeMaintenanceConfig(t *testing.T, cfgDir, global string) {
 	content := "version: \"1\"\nglobal:\n  max_concurrent_jobs: 1\n" + global +
 		"repos:\n  aim:\n    url: https://github.com/example/aim\n"
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(content), 0o600))
+}
+
+// testDaemonLog is service.DaemonLogPath, which on Termux is the real log unless PREFIX is moved.
+func testDaemonLog(t *testing.T, cfgDir string) string {
+	t.Helper()
+	t.Setenv("PREFIX", t.TempDir())
+	logPath := service.DaemonLogPath(cfgDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o755))
+	return logPath
 }
 
 func countPrunes(s *Supervisor) *atomic.Int32 {
@@ -128,7 +138,7 @@ func TestSupervisor_PeriodicIdleMaintenanceAndSingleflight(t *testing.T) {
 
 func TestRunIdleMaintenance_RotatesDaemonLog(t *testing.T) {
 	cfgDir := t.TempDir()
-	logPath := service.DaemonLogPath(cfgDir)
+	logPath := testDaemonLog(t, cfgDir)
 	require.NoError(t, os.WriteFile(logPath, bytes.Repeat([]byte("L"), 2*1024*1024), 0o600))
 
 	s := maintenanceSupervisor(t, cfgDir, "  retention:\n    max_daemon_log_mb: 1\n")
@@ -198,7 +208,7 @@ func TestRunIdleMaintenance_HoldIsBusyWhenJobOrMaintenanceRuns(t *testing.T) {
 
 func TestRunIdleMaintenance_RotatesDaemonLogWhileJobRuns(t *testing.T) {
 	cfgDir := t.TempDir()
-	logPath := service.DaemonLogPath(cfgDir)
+	logPath := testDaemonLog(t, cfgDir)
 	require.NoError(t, os.WriteFile(logPath, bytes.Repeat([]byte("L"), 2*1024*1024), 0o600))
 	s := maintenanceSupervisor(t, cfgDir, "  retention:\n    max_daemon_log_mb: 1\n")
 

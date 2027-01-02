@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -191,13 +192,14 @@ func deleteTarget(root *os.Root, folder, rel string, sizes *sizer, result *web.S
 	result.FreedBytes += before
 }
 
-// makeWritable opens up read-only folders and files, which Go's module cache has. Links are not followed.
+// makeWritable opens up read-only folders, which Go's module cache has, and on Windows files too. Links are not followed.
 func makeWritable(root *os.Root, folder, rel string) {
 	err := filepath.WalkDir(filepath.Join(folder, rel), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil //nolint:nilerr // what stays unreadable makes the second delete fail, which is counted
 		}
-		if entry.Type()&fs.ModeSymlink != 0 {
+		// A file can be a hard link to one outside; only Windows needs it writable to delete it.
+		if entry.Type()&fs.ModeSymlink != 0 || (!entry.IsDir() && runtime.GOOS != "windows") {
 			return nil
 		}
 		below, err := filepath.Rel(folder, path)
@@ -291,7 +293,7 @@ func SafeRemoveAll(rootDir, rel string) (int64, error) {
 // emptyLog truncates the daemon log, which the service holds open, and deletes the old one.
 func (m *Manager) emptyLog(result *web.StorageCleanUp) {
 	dropLog(m.opts.LogPath, func(path string) error { return os.Truncate(path, 0) }, result)
-	dropLog(backupLog(m.opts.LogPath), os.Remove, result)
+	dropLog(BackupLog(m.opts.LogPath), os.Remove, result)
 }
 
 // dropLog frees one log file and touches nothing but a regular file.
