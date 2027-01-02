@@ -68,6 +68,7 @@
 
 :root.dark,
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --ds-amber-100: #291800;
   --ds-amber-200: #331b00;
   --ds-amber-300: #4d2a00;

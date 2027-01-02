@@ -239,13 +239,14 @@ export function KeyQuestionDialog({ question, onClose, onChanged }: { question: 
 }
 
 // The first control, so the dialog puts the focus on Copy by itself.
-function ShownKeyBody({ value, saveError }: { value: string; saveError?: string }) {
+function ShownKeyBody({ value, saveError, isPhone }: { value: string; saveError?: string; isPhone: boolean }) {
   const [copied, setCopied] = React.useState<boolean | null>(null);
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-3 rounded-md border bg-background-100 py-[11px] pl-[15px] pr-[11px]">
+      {/* On the phone Copy stands under the key, so that the key gets the whole width. */}
+      <div className={cn('flex gap-3 rounded-md border bg-background-100 py-[11px] pl-[15px]', isPhone ? 'flex-col pr-[15px]' : 'items-center pr-[11px]')}>
         <code className="copy-13-mono min-w-0 flex-1 select-all break-all text-gray-1000">{value}</code>
-        <Button variant="secondary" size="small" className="shrink-0" onClick={() => void copyText(value).then(setCopied)}>
+        <Button variant="secondary" size={isPhone ? 'large' : 'small'} className={isPhone ? 'w-full' : 'shrink-0'} onClick={() => void copyText(value).then(setCopied)}>
           {copied ? <Check size={16} strokeWidth={1.5} aria-hidden="true" /> : <Copy className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />}
           Copy
         </Button>
@@ -280,7 +281,7 @@ export function ShownKeyDialog() {
       title={<span className="whitespace-normal">Key for <NameInTitle sheet={isPhone}>{shownKey.name}</NameInTitle></span>}
       footer={<Button size={isPhone ? 'large' : 'medium'} disabled={shownKey.saving} onClick={done}>Done</Button>}
     >
-      <ShownKeyBody value={shownKey.key} saveError={shownKey.saveError} />
+      <ShownKeyBody value={shownKey.key} saveError={shownKey.saveError} isPhone={isPhone} />
     </ResponsiveDialog>
   );
 }

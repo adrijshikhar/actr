@@ -259,6 +259,16 @@ describe('Settings > Servers', () => {
     expect(screen.getByRole('heading', { name: 'Daemon' }).parentElement).toHaveTextContent(/^Daemon$/);
   });
 
+  it('scrolls the chosen tab clear of the fade', async () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const tab = this.getAttribute('aria-selected') === 'true';
+      return { left: tab ? 400 : 0, right: tab ? 480 : 390 } as DOMRect;
+    });
+    open('keys', true);
+    const list = await screen.findByRole('tablist', { name: 'Settings sections' });
+    await waitFor(() => expect(list.scrollLeft).toBe(480 - (390 - 24)));
+  });
+
   it('shows the fade only while tabs continue to the right', async () => {
     open('general', true);
     const list = await screen.findByRole('tablist', { name: 'Settings sections' });

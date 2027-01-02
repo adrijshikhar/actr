@@ -153,6 +153,17 @@ function PhoneTabs({ b }: { b: Bindings }) {
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   });
+  // Sideways only, and clear of the fade. It jumps, so reduced motion needs no case of its own.
+  React.useEffect(() => {
+    const el = list.current;
+    const tab = el?.querySelector('[role="tab"][aria-selected="true"]');
+    if (!el || !tab) return;
+    const strip = el.getBoundingClientRect();
+    const chosen = tab.getBoundingClientRect();
+    const past = chosen.right - (strip.right - 24);
+    if (past > 0) el.scrollLeft += past;
+    else el.scrollLeft += Math.min(0, chosen.left - (strip.left + 16));
+  }, [b.activeSection]);
   return (
     <div className="relative shrink-0">
       <TabsList ref={list} onScroll={measure} aria-label="Settings sections" className="gap-4 overflow-x-auto [scrollbar-width:none]">
@@ -173,7 +184,7 @@ function PhoneLayout({ b }: { b: Bindings }) {
       <PhoneTabs b={b} />
       {PHONE_SECTIONS.map(({ id }) => (
         <TabsContent key={id} value={id} className={cn(PANE, 'px-4 pt-2 pb-[calc(24px+env(safe-area-inset-bottom))]')}>
-          {b.serverName && PER_SERVER.includes(id) && <p className="label-14 -mt-2 py-3 text-gray-900">{b.serverName}</p>}
+          {b.serverName && PER_SERVER.includes(id) && <p className="label-14 -mb-6 -mt-2 shrink-0 py-3 text-gray-900">{b.serverName}</p>}
           <SettingsPane b={b} section={id} />
         </TabsContent>
       ))}

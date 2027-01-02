@@ -193,10 +193,13 @@ export function SettingsKeysSection({ isPhone }: { isPhone: boolean }) {
         />
       ) : (
         <>
-          <div className="flex min-h-8 items-center justify-between gap-4">
-            <h4 className={cn('heading-14 text-gray-1000', isPhone && 'sr-only')}>{count}</h4>
-            {!isPhone && newKey}
-          </div>
+          {/* The phone shows no count, so it takes no row either. */}
+          {isPhone ? <h4 className="sr-only">{count}</h4> : (
+            <div className="flex min-h-8 items-center justify-between gap-4">
+              <h4 className="heading-14 text-gray-1000">{count}</h4>
+              {newKey}
+            </div>
+          )}
           <ul aria-label="Access keys">
             {keys.map((item) => isPhone
               ? <PhoneRow key={item.name} item={item} onOpen={() => setOpened(item)} />
