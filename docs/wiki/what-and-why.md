@@ -33,7 +33,7 @@ Folders are under the repository root.
 
 | Part | Folder | What it does | How it talks to others |
 |---|---|---|---|
-| CLI | `cmd/actr` | Commands: `register`, `run`, `service`, `runner`, `web`, `monitor`, `secrets`, `doctor`, `completion`. | Writes the config folder. Installs the OS service. Attaches to `daemon.sock`. |
+| CLI | `cmd/actr` | Commands: `register`, `run`, `service`, `runner`, `web`, `keys`, `monitor`, `secrets`, `doctor`, `completion`. | Writes the config folder. Installs the OS service. Attaches to `daemon.sock`. |
 | Daemon | `cmd/actr/run.go` (`actr run`) | Takes `daemon.lock`, reads the config, starts history and monitor, opens the broker session, polls. Runs in the foreground. The OS service runs it. | Calls GitHub over HTTPS. Serves `daemon.sock`. Writes `history.db`. |
 | Supervisor and workers | `internal/supervisor` | Multi-repo mode. One `RepoWorker` per repository. `ResourceManager` caps jobs across all repositories. Reloads on SIGHUP or `POST /reload`. | Each worker has its own broker session and run-service client. |
 | Broker client | `internal/protocol/broker.go`, `token.go` | Session, polling, acknowledging, OAuth assertion, decrypting messages. | HTTPS to the broker URL in `.runner`. The OAuth URL is in `.credentials`. |
@@ -45,7 +45,7 @@ Folders are under the repository root.
 | Secret vault | `internal/vault` | Providers: macOS Keychain (through `/usr/bin/security`), an encrypted file, HashiCorp Vault KV v2, AWS Secrets Manager. Several providers can be chained. | The local keychain or file. HashiCorp and AWS endpoints from `config.yaml`. |
 | Run history | `internal/history` | SQLite store with tables `runs`, `steps`, `step_logs`, `telemetry_samples`. Crash recovery and pruning. | Written by the daemon through the monitor's persist queue, and by crash recovery at start. Read by monitor and web. |
 | Monitor | `internal/monitor`, `internal/tui`, `cmd/actr/monitor.go` | Daemon side: in-memory state and the socket server. Terminal UI: the client. | Unix socket `daemon.sock`. Reads `history.db` when the daemon is down. |
-| Web dashboard | `internal/web`, `cmd/actr/web.go` | HTTP API and embedded UI. Token or cookie login. | Browser over HTTP. Reads `daemon.sock` and `history.db`. Default `127.0.0.1:18490`. |
+| Web dashboard | `internal/web`, `internal/webauth`, `cmd/actr/web.go` | HTTP API and embedded UI. Login with [access keys](headless.md#keys-and-roles). | Browser over HTTP. Reads `daemon.sock` and `history.db`. Default `127.0.0.1:18490`. |
 | Platform layer | `internal/platform`, `internal/service`, `internal/power` | Differences between OSes: environment for child processes, Termux exec wrapping, launchd, systemd and runit units, a sleep lock during jobs. | `launchctl`, `systemctl`, `sv`, `/usr/bin/caffeinate`. |
 | Telemetry | `internal/telemetry`, `internal/monitor/telemetry.go`, `internal/monitor/host_vitals.go` | Exports traces and metrics over OTLP (`--otel-endpoint`). Samples step and host CPU and memory. | OTLP collector over HTTP or gRPC. |
 | Config | `internal/config` | Reads and writes `.runner`, `.credentials`, `config.yaml` and the multi-repo file. | Files only. |
@@ -68,7 +68,9 @@ The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, 
 | `.credentials` | `register` | OAuth client id, auth URL and ID token. Mode `0600`. |
 | `.credentials_rsaparams` | `register` | RSA key parameters. Signs the OAuth assertion. |
 | `.session` | broker client | Id of the current broker session. Lets a stale session be deleted after HTTP 409. |
-| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `vault`, `global.web`. Multi-repo: a file with `version: "1"` and a non-empty `repos:` map. |
+| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `vault`, `global.web` (only while there is no `web.yaml`). Multi-repo: a file with `version: "1"` and a non-empty `repos:` map. |
+| `web.yaml` | `actr web install`, `actr service install --headless`, or you | [Web settings](headless.md#webyaml). |
+| `auth.json`, `auth.lock` | `actr keys`, web dashboard | Fingerprints of access keys and logins, and the lock for changes. |
 | `repos/<alias>/` | `register --repo-alias` or multi-repo setup | Runner files for one repository. |
 | `daemon.lock` | `actr run` | Held while the daemon runs. A second daemon in the same folder refuses to start. |
 | `daemon.sock` | daemon | Socket for monitor and web. Removed when the monitor server stops. |

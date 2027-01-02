@@ -30,20 +30,3 @@ func TestStartPprofServer_ServesAndStops(t *testing.T) {
 	}
 	assert.Error(t, err)
 }
-
-func TestResolveWebAuthToken(t *testing.T) {
-	tok, gen, err := resolveWebAuthToken("127.0.0.1", "")
-	require.NoError(t, err)
-	assert.False(t, gen)
-	assert.Empty(t, tok)
-
-	tok, gen, err = resolveWebAuthToken("0.0.0.0", "")
-	require.NoError(t, err)
-	assert.True(t, gen)
-	assert.Len(t, tok, 64)
-
-	tok, gen, err = resolveWebAuthToken("0.0.0.0", "custom-token")
-	require.NoError(t, err)
-	assert.False(t, gen)
-	assert.Equal(t, "custom-token", tok)
-}

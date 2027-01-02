@@ -53,7 +53,7 @@ func TestDaemonLogAuthAndOrigin(t *testing.T) {
 		server.ServeHTTP(response, req)
 		assert.Equal(t, http.StatusUnauthorized, response.Code)
 
-		req.AddCookie(&http.Cookie{Name: authCookieName, Value: "test-access-token"})
+		req.Header.Set("Authorization", "Bearer test-access-token")
 		req.Header.Set("Origin", "http://foreign.example")
 		response = httptest.NewRecorder()
 		server.ServeHTTP(response, req)

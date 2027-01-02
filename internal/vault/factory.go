@@ -10,6 +10,7 @@ import (
 	"runtime"
 
 	"github.com/adrijshikhar/actr/internal/config"
+	"github.com/adrijshikhar/actr/internal/filelock"
 	"github.com/adrijshikhar/actr/internal/logger"
 )
 
@@ -125,11 +126,11 @@ func withMigrateLock(defaultDir string, fn func() error) error {
 	defer func() {
 		_ = lockFileHandle.Close()
 	}()
-	if err := lockFile(lockFileHandle); err != nil {
+	if err := filelock.Lock(lockFileHandle); err != nil {
 		return fmt.Errorf("acquire vault migration lock: %w", err)
 	}
 	defer func() {
-		_ = unlockFile(lockFileHandle)
+		_ = filelock.Unlock(lockFileHandle)
 	}()
 	return fn()
 }

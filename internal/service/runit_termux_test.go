@@ -33,15 +33,7 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 	binPath := "/data/data/com.termux/files/home/my 'bin'/actr"
 	workDir := "/data/data/com.termux/files/home/my 'work' dir/.actr"
 
-	script, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{
-		Host:         "0.0.0.0",
-		Port:         19090,
-		SecureCookie: true,
-		NoOpen:       true,
-	})
-	if err != nil {
-		t.Fatalf("GenerateTermuxWebRunScript failed: %v", err)
-	}
+	script := GenerateTermuxWebRunScript(binPath, workDir, true)
 
 	if !strings.HasPrefix(script, "#!/bin/sh\n") {
 		t.Fatalf("expected #!/bin/sh header, got: %q", script)
@@ -50,12 +42,8 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 		`'/data/data/com.termux/files/home/my '\''bin'\''/actr'`,
 		`'web'`,
 		`'--foreground'`,
-		`'--host'`,
-		`'0.0.0.0'`,
-		`'--port'`,
-		`'19090'`,
+		`'--managed'`,
 		`'--no-open=true'`,
-		`'--secure-cookie=true'`,
 		`'--config-dir'`,
 		`'/data/data/com.termux/files/home/my '\''work'\'' dir/.actr'`,
 	} {
@@ -63,73 +51,16 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 			t.Errorf("expected %s in web run script, got:\n%s", want, script)
 		}
 	}
-	for _, forbidden := range []string{"auth_token", "auth-token", "ACTR_WEB_TOKEN"} {
+	for _, forbidden := range []string{"--host", "--port", "auth_token", "auth-token", "ACTR_WEB_TOKEN"} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("web run script must never contain %q, got:\n%s", forbidden, script)
 		}
 	}
 
-	if _, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{Port: -1}); err == nil {
-		t.Fatal("expected error for invalid port in GenerateTermuxWebRunScript")
+	falseScript := GenerateTermuxWebRunScript(binPath, workDir, false)
+	if !strings.Contains(falseScript, `'--no-open=false'`) {
+		t.Errorf("expected '--no-open=false' in web run script, got:\n%s", falseScript)
 	}
-
-	falseScript, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{
-		Host:         "127.0.0.1",
-		Port:         18490,
-		SecureCookie: false,
-		NoOpen:       false,
-	})
-	if err != nil {
-		t.Fatalf("GenerateTermuxWebRunScript(false) failed: %v", err)
-	}
-	for _, want := range []string{`'--no-open=false'`, `'--secure-cookie=false'`} {
-		if !strings.Contains(falseScript, want) {
-			t.Errorf("expected %s in web run script, got:\n%s", want, falseScript)
-		}
-	}
-}
-
-func TestWebOptionsNormalize(t *testing.T) {
-	t.Run("defaults", func(t *testing.T) {
-		norm, err := (WebOptions{}).Normalize()
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if norm.Host != DefaultWebHost {
-			t.Fatalf("expected default host %q, got %q", DefaultWebHost, norm.Host)
-		}
-		if norm.Port != DefaultWebPort {
-			t.Fatalf("expected default port %d, got %d", DefaultWebPort, norm.Port)
-		}
-	})
-
-	t.Run("valid host trimming and boundary ports", func(t *testing.T) {
-		for _, port := range []int{1, 65535} {
-			norm, err := (WebOptions{Host: " 0.0.0.0 ", Port: port}).Normalize()
-			if err != nil {
-				t.Fatalf("unexpected error for port %d: %v", port, err)
-			}
-			if norm.Host != "0.0.0.0" || norm.Port != port {
-				t.Fatalf("unexpected normalized options: %+v", norm)
-			}
-		}
-	})
-
-	t.Run("invalid ports rejected", func(t *testing.T) {
-		for _, port := range []int{-1, 70000} {
-			if _, err := (WebOptions{Port: port}).Normalize(); err == nil {
-				t.Fatalf("expected error for port %d, got nil", port)
-			}
-		}
-	})
-
-	t.Run("invalid hosts rejected", func(t *testing.T) {
-		for _, host := range []string{"bad host", "host\nbad", "host\rbad", "host\tbad", "host\x00"} {
-			if _, err := (WebOptions{Host: host}).Normalize(); err == nil {
-				t.Fatalf("expected error for host %q, got nil", host)
-			}
-		}
-	})
 }
 
 func TestResolveTermuxSVBase(t *testing.T) {
@@ -201,14 +132,7 @@ func TestRunitHelperProcess(t *testing.T) {
 }
 
 func TestTermuxServiceLifecycle(t *testing.T) {
-	webScript, err := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg", WebOptions{
-		Host:   "0.0.0.0",
-		Port:   18490,
-		NoOpen: true,
-	})
-	if err != nil {
-		t.Fatalf("GenerateTermuxWebRunScript: %v", err)
-	}
+	webScript := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg", true)
 
 	cases := []struct {
 		svcName string
@@ -608,5 +532,22 @@ func TestTermuxStop_GracefulWaitAndPolling(t *testing.T) {
 	}
 	if statusCalls < 3 {
 		t.Fatalf("expected at least 3 status polls, got %d", statusCalls)
+	}
+}
+
+func TestTermuxStartWaitsForRunit(t *testing.T) {
+	calls := 0
+	execFn := func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		calls++
+		if calls < 3 {
+			return exec.CommandContext(ctx, "sh", "-c", "echo 'warning: actr-web: unable to open supervise/ok: file does not exist'; exit 1")
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+	if err := termuxStartService(t.TempDir(), execFn, TermuxWebServiceName); err != nil {
+		t.Fatalf("expected start to wait for runit, got: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("expected 3 tries, got %d", calls)
 	}
 }

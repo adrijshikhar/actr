@@ -22,7 +22,10 @@ const (
 	TermuxWebServiceName = "actr-web"
 )
 
-var termuxSVTimeout = 10 * time.Second
+var (
+	termuxSVTimeout  = 10 * time.Second
+	termuxStartRetry = 500 * time.Millisecond
+)
 
 type termuxExecFunc func(ctx context.Context, name string, args ...string) *exec.Cmd
 
@@ -54,18 +57,14 @@ exec %s run --config-dir %s 2>&1
 }
 
 // GenerateTermuxWebRunScript returns the runit run script for actr-web on Termux.
-func GenerateTermuxWebRunScript(binPath, workDir string, opts WebOptions) (string, error) {
-	norm, err := opts.Normalize()
-	if err != nil {
-		return "", err
-	}
-	args := webCLIArgs(workDir, norm)
+func GenerateTermuxWebRunScript(binPath, workDir string, noOpen bool) string {
+	args := WebCLIArgs(workDir, noOpen)
 	quoted := make([]string, 0, len(args)+1)
 	quoted = append(quoted, shellSingleQuote(binPath))
 	for _, arg := range args {
 		quoted = append(quoted, shellSingleQuote(arg))
 	}
-	return fmt.Sprintf("#!/bin/sh\nexec %s 2>&1\n", strings.Join(quoted, " ")), nil
+	return fmt.Sprintf("#!/bin/sh\nexec %s 2>&1\n", strings.Join(quoted, " "))
 }
 
 // GenerateTermuxLogRunScript returns the runit log/run script using svlogd.
@@ -178,6 +177,14 @@ func termuxStartService(svBase string, execFn termuxExecFunc, svcName string) er
 	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
 	defer cancel()
 	out, err := termuxSVCommand(ctx, svBase, execFn, "up", svcName)
+	// runsvdir needs some seconds to see a new service folder.
+	for ctx.Err() == nil && isRunitMissingSupervise(err, out) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(termuxStartRetry):
+			out, err = termuxSVCommand(ctx, svBase, execFn, "up", svcName)
+		}
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("sv up %s failed: %w", svcName, ctxErr)
 	}

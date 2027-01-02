@@ -28,7 +28,7 @@ func Uninstall() error {
 }
 
 // InstallWeb returns an error on unsupported platforms.
-func InstallWeb(binPath, configDir string, opts WebOptions) error {
+func InstallWeb(binPath, configDir string, noOpen bool) error {
 	return ErrUnsupportedOS
 }
 

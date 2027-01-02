@@ -53,6 +53,7 @@ func newRootCmd(out, errOut io.Writer) *cobra.Command {
 	cmd.AddCommand(newSecretsCommand())
 	cmd.AddCommand(newCompletionCmd(cmd))
 	cmd.AddCommand(newWebCmd())
+	cmd.AddCommand(newKeysCmd())
 
 	return cmd
 }

@@ -74,12 +74,12 @@ func TestUpdateHandlers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeUpdates{err: tt.err}
 			srv := NewServer(ServerConfig{Updates: fake})
-			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+			req := httptest.NewRequest(tt.method, "http://localhost"+tt.path, strings.NewReader(tt.body))
 			if tt.origin != "" {
 				req.Header.Set("Origin", tt.origin)
 			}
 			rec := httptest.NewRecorder()
-			srv.mux.ServeHTTP(rec, req)
+			srv.ServeHTTP(rec, req)
 			assert.Equal(t, tt.want, rec.Code, rec.Body.String())
 			assert.Equal(t, tt.calls, fake.calls)
 			assert.NotContains(t, rec.Body.String(), "/secret")
