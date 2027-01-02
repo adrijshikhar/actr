@@ -445,15 +445,16 @@ All are the Dashboard. Sizes are those of the normal screen.
 | `Loading` | before the first response | Skeletons in brand version, cards, counts, run rows (13 at 1440×900) and status bar. Nav marks hidden. Reload disabled |
 | `Daemon offline` | `daemon_connected` is false | Red tinted banner with Primary `Start daemon`. Slots `--`, ring `--`, foot `No jobs run`. Daemon `Stopped`, red dot `Not running`, `Manage` [arrow]. `Active jobs` `--`. CPU, memory, other counts and past runs stay; runs that were cut off show `Interrupted`. With the banner, 10 run rows fit at 1440×900. No History dot |
 | `Update waiting` | an update is waiting | Blue banner (not tinted) with Secondary `Cancel update` |
-| `Not signed in (401)` | API returns 401 | Red tinted banner. Every figure `--`, runs card body `--`. No version, no nav marks. Status bar `Not authorized` |
+| `Not logged in` | API returns 401 | The login page in place of the whole dashboard, see "Login" |
 
 Banner texts (Note, first line weight 500):
 
-- `Daemon is stopped` / `Jobs will not run. Start it here, or run actr service start`
+- `Daemon is stopped` / `Jobs will not run. Start it here, or run actr runner start`
 - `Update to v0.4.2 is waiting` / `It starts when 3 running jobs finish. New jobs wait.`
-- `Access token needed` / `Open the dashboard once as <address in the browser>/?token=YOUR_TOKEN` / `Your token is auth_token in the config file or ACTR_WEB_TOKEN. If you set neither, run actr web stop and then actr web start on that computer. It prints a new one.`
 
-Commands and addresses are mono, `gray-1000`, and the text wraps. Take the address from the browser location, never a fixed 127.0.0.1. A token set as global.web.auth_token in config.yaml is not printed again. There is no token form: the only way in from the browser is `?token=`.
+Commands and addresses are mono, `gray-1000`, and the text wraps. Take the address from the browser location, never a fixed 127.0.0.1.
+
+**Login** (only when others can reach the dashboard): page `background-200`, everything centred, gap 24. Logo tile 32 and `actr` in `heading-16`. Card 360 wide, padding 16, groups 16 apart: `Log in to actr` (`heading-16`) with the address of the browser under it (`label-13-mono`, `gray-900`); field `Access key` with an eye toggle; help `Lost it? Run actr keys list, then actr keys rotate <name> on that computer.`; Primary `Log in`, full width, `Logging in…` while it waits. Errors under the field, in red: `This key does not work here.`, `No answer. Is the server switched on?` Without HTTPS, and while `allow_http` is off, an amber note above the field: `This connection is not encrypted` / `Others in this network can read your access key. Use an HTTPS address, or set allow_http in web.yaml if you trust the network.`
 
 ### 7  Settings: Settings dialog
 
@@ -465,7 +466,7 @@ Theme, log times and alerts apply at once, with no Save button. Only the storage
 
 | Section | Content |
 | --- | --- |
-| General | `Theme` / `System follows this device.` (switch `Light`, `Dark`, `System`). `Log times` / `Runners write log times in UTC.` (switch `Local`, `UTC`; `UTC` is the default). `Alert me when a run fails` / `Shows a browser notification when this page is in the background.` (toggle, off by default). Ask for permission only when it is turned on. If the browser blocks it: the toggle stays off, text `Blocked in the browser settings.` in `amber-900` |
+| General | `Theme` / `System follows this device.` (switch `Light`, `Dark`, `System`). `Log times` / `Runners write log times in UTC.` (switch `Local`, `UTC`; `UTC` is the default). `Alert me when a run fails` / `Shows a browser notification when this page is in the background.` (toggle, off by default). Ask for permission only when it is turned on. If the browser blocks it: the toggle stays off, text `Blocked in the browser settings.` in `amber-900`. When a login is needed: `This browser` / `Logged in for up to 30 days.`, Secondary `Log out` |
 | Daemon | Status row: dot, `Running` / `3 jobs running on 2 of 4 runners`; Secondary `Restart` (`rotate-cw`), `Stop daemon` (`power`). Then `Daemon log` / `What the daemon writes, without the output of jobs.`, link `View log` [arrow] (opens the Daemon log view). Group `Connected to`: `GitHub` / `4 repositories`, `Runners` [arrow]; `This dashboard`, command box `http://127.0.0.1:18490`; `Daemon socket`, `~/.actr/daemon.sock` (boxes 260×32). Group `Version`: `actr v0.4.1` / `v0.4.2 is available.`, `Updates` [arrow] |
 | Daemon stopped | Red dot, `Stopped` / `Jobs will not run.`, Primary `Start daemon` (`power`). `GitHub` / `Not connected`, no link. The `Daemon log` row stays |
 | Daemon stopping | `amber-700` dot, `Stopping` / `This can take up to 30 seconds.`, both buttons disabled |
@@ -473,13 +474,13 @@ Theme, log times and alerts apply at once, with no Save button. Only the storage
 | Updates | `actr v0.4.2 is available` / `This computer runs v0.4.1. Updating restarts the daemon.`, link `What's new` (external). `3 jobs are running` / `Update now interrupts them.`, Secondary `Update now`, Primary `Update when jobs finish`. Under the group, right: `Update when jobs finish: new jobs wait until then.` Waiting: `Update to v0.4.2 is waiting` / `Starts when 3 running jobs finish. New jobs wait.`, `Cancel update`. Group `Automatic updates`: `Install updates` / `Looks for a new version once a day.`, select 200: `Ask me first` (default), `When no jobs run`, `Every night at 03:00` |
 | Storage | Group `Clean up files`, `4.1 GB in use` at the right. Rows with checkbox and size: `Job folders` / `Code and build files of finished jobs.` (on, 2.2 GB); `Downloaded actions` (310 MB) and `Tools` (1.5 GB) / `Not while jobs run.` (disabled, off); `Daemon log` / `Shows why the daemon failed. Deleted for good.` (off, 117 MB). When no job runs, the two rows are enabled with the captions `Downloaded again when a job needs them.` and `Node, Go and others. The next job has to download them.` Last row: `Running jobs keep their files.`, Secondary `Clean up 2.2 GB` (`trash-2`; sum of the checked rows). Group `Keep at most`, at the right `Above a limit, the oldest runs are deleted.`: three fields `Runs` (unit `runs`), `Logs` (`MB`), `Metrics` (`days`). Then the warning `Saving deletes the 39 oldest runs with their logs.` (`amber-900`) and Primary `Save changes`. Running runs are never deleted and do not count. Ask the server for the number; do not calculate it in the browser. Build caches, between the two groups: `Separate build caches for jobs` / `Jobs use your own Go, npm and pnpm caches. When on, the first job takes longer.` (toggle); when on `New jobs use their own Go, npm and pnpm caches, not yours.` The toggle applies at once. When on, `Keep at most` has a fourth field `Build caches` (`GB`, empty shows `No limit`; below 1024 px two fields in a row), its text is `Above a limit, old runs or whole caches are deleted.`, and the warning is `Saving deletes some or all build caches when no job runs.` `Clean up files` has the row `Build caches` / `Downloads and build results of Go, npm and pnpm. The next job takes longer.` (off; `Not while jobs run.` and disabled while a job runs) as soon as there are any |
 | Shortcuts | `Everywhere`: `Open Help` `?`; `Close a dialog, the search or full screen` `Esc`. `Run logs`: `Search` `⌘` `F`; `Next match` `Enter`; `Previous match` `Shift` `Enter`; `Full screen` `Z`. Note: `On Windows and Linux, use Ctrl for the first key.` |
-| Help | `Get started`, numbered rows: `Connect a repository` / `Run this in its folder. For a second repository, see Documentation.` `actr register`; `Install the background service` `actr service install`; `Start the daemon` `actr service start`; `Send jobs to this computer` / `Add this to the workflow file.` `runs-on: self-hosted`. `Something is wrong?`: `A job stays queued` / `All slots are in use, no runner has its labels, or the daemon is stopped.`, `Runners` [arrow]; `Check this computer` / `Looks for Git and Node.js.` `actr doctor`; rows `Documentation`, `Report a problem` (external) |
+| Help | `Get started`, numbered rows: `Connect a repository` / `Run this in its folder. For a second repository, see Documentation.` `actr register`; `Install the background service` `actr runner install`; `Start the daemon` `actr runner start`; `Send jobs to this computer` / `Add this to the workflow file.` `runs-on: self-hosted`. `Something is wrong?`: `A job stays queued` / `All slots are in use, no runner has its labels, or the daemon is stopped.`, `Runners` [arrow]; `Check this computer` / `Looks for Git and Node.js.` `actr doctor`; rows `Documentation`, `Report a problem` (external) |
 
 States described only (not drawn):
 
 | State | Show |
 | --- | --- |
-| Service `not installed` | In place of `Start daemon`: `actr service install` with copy |
+| Service `not installed` | In place of `Start daemon`: `actr runner install` with copy |
 | Up to date | `actr v0.4.1 is up to date`, button `Check now`. No blue dot |
 | Updating | Progress; update buttons disabled |
 | Update failed | Say that it failed and that the old version keeps running. Button `Try again` |
@@ -601,7 +602,7 @@ Settings on the phone is not drawn: full screen, the same content, sections as t
   - Last line `Refreshed 19:30:00`. The counts stay at any height.
 - `Phone, daemon stopped`: tinted note `Daemon is stopped` / `Jobs will not run until you start it.`, full-width large Primary `Start daemon` (`play`). Slots card `Not running`, `on 4 runners`, ring `--`. `Active jobs` `--`. Daemon row `Stopped`, red dot. No History dot.
 - `Phone, loading`: skeletons of the same blocks, in the size of the real content.
-- `Phone, not signed in`: only the tinted note `Access token needed` with the texts of "6  States" (sample address `http://192.168.1.20:18490/?token=YOUR_TOKEN`).
+- `Phone, not logged in`: the login page, see "Login" in "6  States". Field and button are large.
 - `Phone, first start`: card with `terminal`, `Connect a repository`, `Run this on the computer, in the folder of the repository:`, command `actr register` full width.
 
 ### Phone: run

@@ -190,15 +190,9 @@ func LoadCredentials(dir string) (*Credentials, error) {
 }
 
 // DefaultConfigDir returns the default directory for runner configuration and credentials.
-// Precedence: ACTR_CONFIG_DIR > ACT_RUNNER_CONFIG_DIR > ~/.actr > current working directory.
+// Precedence: ACTR_CONFIG_DIR > ~/.actr; the current folder only if there is no home folder.
 func DefaultConfigDir() string {
 	if env := os.Getenv("ACTR_CONFIG_DIR"); env != "" {
-		if abs, err := filepath.Abs(env); err == nil {
-			return abs
-		}
-		return env
-	}
-	if env := os.Getenv("ACT_RUNNER_CONFIG_DIR"); env != "" {
 		if abs, err := filepath.Abs(env); err == nil {
 			return abs
 		}

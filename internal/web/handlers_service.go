@@ -75,9 +75,6 @@ func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
 // handleServiceStart starts the actr background daemon service and queries its actual post-start state.
 // Uses DaemonController if configured, otherwise falls back to s.serviceStartFn (defaulting to service.Start()).
 func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
-	if !s.requireLocalOrigin(w, r) {
-		return
-	}
 	serviceMu.Lock()
 	defer serviceMu.Unlock()
 
@@ -105,9 +102,6 @@ func (s *Server) handleServiceStart(w http.ResponseWriter, r *http.Request) {
 // handleServiceStop stops the actr background daemon service and queries its actual post-stop state.
 // Uses DaemonController if configured, otherwise falls back to s.serviceStopFn (defaulting to service.Stop()).
 func (s *Server) handleServiceStop(w http.ResponseWriter, r *http.Request) {
-	if !s.requireLocalOrigin(w, r) {
-		return
-	}
 	serviceMu.Lock()
 	defer serviceMu.Unlock()
 

@@ -66,7 +66,7 @@ func Uninstall() error {
 }
 
 // InstallWeb creates the Termux runit service directory for actr-web.
-func InstallWeb(binPath, configDir string, opts WebOptions) error {
+func InstallWeb(binPath, configDir string) error {
 	resolvedBin, err := resolveBinPath(binPath)
 	if err != nil {
 		return err
@@ -76,10 +76,7 @@ func InstallWeb(binPath, configDir string, opts WebOptions) error {
 		return err
 	}
 	workDir := resolveWorkDir(configDir)
-	script, err := GenerateTermuxWebRunScript(resolvedBin, workDir, opts)
-	if err != nil {
-		return err
-	}
+	script := GenerateTermuxWebRunScript(resolvedBin, workDir)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("create web working directory: %w", err)
 	}

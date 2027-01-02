@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
-import type { RunnerInfo, RunRecord, ServiceStatusResponse, StatusResponse } from '@/lib/api';
+import { UnencryptedNote } from '@/components/shell/UnencryptedNote';
+import { fetchName, type RunnerInfo, type RunRecord, type ServiceStatusResponse, type StatusResponse } from '@/lib/api';
 import { useAppContext, type SettingsSection } from '@/context/AppContext';
 import { FadeIn } from '@/components/ui/motion';
 import { DashboardCountTiles } from './dashboard/DashboardCountTiles';
@@ -129,11 +130,26 @@ function UpdateWaitingNote() {
   );
 }
 
+function useUnencrypted(enabled: boolean): boolean {
+  const [unencrypted, setUnencrypted] = React.useState(false);
+  React.useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    fetchName(controller.signal).then(
+      (info) => setUnencrypted(info.unencrypted === true),
+      () => {} // No answer, no note.
+    );
+    return () => controller.abort();
+  }, [enabled]);
+  return unencrypted;
+}
+
 export function DashboardView(props: DashboardViewProps) {
   const ctx = useOptionalAppContext();
   const { runs, runsUnknown, isLoading, isUnauthorized, derived, counts, shared, failedRuns, reloadRuns } =
     useDashboardModel(props, ctx);
   const nav = useDashboardNavigation(props, ctx);
+  const unencrypted = useUnencrypted(!isUnauthorized);
   const actions = {
     onSelectRun: props.onSelectRun,
     onOpenRunners: () => nav.openTab('runners'),
@@ -149,6 +165,7 @@ export function DashboardView(props: DashboardViewProps) {
     if (isUnauthorized) return null;
     return (
       <FadeIn key={fadeKey} className="flex shrink-0 flex-col gap-3">
+        {unencrypted && <UnencryptedNote />}
         <UpdateWaitingNote />
         <DashboardPhone
           {...shared} {...actions} runs={runs} counts={counts}
@@ -160,6 +177,7 @@ export function DashboardView(props: DashboardViewProps) {
 
   return (
     <FadeIn key={fadeKey} className="flex flex-1 flex-col gap-4">
+      {!isUnauthorized && unencrypted && <UnencryptedNote />}
       {!isUnauthorized && <UpdateWaitingNote />}
       <DashboardMetricGrid
         {...shared} onOpenRunners={actions.onOpenRunners}

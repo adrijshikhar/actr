@@ -65,6 +65,11 @@ func statusLaunchdContext(ctx context.Context, label string, pathFn func() (stri
 		return "", err
 	}
 	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
+		// An agent stays loaded and running when its plist is removed.
+		out, err := execCommand(ctx, "launchctl", "list", label).CombinedOutput()
+		if err == nil && strings.Contains(string(out), `"PID" =`) {
+			return "running", nil
+		}
 		return "not installed", nil
 	} else if err != nil {
 		return "", fmt.Errorf("stat plist %s: %w", plistPath, err)
@@ -216,7 +221,12 @@ func stopLaunchdContext(ctx context.Context, pathFn func() (string, error)) (str
 func stopLaunchd(label string, pathFn func() (string, error)) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultStopTimeout)
 	defer cancel()
-	if _, err := stopLaunchdContext(ctx, pathFn); err != nil {
+	if _, err := stopLaunchdContext(ctx, pathFn); errors.Is(err, os.ErrNotExist) {
+		// Without its plist a loaded agent can be removed only by its label.
+		if execCommand(ctx, "launchctl", "remove", label).Run() != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	return waitForServiceStop(ctx, func(pollCtx context.Context) (string, error) {
@@ -284,16 +294,13 @@ func Uninstall() error {
 }
 
 // InstallWeb writes the launchd plist for the web dashboard service.
-func InstallWeb(binPath, configDir string, opts WebOptions) error {
+func InstallWeb(binPath, configDir string) error {
 	resolvedBin, err := resolveBinPath(binPath)
 	if err != nil {
 		return err
 	}
 	workDir := resolveWorkDir(configDir)
-	content, err := GenerateDarwinWebPlist(resolvedBin, workDir, opts)
-	if err != nil {
-		return err
-	}
+	content := GenerateDarwinWebPlist(resolvedBin, workDir)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("create web working directory: %w", err)
 	}

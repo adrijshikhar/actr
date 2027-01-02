@@ -213,17 +213,11 @@ func TestConfigV2AndCredentialsData(t *testing.T) {
 func TestDefaultConfigDir(t *testing.T) {
 	// Test ACTR_CONFIG_DIR env override
 	t.Setenv("ACTR_CONFIG_DIR", "/custom/actr/dir")
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", "/fallback/dir")
 	assert.Equal(t, "/custom/actr/dir", DefaultConfigDir())
 
-	// Test ACT_RUNNER_CONFIG_DIR fallback
+	// The old variable is not read; without ACTR_CONFIG_DIR it is ~/.actr
 	t.Setenv("ACTR_CONFIG_DIR", "")
 	t.Setenv("ACT_RUNNER_CONFIG_DIR", "/custom/runner/dir")
-	assert.Equal(t, "/custom/runner/dir", DefaultConfigDir())
-
-	// Test default home expansion
-	t.Setenv("ACTR_CONFIG_DIR", "")
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", "")
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	expected := filepath.Join(home, ".actr")

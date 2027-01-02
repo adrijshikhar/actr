@@ -44,7 +44,7 @@ A running daemon with a step shell under it is busy. GitHub may show it as offli
 actr runner status
 ```
 
-`actr service status` does the same. Output `Service status: running` means the OS service manager runs the daemon. `installed/stopped` means it is not running. `not installed` means there is no service.
+`actr runner status` does the same. Output `Service status: running` means the OS service manager runs the daemon. `installed/stopped` means it is not running. `not installed` means there is no service.
 
 Native checks, if you want the raw answer:
 
@@ -78,7 +78,7 @@ actr monitor --config-dir ~/.actr
 - macOS and Linux: `tail -n 200 ~/.actr/daemon.log`
 - Termux: `ls "$PREFIX/var/log/sv/actr-runner/"`, then read the newest file in that folder.
 
-Use the config dir that was given at install. The default is `~/.actr`. A `config.yaml` in the current folder changes it ([the order](what-and-why.md#the-folder-actr)). In single-runner mode the log shows `received job request message` and `acquired job`. Multi-repo mode writes no job-start line, so use step 3 there.
+Use the config dir that was given at install. The default is `~/.actr`. In single-runner mode the log shows `received job request message` and `acquired job`. Multi-repo mode writes no job-start line, so use step 3 there.
 
 ## Decision table
 

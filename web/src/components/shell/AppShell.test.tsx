@@ -73,19 +73,14 @@ describe('AppShell desktop', () => {
     expect(screen.queryByRole('button', { name: 'Run detail' })).not.toBeInTheDocument();
   });
 
-  it('on 401 shows the token note, no version, no marks, and stops polling', async () => {
+  it('on 401 shows no token note, no version, no marks, and stops polling', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetchMock = fetchMockFor({ code: 401 });
     vi.stubGlobal('fetch', fetchMock);
     renderShell();
 
-    expect(await screen.findByText('Access token needed')).toBeInTheDocument();
-    expect(screen.getByText(`${window.location.origin}/?token=YOUR_TOKEN`)).toBeInTheDocument();
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('auth_token');
-    expect(alert).toHaveTextContent('ACTR_WEB_TOKEN');
-    expect(alert).toHaveTextContent('If you set neither');
-    expect(screen.getByText('Not authorized')).toBeInTheDocument();
+    expect(await screen.findByText('Not authorized')).toBeInTheDocument();
+    expect(screen.queryByText('Access token needed')).not.toBeInTheDocument();
     expect(screen.queryByText('v0.5.0')).not.toBeInTheDocument();
     expect(navButton(/Runners/)).toHaveTextContent(/^Runners$/);
 

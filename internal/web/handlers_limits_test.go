@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/adrijshikhar/actr/internal/webauth"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -118,8 +119,9 @@ func TestLimitsHandlersCacheLimit(t *testing.T) {
 
 func TestLimitsHandlersGuards(t *testing.T) {
 	manager := &fakeLimits{}
-	guarded := NewServer(ServerConfig{Limits: manager, AuthToken: "test-access-token"})
+	guarded := NewServer(ServerConfig{Limits: manager, PublicURL: "https://a.example"})
 	empty := NewServer(ServerConfig{})
+	key := newKey(t, guarded, "boss", webauth.Admin)
 	for _, call := range []struct{ method, path, body string }{
 		{"GET", "", ""}, {"GET", "/preview", ""}, {"PUT", "", limitsBody},
 	} {
@@ -128,7 +130,7 @@ func TestLimitsHandlersGuards(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, response.Code)
 		assert.JSONEq(t, `{"error":"not available"}`, response.Body.String())
 	}
-	response := serveLimits(guarded, "PUT", "", limitsBody, "Authorization", "Bearer test-access-token", "Origin", "http://foreign.example")
+	response := serveLimits(guarded, "PUT", "", limitsBody, "Authorization", "Bearer "+key, "Origin", "http://foreign.example")
 	assert.Equal(t, http.StatusForbidden, response.Code)
 	assert.Empty(t, manager.saved)
 }

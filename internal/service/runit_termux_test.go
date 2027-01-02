@@ -33,15 +33,7 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 	binPath := "/data/data/com.termux/files/home/my 'bin'/actr"
 	workDir := "/data/data/com.termux/files/home/my 'work' dir/.actr"
 
-	script, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{
-		Host:         "0.0.0.0",
-		Port:         19090,
-		SecureCookie: true,
-		NoOpen:       true,
-	})
-	if err != nil {
-		t.Fatalf("GenerateTermuxWebRunScript failed: %v", err)
-	}
+	script := GenerateTermuxWebRunScript(binPath, workDir)
 
 	if !strings.HasPrefix(script, "#!/bin/sh\n") {
 		t.Fatalf("expected #!/bin/sh header, got: %q", script)
@@ -49,13 +41,7 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 	for _, want := range []string{
 		`'/data/data/com.termux/files/home/my '\''bin'\''/actr'`,
 		`'web'`,
-		`'--foreground'`,
-		`'--host'`,
-		`'0.0.0.0'`,
-		`'--port'`,
-		`'19090'`,
-		`'--no-open=true'`,
-		`'--secure-cookie=true'`,
+		`'--managed'`,
 		`'--config-dir'`,
 		`'/data/data/com.termux/files/home/my '\''work'\'' dir/.actr'`,
 	} {
@@ -63,73 +49,11 @@ func TestGenerateTermuxWebRunScript(t *testing.T) {
 			t.Errorf("expected %s in web run script, got:\n%s", want, script)
 		}
 	}
-	for _, forbidden := range []string{"auth_token", "auth-token", "ACTR_WEB_TOKEN"} {
+	for _, forbidden := range []string{"--host", "--port"} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("web run script must never contain %q, got:\n%s", forbidden, script)
 		}
 	}
-
-	if _, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{Port: -1}); err == nil {
-		t.Fatal("expected error for invalid port in GenerateTermuxWebRunScript")
-	}
-
-	falseScript, err := GenerateTermuxWebRunScript(binPath, workDir, WebOptions{
-		Host:         "127.0.0.1",
-		Port:         18490,
-		SecureCookie: false,
-		NoOpen:       false,
-	})
-	if err != nil {
-		t.Fatalf("GenerateTermuxWebRunScript(false) failed: %v", err)
-	}
-	for _, want := range []string{`'--no-open=false'`, `'--secure-cookie=false'`} {
-		if !strings.Contains(falseScript, want) {
-			t.Errorf("expected %s in web run script, got:\n%s", want, falseScript)
-		}
-	}
-}
-
-func TestWebOptionsNormalize(t *testing.T) {
-	t.Run("defaults", func(t *testing.T) {
-		norm, err := (WebOptions{}).Normalize()
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if norm.Host != DefaultWebHost {
-			t.Fatalf("expected default host %q, got %q", DefaultWebHost, norm.Host)
-		}
-		if norm.Port != DefaultWebPort {
-			t.Fatalf("expected default port %d, got %d", DefaultWebPort, norm.Port)
-		}
-	})
-
-	t.Run("valid host trimming and boundary ports", func(t *testing.T) {
-		for _, port := range []int{1, 65535} {
-			norm, err := (WebOptions{Host: " 0.0.0.0 ", Port: port}).Normalize()
-			if err != nil {
-				t.Fatalf("unexpected error for port %d: %v", port, err)
-			}
-			if norm.Host != "0.0.0.0" || norm.Port != port {
-				t.Fatalf("unexpected normalized options: %+v", norm)
-			}
-		}
-	})
-
-	t.Run("invalid ports rejected", func(t *testing.T) {
-		for _, port := range []int{-1, 70000} {
-			if _, err := (WebOptions{Port: port}).Normalize(); err == nil {
-				t.Fatalf("expected error for port %d, got nil", port)
-			}
-		}
-	})
-
-	t.Run("invalid hosts rejected", func(t *testing.T) {
-		for _, host := range []string{"bad host", "host\nbad", "host\rbad", "host\tbad", "host\x00"} {
-			if _, err := (WebOptions{Host: host}).Normalize(); err == nil {
-				t.Fatalf("expected error for host %q, got nil", host)
-			}
-		}
-	})
 }
 
 func TestResolveTermuxSVBase(t *testing.T) {
@@ -201,14 +125,7 @@ func TestRunitHelperProcess(t *testing.T) {
 }
 
 func TestTermuxServiceLifecycle(t *testing.T) {
-	webScript, err := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg", WebOptions{
-		Host:   "0.0.0.0",
-		Port:   18490,
-		NoOpen: true,
-	})
-	if err != nil {
-		t.Fatalf("GenerateTermuxWebRunScript: %v", err)
-	}
+	webScript := GenerateTermuxWebRunScript("/usr/bin/actr", "/tmp/actr-cfg")
 
 	cases := []struct {
 		svcName string
@@ -268,6 +185,21 @@ func TestTermuxServiceLifecycle(t *testing.T) {
 				if info.Mode().Perm() != 0o700 {
 					t.Fatalf("expected mode 0700 on %s, got %o", p, info.Mode().Perm())
 				}
+			}
+			// runit starts a new service folder within seconds, unless it holds "down"
+			downPath := filepath.Join(svBase, tc.svcName, "down")
+			if _, err := os.Stat(downPath); err != nil {
+				t.Fatalf("install must not start the service: %v", err)
+			}
+			if err := termuxStartService(svBase, fakeExec, tc.svcName); err != nil {
+				t.Fatalf("start failed: %v", err)
+			}
+			_ = os.Remove(recordFile) // the calls are checked from here on
+			if err := termuxInstallService(svBase, prefix, tc.svcName, tc.script); err != nil {
+				t.Fatalf("reinstall failed: %v", err)
+			}
+			if _, err := os.Stat(downPath); !os.IsNotExist(err) {
+				t.Fatalf("no down file after start and reinstall, got: %v", err)
 			}
 			logRunBytes, err := os.ReadFile(logRunPath)
 			if err != nil {
@@ -608,5 +540,48 @@ func TestTermuxStop_GracefulWaitAndPolling(t *testing.T) {
 	}
 	if statusCalls < 3 {
 		t.Fatalf("expected at least 3 status polls, got %d", statusCalls)
+	}
+}
+
+func TestTermuxInstallWritesRunLast(t *testing.T) {
+	root := t.TempDir()
+	prefix := filepath.Join(root, "file")
+	if err := os.WriteFile(prefix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := termuxInstallService(root, prefix, TermuxWebServiceName, "#!/bin/sh\n"); err == nil {
+		t.Fatal("expected the log folder to fail")
+	}
+	if _, err := os.Stat(filepath.Join(root, TermuxWebServiceName, "down")); err != nil {
+		t.Errorf("down must be written first: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, TermuxWebServiceName, "run")); !os.IsNotExist(err) {
+		t.Errorf("run must be written last, got: %v", err)
+	}
+}
+
+func TestTermuxStartWaitsForRunit(t *testing.T) {
+	calls := 0
+	execFn := func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		calls++
+		if calls < 3 {
+			return exec.CommandContext(ctx, "sh", "-c", "echo 'warning: actr-web: unable to open supervise/ok: file does not exist'; exit 1")
+		}
+		return exec.CommandContext(ctx, "true")
+	}
+	if err := termuxStartService(t.TempDir(), execFn, TermuxWebServiceName); err != nil {
+		t.Fatalf("expected start to wait for runit, got: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("expected 3 tries, got %d", calls)
+	}
+}
+
+func TestTermuxWebLogPath(t *testing.T) {
+	if got, want := termuxWebLogPath("/p", "/cfg"), filepath.Join("/p", "var", "log", "sv", "actr-web"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := termuxWebLogPath("", "/cfg"), filepath.Join("/cfg", "web.log"); got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

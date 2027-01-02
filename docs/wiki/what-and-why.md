@@ -33,7 +33,7 @@ Folders are under the repository root.
 
 | Part | Folder | What it does | How it talks to others |
 |---|---|---|---|
-| CLI | `cmd/actr` | Commands: `register`, `run`, `service`, `runner`, `web`, `monitor`, `secrets`, `doctor`, `completion`. | Writes the config folder. Installs the OS service. Attaches to `daemon.sock`. |
+| CLI | `cmd/actr` | Commands: `register`, `run`, `runner`, `web`, `keys`, `monitor`, `secrets`, `doctor`, `completion`. | Writes the config folder. Installs the OS service. Attaches to `daemon.sock`. |
 | Daemon | `cmd/actr/run.go` (`actr run`) | Takes `daemon.lock`, reads the config, starts history and monitor, opens the broker session, polls. Runs in the foreground. The OS service runs it. | Calls GitHub over HTTPS. Serves `daemon.sock`. Writes `history.db`. |
 | Supervisor and workers | `internal/supervisor` | Multi-repo mode. One `RepoWorker` per repository. `ResourceManager` caps jobs across all repositories. Reloads on SIGHUP or `POST /reload`. | Each worker has its own broker session and run-service client. |
 | Broker client | `internal/protocol/broker.go`, `token.go` | Session, polling, acknowledging, OAuth assertion, decrypting messages. | HTTPS to the broker URL in `.runner`. The OAuth URL is in `.credentials`. |
@@ -45,7 +45,7 @@ Folders are under the repository root.
 | Secret vault | `internal/vault` | Providers: macOS Keychain (through `/usr/bin/security`), an encrypted file, HashiCorp Vault KV v2, AWS Secrets Manager. Several providers can be chained. | The local keychain or file. HashiCorp and AWS endpoints from `config.yaml`. |
 | Run history | `internal/history` | SQLite store with tables `runs`, `steps`, `step_logs`, `telemetry_samples`. Crash recovery and pruning. | Written by the daemon through the monitor's persist queue, and by crash recovery at start. Read by monitor and web. |
 | Monitor | `internal/monitor`, `internal/tui`, `cmd/actr/monitor.go` | Daemon side: in-memory state and the socket server. Terminal UI: the client. | Unix socket `daemon.sock`. Reads `history.db` when the daemon is down. |
-| Web dashboard | `internal/web`, `cmd/actr/web.go` | HTTP API and embedded UI. Token or cookie login. | Browser over HTTP. Reads `daemon.sock` and `history.db`. Default `127.0.0.1:18490`. |
+| Web dashboard | `internal/web`, `internal/webauth`, `cmd/actr/web.go` | HTTP API and embedded UI. Login with [access keys](remote.md#keys-and-roles). | Browser over HTTP. Reads `daemon.sock` and `history.db`. Default `127.0.0.1:18490`. |
 | Platform layer | `internal/platform`, `internal/service`, `internal/power` | Differences between OSes: environment for child processes, Termux exec wrapping, launchd, systemd and runit units, a sleep lock during jobs. | `launchctl`, `systemctl`, `sv`, `/usr/bin/caffeinate`. |
 | Telemetry | `internal/telemetry`, `internal/monitor/telemetry.go`, `internal/monitor/host_vitals.go` | Exports traces and metrics over OTLP (`--otel-endpoint`). Samples step and host CPU and memory. | OTLP collector over HTTP or gRPC. |
 | Config | `internal/config` | Reads and writes `.runner`, `.credentials`, `config.yaml` and the multi-repo file. | Files only. |
@@ -60,7 +60,7 @@ Folders are under the repository root.
 
 ## The folder `~/.actr`
 
-The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, `ACTR_CONFIG_DIR`, `ACT_RUNNER_CONFIG_DIR`, the current folder if it holds `.runner`, `config.yaml` or `config.yml`, and then `~/.actr` (`resolveConfigDir` in `cmd/actr/run.go`). So inside a project that has its own `config.yaml`, pass `--config-dir ~/.actr`. Otherwise `actr monitor` shows OFFLINE, and on Linux and Termux `actr secrets set` writes its vault files into that project. In multi-repo mode each repository has its own folder, `repos/<alias>/`, with the same runner files.
+The default folder is `~/.actr`. `--config-dir` or `ACTR_CONFIG_DIR` changes it; the option wins (`resolveConfigDir` in `cmd/actr/run.go`). The current folder does not matter. In multi-repo mode each repository has its own folder, `repos/<alias>/`, with the same runner files.
 
 | File or folder | Written by | What it is for |
 |---|---|---|
@@ -68,7 +68,9 @@ The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, 
 | `.credentials` | `register` | OAuth client id, auth URL and ID token. Mode `0600`. |
 | `.credentials_rsaparams` | `register` | RSA key parameters. Signs the OAuth assertion. |
 | `.session` | broker client | Id of the current broker session. Lets a stale session be deleted after HTTP 409. |
-| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `cache`, `vault`, `global.web`. Multi-repo: a file with `version: "1"` and a non-empty `repos:` map. |
+| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `cache`, `vault`. Multi-repo: a file with `version: "1"` and a non-empty `repos:` map. |
+| `web.yaml` | `actr web install`, or you | [Web settings](remote.md#webyaml). |
+| `auth.json`, `auth.lock` | `actr keys`, web dashboard | Fingerprints of access keys and logins, and the lock for changes. |
 | `repos/<alias>/` | `register --repo-alias` or multi-repo setup | Runner files for one repository. |
 | `daemon.lock` | `actr run` | Held while the daemon runs. A second daemon in the same folder refuses to start. |
 | `daemon.sock` | daemon | Socket for monitor and web. Removed when the monitor server stops. |
@@ -80,7 +82,7 @@ The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, 
 | `vault.migrate.lock` | vault factory | Short lock held while the vault key is migrated. |
 | `_work/` | daemon | Job work folder. Holds `_temp/<job>`, `_tool` (tool cache), `_actions/<owner>/<repo>/<version>` (downloaded actions), and one folder per job. |
 | `_cache/` | daemon | Own Go, npm and pnpm caches of the jobs, when switched on ([build caches](build-caches.md)). |
-| `web.pid`, `web.log` | `actr web` (background mode) | Process id and log of the background dashboard. |
+| `web.lock`, `web.log` | `actr web`, OS service definition | Lock: one dashboard for each config folder. Output of the dashboard service; on Termux it is in `$PREFIX/var/log/sv/actr-web/`. |
 | `runs/` | old versions | JSON run files from older versions. `actr run` deletes them when it finds them. |
 
 `_work` is the default work folder. A single runner resolves a relative value against the folder the process starts in. The OS service sets that folder to the config folder. A manual `actr run` from elsewhere puts `_work` in the current folder. In multi-repo mode, a relative value resolves against `repos/<alias>/`, and an absolute path is used as is.

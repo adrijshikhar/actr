@@ -22,7 +22,10 @@ const (
 	TermuxWebServiceName = "actr-web"
 )
 
-var termuxSVTimeout = 10 * time.Second
+var (
+	termuxSVTimeout  = 10 * time.Second
+	termuxStartRetry = 500 * time.Millisecond
+)
 
 type termuxExecFunc func(ctx context.Context, name string, args ...string) *exec.Cmd
 
@@ -43,6 +46,14 @@ func resolveTermuxLogDir(prefix, svcName string) string {
 	return ""
 }
 
+// termuxWebLogPath is the svlogd folder of the dashboard; without PREFIX there is none.
+func termuxWebLogPath(prefix, configDir string) string {
+	if dir := resolveTermuxLogDir(prefix, TermuxWebServiceName); dir != "" {
+		return dir
+	}
+	return filepath.Join(configDir, "web.log")
+}
+
 // GenerateTermuxRunnerRunScript returns the runit run script for actr-runner on Termux.
 func GenerateTermuxRunnerRunScript(binPath, workDir string) string {
 	return fmt.Sprintf(`#!/bin/sh
@@ -50,22 +61,18 @@ if command -v termux-wake-lock >/dev/null 2>&1; then
   termux-wake-lock || true
 fi
 exec %s run --config-dir %s 2>&1
-`, shellSingleQuote(binPath), shellSingleQuote(workDir))
+`, ShellQuote(binPath), ShellQuote(workDir))
 }
 
 // GenerateTermuxWebRunScript returns the runit run script for actr-web on Termux.
-func GenerateTermuxWebRunScript(binPath, workDir string, opts WebOptions) (string, error) {
-	norm, err := opts.Normalize()
-	if err != nil {
-		return "", err
-	}
-	args := webCLIArgs(workDir, norm)
+func GenerateTermuxWebRunScript(binPath, workDir string) string {
+	args := WebCLIArgs(workDir)
 	quoted := make([]string, 0, len(args)+1)
-	quoted = append(quoted, shellSingleQuote(binPath))
+	quoted = append(quoted, ShellQuote(binPath))
 	for _, arg := range args {
-		quoted = append(quoted, shellSingleQuote(arg))
+		quoted = append(quoted, ShellQuote(arg))
 	}
-	return fmt.Sprintf("#!/bin/sh\nexec %s 2>&1\n", strings.Join(quoted, " ")), nil
+	return fmt.Sprintf("#!/bin/sh\nexec %s 2>&1\n", strings.Join(quoted, " "))
 }
 
 // GenerateTermuxLogRunScript returns the runit log/run script using svlogd.
@@ -73,7 +80,7 @@ func GenerateTermuxLogRunScript(logDir string) string {
 	return fmt.Sprintf(`#!/bin/sh
 mkdir -p %s
 exec svlogd -tt %s
-`, shellSingleQuote(logDir), shellSingleQuote(logDir))
+`, ShellQuote(logDir), ShellQuote(logDir))
 }
 
 func writeExecutableScript(path, content string) error {
@@ -91,8 +98,17 @@ func writeExecutableScript(path, content string) error {
 
 func termuxInstallService(svBase, prefix, svcName, runScript string) error {
 	svcDir := filepath.Join(svBase, svcName)
-	if err := writeExecutableScript(filepath.Join(svcDir, "run"), runScript); err != nil {
-		return err
+	runPath := filepath.Join(svcDir, "run")
+	// runsvdir starts a new service folder within seconds; "down" holds it until the first start.
+	if _, err := os.Stat(runPath); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(svcDir, 0o700); err != nil {
+			return fmt.Errorf("create service directory %s: %w", svcDir, err)
+		}
+		if err := os.WriteFile(filepath.Join(svcDir, "down"), nil, 0o600); err != nil {
+			return fmt.Errorf("write down file of %s: %w", svcName, err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("stat service script %s: %w", runPath, err)
 	}
 	if logDir := resolveTermuxLogDir(prefix, svcName); logDir != "" {
 		if err := os.MkdirAll(logDir, 0o700); err != nil {
@@ -102,7 +118,7 @@ func termuxInstallService(svBase, prefix, svcName, runScript string) error {
 			return err
 		}
 	}
-	return nil
+	return writeExecutableScript(runPath, runScript)
 }
 
 func termuxSVCommand(ctx context.Context, svBase string, execFn termuxExecFunc, args ...string) (string, error) {
@@ -175,9 +191,21 @@ func termuxStatusServiceContext(ctx context.Context, svBase string, execFn termu
 }
 
 func termuxStartService(svBase string, execFn termuxExecFunc, svcName string) error {
+	// Without "down" the service also comes back after a reboot.
+	if err := os.Remove(filepath.Join(svBase, svcName, "down")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove down file of %s: %w", svcName, err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), termuxSVTimeout)
 	defer cancel()
 	out, err := termuxSVCommand(ctx, svBase, execFn, "up", svcName)
+	// runsvdir needs some seconds to see a new service folder.
+	for ctx.Err() == nil && isRunitMissingSupervise(err, out) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(termuxStartRetry):
+			out, err = termuxSVCommand(ctx, svBase, execFn, "up", svcName)
+		}
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("sv up %s failed: %w", svcName, ctxErr)
 	}

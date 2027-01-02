@@ -136,7 +136,7 @@ function useServiceActions(
       if (options?.signal?.aborted) return;
       void pollGlobal();
       const unauthorized = isUnauthorizedError(error);
-      const failure = unauthorized ? { title: 'Access token needed' } : describeFailure(error);
+      const failure = unauthorized ? { title: 'Access key needed' } : describeFailure(error);
       if (!options?.showFailureInline?.()) {
         const retry = { label: 'Try again', onClick: () => { if (!askAgain(action)) void performAction(action); } };
         pushToast({

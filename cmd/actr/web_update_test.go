@@ -10,12 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRestartArgsAndEnvKeepTheTokenOutOfTheArguments(t *testing.T) {
+func TestRestartArgsOpenNoBrowserAgain(t *testing.T) {
 	args := restartArgs("/new/actr", []string{"/old/actr", "web", "--port", "1"})
 	assert.Equal(t, []string{"/new/actr", "web", "--port", "1", "--no-open"}, args)
 	assert.Equal(t, args, restartArgs("/new/actr", args), "--no-open once")
-	env := restartEnv([]string{"A=1", "ACTR_WEB_TOKEN=old"}, "new")
-	assert.Equal(t, []string{"A=1", "ACTR_WEB_TOKEN=new"}, env)
 }
 
 func TestNewProgramStartsOnlyAfterAnUpdate(t *testing.T) {
@@ -23,7 +21,7 @@ func TestNewProgramStartsOnlyAfterAnUpdate(t *testing.T) {
 	defer cancel()
 	manager, run := newUpdateManager(ctx, t.TempDir(), nil, func() {})
 	require.NotNil(t, manager)
-	assert.NoError(t, run("token"))
+	assert.NoError(t, run())
 }
 
 func TestDemoUpdate(t *testing.T) {

@@ -1,5 +1,4 @@
 import { Play } from '@/components/animate-ui/icons/play';
-import { AccessTokenBanner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { Note } from '@/components/ui/note';
 import { useAppContext } from '@/context/AppContext';
@@ -35,7 +34,7 @@ function StoppedNote() {
   }
   return (
     <Note tone="red" filled title="Daemon is stopped" action={start}>
-      Jobs will not run. Start it here, or run <Command>actr service start</Command>
+      Jobs will not run. Start it here, or run <Command>actr runner start</Command>
     </Note>
   );
 }
@@ -56,7 +55,7 @@ export function ShellBanners() {
   const { isUnauthorized, requestError } = useAppContext();
   const showStopped = useShowStopped();
 
-  if (isUnauthorized) return <AccessTokenBanner />;
+  if (isUnauthorized) return null;
   return (
     <>
       {showStopped && <StoppedNote />}

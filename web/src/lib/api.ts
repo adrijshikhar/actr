@@ -1,9 +1,11 @@
 // API Client for actr embedded web dashboard
+import { authHeaders } from './session';
 
 export class ApiError extends Error {
   constructor(
     public status: number,
-    message: string
+    message: string,
+    public code?: string
   ) {
     super(message);
     this.name = 'ApiError';
@@ -34,6 +36,7 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
       headers: {
         'Content-Type': 'application/json',
         'X-Actr-Web': '1',
+        ...authHeaders(),
         ...options?.headers,
       },
     });
@@ -46,15 +49,19 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
 
   if (!res.ok) {
     let errMsg = `Request failed with status ${res.status}`;
+    let code: string | undefined;
     try {
       const errBody = await res.json();
       if (errBody && typeof errBody.error === 'string') {
         errMsg = errBody.error;
       }
+      if (errBody && typeof errBody.code === 'string') {
+        code = errBody.code;
+      }
     } catch {
       // Body not JSON
     }
-    throw new ApiError(res.status, errMsg);
+    throw new ApiError(res.status, errMsg, code);
   }
 
   return res.json() as Promise<T>;
@@ -204,6 +211,24 @@ export interface ServiceStatusResponse {
 
 export interface ServiceActionResponse {
   status: string;
+}
+
+export interface NameInfo {
+  name: string;
+  own_name: boolean;
+  runner_version: string;
+  web_version: string;
+  role: 'admin' | 'observer';
+  unencrypted: boolean;
+}
+
+/** Public: answers before the login. */
+export async function fetchHealth(signal?: AbortSignal): Promise<{ unencrypted?: boolean }> {
+  return request('/api/health', { signal });
+}
+
+export async function fetchName(signal?: AbortSignal): Promise<NameInfo> {
+  return request<NameInfo>('/api/name', { signal });
 }
 
 export async function fetchStatus(signal?: AbortSignal): Promise<StatusResponse> {

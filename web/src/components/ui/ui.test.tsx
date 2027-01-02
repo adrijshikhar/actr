@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AccessTokenBanner } from './banner';
 import { CommandBox, Switch } from './controls';
 import { Pager } from './pager';
 import { SlotsRing } from './SlotGauge';
@@ -29,13 +28,6 @@ describe('UI display components', () => {
     expect(screen.getByRole('img', { name: '1 of 4 slots in use' })).toHaveTextContent('');
     rerender(<SlotsRing used={0} max={0} small />);
     expect(screen.getByRole('img', { name: 'Slots unknown' })).toHaveTextContent('');
-  });
-
-  it('AccessTokenBanner uses dynamic browser location rather than hardcoded loopback', () => {
-    render(<AccessTokenBanner origin="https://runner.example.com:18490" />);
-    expect(screen.getByText('https://runner.example.com:18490/?token=YOUR_TOKEN')).toBeInTheDocument();
-    expect(screen.queryByText(/127\.0\.0\.1/)).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('auth_token');
   });
 
   it('Pager formats ranges and invokes page callbacks', async () => {

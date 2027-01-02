@@ -89,11 +89,11 @@ describe('HistoryView load states', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows an access message for a rejected token', async () => {
+  it('renders nothing for a rejected session without showing Access token needed', async () => {
     vi.stubGlobal('fetch', vi.fn(() => jsonRes({ error: 'Unauthorized' }, 401)));
-    renderHistory();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Access token needed');
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const { container } = renderHistory();
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(screen.queryByText('Access token needed')).not.toBeInTheDocument();
     expect(screen.queryByText('No runs yet')).not.toBeInTheDocument();
   });
 
@@ -237,6 +237,32 @@ describe('HistoryView AppContext integration', () => {
 
     await user.click(screen.getByRole('button', { name: 'Clear 24-hour filter' }));
     expect(fetchMock).toHaveBeenCalledWith('/api/runs?limit=75&offset=0&status=failed', expect.any(Object));
+  });
+});
+
+function ExpiryHarness() {
+  const { status, isUnauthorized } = useAppContext();
+  if (isUnauthorized) return <p>signed out</p>;
+  return status ? <HistoryView onSelectRun={vi.fn()} /> : null;
+}
+
+describe('HistoryView on an expired session', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it.each([['desktop', 1024], ['phone', 390]])('asks for the global data again at once (%s)', async (_name, width) => {
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: width < 768 && query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} }));
+    let expired = false;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.startsWith('/api/runs?limit=75')) expired = true; // the first request of the history itself
+      if (expired) return jsonRes({ error: 'unauthorized' }, 401);
+      if (url.startsWith('/api/status')) return jsonRes({ version: 'v0.5.0', daemon_connected: true, active_jobs: 0, total_runners: 0 });
+      if (url.startsWith('/api/runners')) return jsonRes([]);
+      if (url.startsWith('/api/runs')) return jsonRes(makeSlice(0, 25, 0));
+      return jsonRes({});
+    }));
+    render(<AppProvider><TooltipProvider><ExpiryHarness /></TooltipProvider></AppProvider>);
+    expect(await screen.findByText('signed out')).toBeInTheDocument();
   });
 });
 

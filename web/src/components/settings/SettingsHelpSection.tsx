@@ -14,8 +14,8 @@ const REPORT_URL = 'https://github.com/adrijshikhar/actr/issues/new';
 
 const STEPS = [
   { name: 'Connect a repository', caption: 'Run this in its folder. For a second repository, see Documentation.', command: 'actr register' },
-  { name: 'Install the background service', command: 'actr service install' },
-  { name: 'Start the daemon', command: 'actr service start' },
+  { name: 'Install the background service', command: 'actr runner install' },
+  { name: 'Start the daemon', command: 'actr runner start' },
   { name: 'Send jobs to this computer', caption: 'Add this to the workflow file.', command: 'runs-on: self-hosted' },
 ];
 

@@ -45,14 +45,22 @@ function getTextareaClassName(
   );
 }
 
-function SecretEyeButton({ isMasked, onClick }: { isMasked: boolean; onClick: () => void }) {
+export function SecretEyeButton({ isMasked, onClick, what = 'secret value', className }: {
+  isMasked: boolean;
+  onClick: () => void;
+  what?: string;
+  className?: string;
+}) {
   return (
     <AnimateIcon animateOnHover asChild>
     <button
       type="button"
       onClick={onClick}
-      aria-label={isMasked ? 'Show secret value' : 'Hide secret value'}
-      className="absolute right-1.5 top-1.5 z-20 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md text-gray-900 hover:bg-gray-100 hover:text-gray-1000 md:h-7 md:w-7"
+      aria-label={`${isMasked ? 'Show' : 'Hide'} ${what}`}
+      className={cn(
+        'absolute right-1.5 top-1.5 z-20 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md text-gray-900 hover:bg-gray-100 hover:text-gray-1000 md:h-7 md:w-7',
+        className
+      )}
     >
       {isMasked ? <Eye size={16} strokeWidth={1.5} /> : <EyeOff size={16} strokeWidth={1.5} />}
     </button>

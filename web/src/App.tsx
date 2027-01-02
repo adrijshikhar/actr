@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { AnimateUIProvider } from '@animate-ui/react/provider';
 import { AppShell } from '@/components/shell/AppShell';
 import { StopDaemonDialog, shouldConfirmStop } from '@/components/dialogs/StopDaemonDialog';
@@ -14,6 +15,7 @@ import {
   RunnersView,
   SecretsView,
 } from '@/views';
+import { LoginPage } from '@/views/LoginPage';
 
 function ActiveView() {
   const ctx = useAppContext();
@@ -68,13 +70,23 @@ const APP_SLOTS: AppShellSlots = {
   renderDaemonLog: () => <DaemonLogView />,
 };
 
+function Gate({ onLogin }: { onLogin: () => void }) {
+  const { isUnauthorized } = useAppContext();
+  if (isUnauthorized) return <LoginPage onDone={onLogin} />;
+  return (
+    <AppShell slots={APP_SLOTS}>
+      <ActiveView />
+    </AppShell>
+  );
+}
+
 export default function App() {
+  // A login starts the data afresh; a reload would lose a proof that the browser could not store.
+  const [login, setLogin] = React.useState(0);
   return (
     <AnimateUIProvider tempo={0.8} reducedMotion="user" checkAnimation="draw">
-      <AppProvider>
-        <AppShell slots={APP_SLOTS}>
-          <ActiveView />
-        </AppShell>
+      <AppProvider key={login}>
+        <Gate onLogin={() => setLogin((n) => n + 1)} />
       </AppProvider>
     </AnimateUIProvider>
   );

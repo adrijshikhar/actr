@@ -20,9 +20,6 @@ func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStorageCleanUp(w http.ResponseWriter, r *http.Request) {
-	if !s.requireLocalOrigin(w, r) {
-		return
-	}
 	if s.cfg.Storage == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "not available")
 		return

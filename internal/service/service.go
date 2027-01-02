@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -65,35 +64,6 @@ func waitForServiceStop(ctx context.Context, statusFn func(context.Context) (str
 	}
 }
 
-// WebOptions configures the managed actr web dashboard service.
-// Authentication tokens are intentionally excluded from service manifests so
-// secrets never appear in process arguments; configure them in config.yaml
-// (global.web.auth_token, mode 0600) or via ACTR_WEB_TOKEN.
-type WebOptions struct {
-	Host         string
-	Port         int
-	SecureCookie bool
-	NoOpen       bool
-}
-
-// Normalize fills defaults for unset fields and validates bounds.
-func (o WebOptions) Normalize() (WebOptions, error) {
-	o.Host = strings.TrimSpace(o.Host)
-	if o.Host == "" {
-		o.Host = DefaultWebHost
-	}
-	if strings.ContainsAny(o.Host, "\r\n\x00 \t") {
-		return WebOptions{}, fmt.Errorf("invalid web host %q", o.Host)
-	}
-	if o.Port == 0 {
-		o.Port = DefaultWebPort
-	}
-	if o.Port < 1 || o.Port > 65535 {
-		return WebOptions{}, fmt.Errorf("invalid web port %d; must be between 1 and 65535", o.Port)
-	}
-	return o, nil
-}
-
 func resolveWorkDir(configDirs ...string) string {
 	workDir := config.DefaultConfigDir()
 	if len(configDirs) > 0 && configDirs[0] != "" {
@@ -106,25 +76,12 @@ func resolveWorkDir(configDirs ...string) string {
 	return workDir
 }
 
-// WebCLIArgs returns the normalized CLI arguments used when launching the web
+// WebCLIArgs returns the CLI arguments used when launching the web
 // dashboard as a managed OS service.
-func WebCLIArgs(workDir string, opts WebOptions) ([]string, error) {
-	norm, err := opts.Normalize()
-	if err != nil {
-		return nil, err
-	}
-	return webCLIArgs(workDir, norm), nil
-}
-
-func webCLIArgs(workDir string, opts WebOptions) []string {
+func WebCLIArgs(workDir string) []string {
 	return []string{
 		"web",
-		"--foreground",
 		"--managed",
-		"--host", opts.Host,
-		"--port", strconv.Itoa(opts.Port),
-		fmt.Sprintf("--no-open=%t", opts.NoOpen),
-		fmt.Sprintf("--secure-cookie=%t", opts.SecureCookie),
 		"--config-dir", workDir,
 	}
 }
@@ -150,7 +107,8 @@ func escapeSystemdPath(p string) string {
 	return strings.ReplaceAll(p, " ", `\x20`)
 }
 
-func shellSingleQuote(s string) string {
+// ShellQuote quotes s as one word of a POSIX shell.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
@@ -250,18 +208,14 @@ func GenerateDarwinPlist(binPath, workDir string) string {
 }
 
 // GenerateDarwinWebPlist generates a launchd property list XML string for the macOS web service.
-func GenerateDarwinWebPlist(binPath, workDir string, opts WebOptions) (string, error) {
-	norm, err := opts.Normalize()
-	if err != nil {
-		return "", err
-	}
+func GenerateDarwinWebPlist(binPath, workDir string) string {
 	return generateDarwinPlist(
 		"com.github.actr.web",
 		binPath,
 		workDir,
 		"web.log",
-		webCLIArgs(workDir, norm),
-	), nil
+		WebCLIArgs(workDir),
+	)
 }
 
 func generateLinuxUnit(description, binPath, workDir, logFile string, args []string) string {
@@ -311,18 +265,14 @@ func GenerateLinuxUnit(binPath, workDir string) string {
 }
 
 // GenerateLinuxWebUnit generates a systemd service unit string for the Linux web dashboard service.
-func GenerateLinuxWebUnit(binPath, workDir string, opts WebOptions) (string, error) {
-	norm, err := opts.Normalize()
-	if err != nil {
-		return "", err
-	}
+func GenerateLinuxWebUnit(binPath, workDir string) string {
 	return generateLinuxUnit(
 		"actr Web Dashboard",
 		binPath,
 		workDir,
 		"web.log",
-		webCLIArgs(workDir, norm),
-	), nil
+		WebCLIArgs(workDir),
+	)
 }
 
 func resolveBinPath(binPath string) (string, error) {

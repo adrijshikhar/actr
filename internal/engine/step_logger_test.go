@@ -440,7 +440,8 @@ func TestSecretMasker_DescendingLengthPrecedenceOverLeftmost(t *testing.T) {
 	sm := NewSecretMasker()
 	sm.AddMask("id=ghp_")
 	sm.AddMask("ghp_SAMPLEVALUE")
-	assert.Equal(t, "id=***", sm.Mask("id=ghp_SAMPLEVALUE"))
+	// Overlapping matches become one redaction.
+	assert.Equal(t, "***", sm.Mask("id=ghp_SAMPLEVALUE"))
 }
 
 func TestStepWriter_MasksSecretAcrossBoundedChunkBoundary(t *testing.T) {
@@ -572,4 +573,50 @@ func TestStepWriter_MasksSecretAcrossBoundedChunkBoundary(t *testing.T) {
 		assert.NotContains(t, joined, strings.Repeat("Z", 50)+"END")
 		assert.Equal(t, strings.Repeat("a", 50000)+"***tail", joined)
 	})
+}
+
+func TestMaskAccessKeys(t *testing.T) {
+	k := "actr_key_" + strings.Repeat("a2", 26)
+	var none *SecretMasker
+	other := NewSecretMasker()
+	other.AddMask("hunter2")
+	for _, m := range []*SecretMasker{NewSecretMasker(), other, none} {
+		assert.Equal(t, "key=***", m.Mask("key="+k))
+		assert.Equal(t, "actr_key_short", m.Mask("actr_key_short"))
+	}
+}
+
+func TestStepWriter_MasksAccessKeyAcrossBoundedChunkBoundary(t *testing.T) {
+	key := "actr_key_" + strings.Repeat("a2", 26)
+	for _, offset := range []int{maxLineBufferBytes - len(key) + 1, maxLineBufferBytes - 30, maxLineBufferBytes - 5} {
+		var out strings.Builder
+		sw := NewLineWriter(func(line string) { out.WriteString(line) })
+		_, err := sw.Write([]byte(strings.Repeat("x", offset) + key + strings.Repeat("y", 200)))
+		require.NoError(t, err)
+		sw.Flush()
+		assert.Equal(t, strings.Repeat("x", offset)+"***"+strings.Repeat("y", 200), out.String(), "offset %d", offset)
+	}
+}
+
+// A run of overlapping matches that fills the whole buffer must not leave a part of the secret in the next chunk.
+func TestStepWriter_MasksOverlappingRunAcrossBoundedChunkBoundary(t *testing.T) {
+	var out strings.Builder
+	sw := NewLineWriter(func(line string) { out.WriteString(line) })
+	sw.AddMask("abababab")
+	_, err := sw.Write([]byte(strings.Repeat("ab", maxLineBufferBytes/2+50) + " done"))
+	require.NoError(t, err)
+	sw.Flush()
+	assert.Equal(t, " done", strings.ReplaceAll(out.String(), "***", ""))
+}
+
+func TestSecretMasker_OverlappingMatches(t *testing.T) {
+	key := "actr_key_" + strings.Repeat("b", 52)
+	sm := NewSecretMasker()
+	sm.AddMask("prefix-" + key + "-suffix")
+	sm.AddMask("hello-wor")
+	sm.AddMask("world")
+	assert.Equal(t, "a *** b", sm.Mask("a prefix-"+key+"-suffix b"))
+	assert.Equal(t, "***", sm.Mask("hello-world"))
+	assert.Equal(t, "******", sm.Mask("worldworld"))
+	assert.Equal(t, "*** and ***", sm.Mask(key+" and world"))
 }

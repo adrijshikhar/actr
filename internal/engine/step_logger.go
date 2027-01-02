@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +37,10 @@ const (
 	maxSecretMasks     = 10000
 	maxLineBufferBytes = 1024 * 1024 // 1 MiB
 )
+
+const accessKeyLen = len("actr_key_") + 52
+
+var accessKeyPattern = regexp.MustCompile(`actr_key_[a-z2-7]{52}`)
 
 // SecretMasker maintains a thread-safe list of sensitive values and redacts them with ***.
 type SecretMasker struct {
@@ -91,22 +97,73 @@ func (sm *SecretMasker) AddMask(secret string) {
 	sm.maskSet[secret] = struct{}{}
 }
 
-// Mask replaces all occurrences of registered secrets with *** in descending-length order
-// so longer secrets take precedence over shorter overlapping prefixes or substrings.
+// Mask replaces every registered secret and every access key with ***; overlapping matches become one.
 func (sm *SecretMasker) Mask(s string) string {
-	if sm == nil || s == "" {
+	return sm.redact(s, 0)
+}
+
+// redact is Mask for a line whose first covered bytes belong to a match that began in an earlier chunk.
+func (sm *SecretMasker) redact(s string, covered int) string {
+	found := sm.spans(s, covered)
+	if len(found) == 0 {
 		return s
 	}
-	sm.mu.RLock()
-	defer sm.mu.RUnlock()
-	if len(sm.masks) == 0 {
-		return s
+	var b strings.Builder
+	done := 0
+	for _, r := range found {
+		b.WriteString(s[done:r.start])
+		b.WriteString("***")
+		done = r.end
 	}
-	result := s
-	for _, secret := range sm.masks {
-		result = strings.ReplaceAll(result, secret, "***")
+	b.WriteString(s[done:])
+	return b.String()
+}
+
+// span is a range of a line that is to be redacted.
+type span struct{ start, end int }
+
+// spans returns the ranges of s to redact, sorted and with overlapping ones joined.
+// All matches are searched in the original text, so that no match can hide another.
+func (sm *SecretMasker) spans(s string, covered int) []span {
+	var found []span // stays nil, without an allocation, for a line without a match
+	if covered > 0 {
+		found = append(found, span{0, covered})
 	}
-	return result
+	if strings.Contains(s, "actr_key_") {
+		for _, loc := range accessKeyPattern.FindAllStringIndex(s, -1) {
+			found = append(found, span{loc[0], loc[1]})
+		}
+	}
+	if sm != nil {
+		sm.mu.RLock()
+		defer sm.mu.RUnlock()
+		for _, secret := range sm.masks {
+			for from := 0; ; {
+				i := strings.Index(s[from:], secret)
+				if i < 0 {
+					break
+				}
+				start, end := from+i, from+i+len(secret)
+				from = start + 1
+				// Join at once, or a repetitive line would collect one range per byte.
+				if n := len(found); n > 0 && start >= found[n-1].start && start < found[n-1].end {
+					found[n-1].end = max(found[n-1].end, end)
+					continue
+				}
+				found = append(found, span{start, end})
+			}
+		}
+	}
+	slices.SortFunc(found, func(a, b span) int { return a.start - b.start })
+	joined := found[:0]
+	for _, r := range found {
+		if n := len(joined); n > 0 && r.start < joined[n-1].end {
+			joined[n-1].end = max(joined[n-1].end, r.end)
+			continue
+		}
+		joined = append(joined, r)
+	}
+	return joined
 }
 
 // MaxMaskLen returns the length in bytes of the longest registered secret mask.
@@ -120,96 +177,6 @@ func (sm *SecretMasker) MaxMaskLen() int {
 		return 0
 	}
 	return len(sm.masks[0])
-}
-
-// adjustSplitBoundary moves splitAt so no registered secret spans the chunk boundary.
-// It normally pulls splitAt back before the earliest crossing match; if a match starts
-// at index 0 or forms a pathological overlapping chain, it advances past the crossing
-// match(es) at the original boundary to guarantee forward progress.
-func (sm *SecretMasker) adjustSplitBoundary(data []byte, splitAt int) int {
-	if sm == nil || splitAt <= 0 || splitAt >= len(data) {
-		return splitAt
-	}
-	sm.mu.RLock()
-	defer sm.mu.RUnlock()
-	if len(sm.masks) == 0 {
-		return splitAt
-	}
-
-	const maxPullbacks = 16
-	origSplitAt := splitAt
-	for iter := 0; iter < maxPullbacks; iter++ {
-		earliestStart := -1
-		for _, secret := range sm.masks {
-			sLen := len(secret)
-			winStart := splitAt - sLen + 1
-			if winStart < 0 {
-				winStart = 0
-			}
-			winEnd := splitAt + sLen - 1
-			if winEnd > len(data) {
-				winEnd = len(data)
-			}
-			if winStart >= splitAt || winEnd <= splitAt {
-				continue
-			}
-			secretBytes := []byte(secret)
-			searchFrom := winStart
-			for searchFrom < splitAt {
-				idx := bytes.Index(data[searchFrom:winEnd], secretBytes)
-				if idx == -1 {
-					break
-				}
-				matchStart := searchFrom + idx
-				matchEnd := matchStart + sLen
-				if matchStart < splitAt && matchEnd > splitAt {
-					if earliestStart == -1 || matchStart < earliestStart {
-						earliestStart = matchStart
-					}
-					break
-				}
-				searchFrom = matchStart + 1
-			}
-		}
-		if earliestStart == -1 {
-			return splitAt
-		}
-		if earliestStart == 0 {
-			break
-		}
-		splitAt = earliestStart
-	}
-
-	bestEnd := origSplitAt
-	for _, secret := range sm.masks {
-		sLen := len(secret)
-		winStart := origSplitAt - sLen + 1
-		if winStart < 0 {
-			winStart = 0
-		}
-		winEnd := origSplitAt + sLen - 1
-		if winEnd > len(data) {
-			winEnd = len(data)
-		}
-		if winStart >= origSplitAt || winEnd <= origSplitAt {
-			continue
-		}
-		secretBytes := []byte(secret)
-		searchFrom := winStart
-		for searchFrom < origSplitAt {
-			idx := bytes.Index(data[searchFrom:winEnd], secretBytes)
-			if idx == -1 {
-				break
-			}
-			matchStart := searchFrom + idx
-			matchEnd := matchStart + sLen
-			if matchStart < origSplitAt && matchEnd > origSplitAt && matchEnd > bestEnd {
-				bestEnd = matchEnd
-			}
-			searchFrom = matchStart + 1
-		}
-	}
-	return bestEnd
 }
 
 // Masks returns a copy of registered secret masks.
@@ -381,6 +348,8 @@ type StepWriter struct {
 	mu     sync.Mutex
 	onLine func(string)
 	masker *SecretMasker
+	// covered counts the buffered bytes that belong to a match already cut by a chunk border.
+	covered int
 }
 
 // ensureMaskerLocked guarantees a non-nil masker is returned. sw.mu must be held.
@@ -526,12 +495,8 @@ func (sw *StepWriter) flushBoundedChunk() {
 		return
 	}
 	m := sw.ensureMaskerLocked()
-	overlap := 0
-	if m != nil {
-		if maxLen := m.MaxMaskLen(); maxLen > 1 {
-			overlap = maxLen - 1
-		}
-	}
+	// Keep back enough that a secret or access key which starts before the border is complete here.
+	overlap := max(accessKeyLen, m.MaxMaskLen()) - 1
 	splitLimit := len(data) - overlap
 	if splitLimit <= 0 {
 		splitLimit = len(data)
@@ -548,17 +513,27 @@ func (sw *StepWriter) flushBoundedChunk() {
 			break
 		}
 	}
-	if overlap > 0 && m != nil {
-		splitAt = m.adjustSplitBoundary(data, splitAt)
+	whole := string(data)
+	rest := 0
+	for _, r := range m.spans(whole, sw.covered) {
+		if r.start >= splitAt || r.end <= splitAt {
+			continue
+		}
+		if r.start > 0 {
+			splitAt = r.start
+		} else {
+			rest = r.end - splitAt // the match fills the chunk and may go on: cut inside it
+		}
 	}
-	if splitAt <= 0 {
-		splitAt = splitLimit
-	}
-	line := string(data[:splitAt])
+	line := whole[:splitAt]
 	tail := append([]byte(nil), data[splitAt:]...)
 	sw.buf.Reset()
 	if len(tail) > 0 {
 		sw.buf.Write(tail)
+	}
+	if rest > 0 {
+		sw.covered = rest // nothing to write: the next line starts with the *** for all of it
+		return
 	}
 	sw.writeFormattedLine(line)
 }
@@ -580,6 +555,8 @@ func (sw *StepWriter) Flush() {
 
 func (sw *StepWriter) writeFormattedLine(line string) {
 	trimmed := strings.TrimRight(line, "\r")
+	covered := min(sw.covered, len(trimmed))
+	sw.covered = 0
 	if secret, ok := parseAddMask(trimmed); ok {
 		if secret != "" {
 			if m := sw.ensureMaskerLocked(); m != nil {
@@ -593,10 +570,7 @@ func (sw *StepWriter) writeFormattedLine(line string) {
 	}
 
 	m := sw.ensureMaskerLocked()
-	masked := trimmed
-	if m != nil {
-		masked = m.Mask(trimmed)
-	}
+	masked := m.redact(trimmed, covered)
 	if sw.onLine != nil {
 		sw.onLine(masked)
 	}

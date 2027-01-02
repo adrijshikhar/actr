@@ -15,23 +15,23 @@ func TestCompletion_Commands(t *testing.T) {
 	errOut := &bytes.Buffer{}
 	cmd := newRootCmd(out, errOut)
 
-	cmd.SetArgs([]string{"__complete", "ser"})
+	cmd.SetArgs([]string{"__complete", "runn"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	output := out.String()
-	if !strings.Contains(output, "service") {
-		t.Errorf("expected 'service' in completion output, got:\n%s", output)
+	if !strings.Contains(output, "runner") {
+		t.Errorf("expected 'runner' in completion output, got:\n%s", output)
 	}
 }
 
-func TestCompletion_ServiceSubcommands(t *testing.T) {
+func TestCompletion_RunnerSubcommands(t *testing.T) {
 	out := &bytes.Buffer{}
 	errOut := &bytes.Buffer{}
 	cmd := newRootCmd(out, errOut)
 
-	cmd.SetArgs([]string{"__complete", "service", ""})
+	cmd.SetArgs([]string{"__complete", "runner", ""})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestCompletion_ServiceSubcommands(t *testing.T) {
 	expectedSubs := []string{"install", "start", "status", "stop", "uninstall"}
 	for _, sub := range expectedSubs {
 		if !strings.Contains(output, sub) {
-			t.Errorf("expected '%s' in service completion output, got:\n%s", sub, output)
+			t.Errorf("expected '%s' in runner completion output, got:\n%s", sub, output)
 		}
 	}
 }
@@ -203,7 +203,7 @@ func TestCompletion_RunAndRegisterFlags(t *testing.T) {
 		}
 	})
 
-	t.Run("name completion discovers config from current working directory", func(t *testing.T) {
+	t.Run("name completion ignores a config in the current folder", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		supCfg := &config.SupervisorConfig{
 			Version: "1",
@@ -235,8 +235,8 @@ func TestCompletion_RunAndRegisterFlags(t *testing.T) {
 		}
 
 		output := out.String()
-		if !strings.Contains(output, "local-repo-worker") {
-			t.Errorf("expected 'local-repo-worker' discovered from cwd config.yaml, got:\n%s", output)
+		if strings.Contains(output, "local-repo-worker") {
+			t.Errorf("the config.yaml of the current folder must not be read, got:\n%s", output)
 		}
 	})
 
@@ -307,11 +307,11 @@ func TestCompletion_RunAndRegisterFlags(t *testing.T) {
 			t.Error("expected sock flag on monitor")
 		}
 
-		srvCmd := newServiceCmd()
-		for _, sub := range srvCmd.Commands() {
+		runnerCmd := newRunnerCmd()
+		for _, sub := range runnerCmd.Commands() {
 			if sub.Name() == "install" {
 				if sub.Flags().Lookup("bin") == nil {
-					t.Error("expected bin flag on service install")
+					t.Error("expected bin flag on runner install")
 				}
 			}
 		}

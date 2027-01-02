@@ -342,7 +342,7 @@ func TestMonitorCmd_DefaultConfigDirFlag(t *testing.T) {
 
 func TestMonitorCmd_DefaultConfigDirResolution(t *testing.T) {
 	tempDir := t.TempDir()
-	t.Setenv("ACT_RUNNER_CONFIG_DIR", tempDir)
+	t.Setenv("ACTR_CONFIG_DIR", tempDir)
 
 	var executed atomic.Bool
 	origRunProgram := runProgram

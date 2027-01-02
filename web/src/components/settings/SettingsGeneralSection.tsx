@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { Button } from '@/components/ui/button';
 import { Switch, Toggle, type SwitchOption } from '@/components/ui/controls';
 import type { LogTimeMode } from '@/lib/format';
+import { isLoggedIn, logOut } from '@/lib/session';
 import type { ThemePreference } from '@/lib/theme';
 import {
   getNotificationPermission,
@@ -83,6 +85,13 @@ export function SettingsGeneralSection({ theme, setTheme, logTimes, setLogTimes,
         <Switch aria-label="Log times" className={switchClass} value={logTimes} options={LOG_TIME_OPTIONS} onValueChange={setLogTimes} />
       </Row>
       <FailAlertsRow />
+      {isLoggedIn() && (
+        <Row name="This browser" caption="Logged in for up to 30 days.">
+          <Button variant="secondary" size={isPhone ? 'large' : 'small'} onClick={() => void logOut()}>
+            Log out
+          </Button>
+        </Row>
+      )}
     </Group>
   );
 }

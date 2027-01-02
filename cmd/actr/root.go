@@ -45,7 +45,6 @@ func newRootCmd(out, errOut io.Writer) *cobra.Command {
 	cmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "enable debug logging")
 
 	cmd.AddCommand(newDoctorCmd())
-	cmd.AddCommand(newServiceCmd())
 	cmd.AddCommand(newRunnerCmd())
 	cmd.AddCommand(newRegisterCmd())
 	cmd.AddCommand(newRunCmd())
@@ -54,6 +53,7 @@ func newRootCmd(out, errOut io.Writer) *cobra.Command {
 	cmd.AddCommand(newCacheCmd())
 	cmd.AddCommand(newCompletionCmd(cmd))
 	cmd.AddCommand(newWebCmd())
+	cmd.AddCommand(newKeysCmd())
 
 	return cmd
 }

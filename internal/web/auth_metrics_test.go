@@ -14,6 +14,7 @@ import (
 
 	"github.com/adrijshikhar/actr/internal/history"
 	"github.com/adrijshikhar/actr/internal/monitor"
+	"github.com/adrijshikhar/actr/internal/webauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,65 +30,6 @@ func (m *mockTelemetryHistoryStore) GetTelemetryHistory(_ context.Context, runID
 	m.lastRun = runID
 	m.lastLim = limit
 	return m.samples, nil
-}
-
-func TestServer_AuthTokenAndCookieExchange(t *testing.T) {
-	srv := NewServer(ServerConfig{
-		Host:      "0.0.0.0",
-		AuthToken: "super-secret-token",
-	})
-
-	// 0. Minimal /api/health probe stays unauthenticated even with AuthToken set
-	req := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/health", nil)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	// 1. Unauthenticated /api request returns 401
-	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/status", nil)
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-
-	// 2. Bearer token succeeds even on non-loopback Host
-	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/status", nil)
-	req.Header.Set("Authorization", "Bearer super-secret-token")
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	// 3. Browser GET /?token=... exchanges for HttpOnly SameSite=Strict cookie and redirects to /
-	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/?token=super-secret-token&view=metrics", nil)
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusFound, rec.Code)
-	assert.Equal(t, "/?view=metrics", rec.Header().Get("Location"))
-	cookies := rec.Result().Cookies()
-	require.Len(t, cookies, 1)
-	assert.Equal(t, authCookieName, cookies[0].Name)
-	assert.True(t, cookies[0].HttpOnly)
-	assert.Equal(t, http.SameSiteStrictMode, cookies[0].SameSite)
-
-	// 4. Subsequent /api request with cookie succeeds
-	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/status", nil)
-	req.AddCookie(cookies[0])
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	// 5. Protocol-relative path cannot trigger an open redirect
-	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490//evil.com/?token=super-secret-token", nil)
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusFound, rec.Code)
-	assert.Equal(t, "/evil.com", rec.Header().Get("Location"))
-
-	// 6. Wrong token still returns 401
-	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/api/status", nil)
-	req.Header.Set("Authorization", "Bearer wrong-token")
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
 func TestServer_HandleMetricsHistory(t *testing.T) {
@@ -140,47 +82,25 @@ func TestServer_SecurityHeadersAndHostBypassRemoved(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
 
-func TestServer_TokenRedirectRejectsBackslashAndControlChars(t *testing.T) {
-	srv := NewServer(ServerConfig{
-		Host:      "0.0.0.0",
-		AuthToken: "super-secret-token",
-	})
-
-	cases := []struct {
-		name   string
-		target string
-	}{
-		{"backslash", `/\evil.com?token=super-secret-token`},
-		{"crlf", "/ok\r\nSet-Cookie:x?token=super-secret-token"},
-		{"tab", "/ok\tevil?token=super-secret-token"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/", nil)
-			req.URL.Path = strings.SplitN(tc.target, "?", 2)[0]
-			req.URL.RawQuery = "token=super-secret-token"
-			rec := httptest.NewRecorder()
-			srv.ServeHTTP(rec, req)
-			assert.Equal(t, http.StatusFound, rec.Code)
-			assert.Equal(t, "/", rec.Header().Get("Location"))
-		})
-	}
-}
-
 func TestServer_SecureCookieOption(t *testing.T) {
-	srv := NewServer(ServerConfig{
-		Host:         "0.0.0.0",
-		AuthToken:    "super-secret-token",
-		SecureCookie: true,
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:18490/?token=super-secret-token", nil)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusFound, rec.Code)
-	cookies := rec.Result().Cookies()
-	require.Len(t, cookies, 1)
-	assert.True(t, cookies[0].Secure)
+	for _, cfg := range []ServerConfig{
+		{PublicURL: "https://a.example"},
+		{Host: "0.0.0.0"},
+	} {
+		srv := NewServer(cfg)
+		key := newKey(t, srv, "boss", webauth.Admin)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18490/api/login", strings.NewReader(`{"key":"`+key+`"}`))
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		cookies := rec.Result().Cookies()
+		require.Len(t, cookies, 1)
+		assert.Equal(t, cfg.PublicURL != "", cookies[0].Secure)
+		assert.True(t, cookies[0].HttpOnly)
+		assert.Equal(t, http.SameSiteStrictMode, cookies[0].SameSite)
+		assert.Equal(t, "/", cookies[0].Path)
+		assert.Equal(t, 30*24*60*60, cookies[0].MaxAge)
+	}
 }
 
 func TestServer_OriginStrictHostPortMatch(t *testing.T) {

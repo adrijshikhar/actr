@@ -1,4 +1,5 @@
 import { request } from '@/lib/api';
+import { openEventStream } from '@/lib/eventStream';
 import type { LogPage, LogStreamHandlers } from '../runners/logSession';
 
 export interface DaemonEntry {
@@ -34,24 +35,22 @@ export function fetchDaemonLog(
 }
 
 export function openDaemonLogStream(filters: DaemonLogFilters, cursor: number, handlers: LogStreamHandlers<DaemonEntry>) {
-  const source = new EventSource(`/api/daemon-log/stream?${daemonQuery({ ...filters, cursor })}`);
-  source.onopen = handlers.open;
-  source.onerror = handlers.error;
-  const receive = (message: MessageEvent<string>) => {
-    try {
-      handlers.event(JSON.parse(message.data) as DaemonEntry, Number(message.lastEventId));
-    } catch {
-      handlers.error();
-    }
-  };
-  const reset = () => handlers.reset?.();
-  source.addEventListener('daemon-log', receive as EventListener);
-  source.addEventListener('reset', reset);
-  return () => {
-    source.onopen = null;
-    source.onerror = null;
-    source.removeEventListener('daemon-log', receive as EventListener);
-    source.removeEventListener('reset', reset);
-    source.close();
-  };
+  const close = openEventStream(`/api/daemon-log/stream?${daemonQuery({ ...filters, cursor })}`, {
+    open: handlers.open,
+    error: handlers.error,
+    event: (type, data, lastEventId) => {
+      if (type === 'reset') {
+        handlers.reset?.();
+        return;
+      }
+      if (type !== 'daemon-log') return;
+      try {
+        handlers.event(JSON.parse(data) as DaemonEntry, Number(lastEventId));
+      } catch {
+        close();
+        handlers.error();
+      }
+    },
+  });
+  return close;
 }

@@ -66,7 +66,7 @@ kill -KILL -- -<PGID>
 actr runner stop
 ```
 
-`actr service stop` does the same. Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 30 s first. Do not count on these 30 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
+`actr runner stop` does the same. Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 30 s first. Do not count on these 30 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
 
 ```
 ps -axo pid,command | grep "[a]ctr run "
@@ -95,7 +95,7 @@ pgrep -fl <name-of-process>
 
 For Docker steps, run `docker ps`. If a container from a job is still there, remove it with `docker rm -f <container-id>`.
 
-**5. Dashboard.** `actr web stop` stops only the web dashboard (PID in `<config-dir>/web.pid`). It does not touch the runner or its jobs.
+**5. Dashboard.** `actr web stop` stops only the dashboard service, and `Ctrl+C` stops `actr web` in a terminal. Neither touches the runner or its jobs.
 
 ## Known limits
 
