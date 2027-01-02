@@ -43,7 +43,7 @@ actr doctor                # check prerequisites, git, node, and toolchain depen
 - **Local run & log persistence** — automatically preserves past job metadata, duration, peak vitals (CPU/RSS), and full ANSI-colored step logs in `~/.actr/history.db`.
 - **Offline history browsing** — inspect historical runs anytime with `actr monitor` even when the daemon is stopped, with seamless background auto-reconnect when the runner starts.
 - **Pluggable Runner Secret Vault** — zero-SDK credential management with native macOS Keychain out-of-the-box, authenticated Argon2id + AES-256-GCM file vaults, HashiCorp Vault KV v2, and AWS Secrets Manager.
-- **Fork Guard & Automatic Masking** — default-deny security policy preventing secret resolution on untrusted fork PRs, with guaranteed `***` redaction across step logs and stdout.
+- **Fork Guard & Automatic Masking** — default-deny security policy that keeps vault secrets out of untrusted fork PRs, with `***` redaction of known secrets in step logs and stdout.
 - **Decoupled daemon architecture** — background daemon runs headlessly; terminal monitor attaches/detaches over a Unix socket (`~/.actr/daemon.sock`) without interrupting jobs.
 - **Strict workspace hygiene** — credentials, runner state, and IPC socket live exclusively in `~/.actr/` (`0600` permissions), never polluting your repository.
 - **Self-healing & unattended** — automated token refresh, session recovery, and process-group isolation (`-pgid`) on cancellation.
@@ -141,7 +141,7 @@ actr monitor --demo           # launch simulation showcasing live and historical
 
 ## 🗄️ Local Run & Log Persistence
 
-Every workflow execution processed by `actr` is automatically persisted in a local SQLite file, `~/.actr/history.db`. No external database or background infrastructure is needed.
+`actr` records each job it starts in a local SQLite file, `~/.actr/history.db`. A job rejected before it starts (a `container:` job without Docker) is not recorded, and nothing is recorded if the file cannot be opened. No external database or background infrastructure is needed.
 
 ### Storage Layout
 
@@ -183,7 +183,16 @@ Configure automatic log and run pruning via `~/.actr/config.yaml`:
 ```yaml
 retention:
   max_runs: 50         # Retain up to 50 runs (default: 50)
-  max_disk_mb: 200     # Prune oldest runs when total logs exceed 200 MB (default: 200 MB, or 500 MB with several repositories)
+  max_disk_mb: 200     # Prune oldest runs when total logs exceed 200 MB (default: 200 MB)
+```
+
+In multi-repo mode (`version: "1"` with `repos:`, even with one repository), put the block under `global:`. The disk default there is 500 MB.
+
+```yaml
+global:
+  retention:
+    max_runs: 50
+    max_disk_mb: 500
 ```
 
 When either limit is exceeded after a job finishes, `actr` deletes the oldest finished runs from `history.db`.
@@ -315,9 +324,9 @@ When multiple providers are defined, `actr` cascades through them in priority or
 ### Security Guarantees
 
 1. **Fork Guard Execution Policy**:
-   Untrusted pull requests (originating from forks where `GITHUB_HEAD_REF_REPO != GITHUB_REPOSITORY`) are strictly blocked from resolving secrets. An audit warning is logged and environment variables remain empty, preventing secret exfiltration through malicious PR workflows. Trusted `push`, `workflow_dispatch`, same-repo PRs, and local executions resolve secrets normally.
+   Untrusted pull requests (originating from forks where `GITHUB_HEAD_REF_REPO != GITHUB_REPOSITORY`) never receive vault secrets. `actr` still looks the key up, then logs a notice and leaves the variable empty. Trusted `push`, `workflow_dispatch`, same-repo PRs, and local executions resolve secrets normally.
 2. **Automatic Output Redaction**:
-   All secrets resolved from the vault are registered with `SecretMasker` and dynamically sanitized to `***` across stdout, stderr, and step logs.
+   Secrets resolved from the vault are registered with `SecretMasker` and replaced with `***` in stdout, stderr, and step logs. Lines shorter than 3 characters are not masked, and one job holds at most 10,000 masks.
 3. **Zero CGO & Zero Cloud SDKs**:
    Built with pure Go standard library primitives, maintaining instant startup, cross-compilation portability, and a lean ~24MB static binary.
 

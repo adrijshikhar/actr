@@ -6,7 +6,7 @@ Checked against v0.5.0.
 
 - actr does not upload step logs to GitHub. The run service calls in the code are acquire, renew and complete. Complete sends the conclusion, outputs and step results, not logs. The reported `BlobNotFound` on the log download fits this. Reported by users, not checked here.
 - Step output stays on the machine, in the daemon log and in the run history database.
-- Known secret values are masked before a line is written anywhere.
+- actr masks known secret values before it writes a step line. The mask has limits (see Secrets).
 
 ## Where things are
 
@@ -33,13 +33,9 @@ Checked against v0.5.0.
    sqlite3 ~/.actr/history.db "SELECT log_line FROM step_logs WHERE run_id = '<run-id>' AND step_id = '<step-id>' ORDER BY line_num;"
    ```
 
-4. **Keep your own copy:** in a workflow step, write the output to a file. `RUNNER_TEMP` is set by actr.
+4. **Keep your own copy:** add `> step.log` to the command above. The export is masked, as the stored lines are. Export before the run is pruned.
 
-   ```
-   mytool 2>&1 | tee "$RUNNER_TEMP/mytool.log"
-   ```
-
-   The file stays on the machine.
+   Do not copy tool output to a file inside a step, for example with `tee`. That file is not masked, and `tool | tee file` under `sh` reports success when the tool fails.
 
 **Artifact upload is not recommended.** actr has no artifact code. It passes `ACTIONS_RUNTIME_URL` and `ACTIONS_RESULTS_URL` into steps. Whether a third-party upload step works in v0.5.0 was not checked.
 
@@ -52,13 +48,15 @@ Checked against v0.5.0.
 
 ## Secrets
 
-- These values are masked in step output: the job token, the runtime token (`ACTIONS_RUNTIME_TOKEN`), the control token, and the job's secrets. Masking happens before a line is printed, sent to the monitor, or stored (`buildJobMasker` in `internal/engine/coordinator.go`, `SecretMasker` in `internal/engine/step_logger.go`).
+- These values are masked in step output: the job token, the runtime token (`ACTIONS_RUNTIME_TOKEN`), the control token, the job's secrets, values from the actr vault, and values that a step registers with `::add-mask::`. Masking happens before a line is printed, sent to the monitor, or stored (`buildJobMasker` in `internal/engine/coordinator.go`, `SecretMasker` in `internal/engine/step_logger.go`).
 - Masking works on the known values only. The code does no pattern matching, so a secret the job did not register is not masked. Read from the code; not tested.
-- A step output (`GITHUB_OUTPUT` value) that contains a masked secret is dropped. A notice goes to the step log.
+- Each line of a secret is trimmed. A line shorter than 3 bytes is not masked.
+- One job holds at most 10,000 mask values. Values added after that are not masked.
+- A step output (`GITHUB_OUTPUT` value) that contains a masked secret is not sent to GitHub as a job output. Later steps in the same job can still read it. A notice goes to the step log.
 
 ## Known limits
 
 - No step logs reach GitHub for actr jobs.
 - actr does not rotate `daemon.log`.
 - Masking depends on the known values list above.
-- The cancel warning from lease renewal shows in `actr monitor` and the web view, not in `daemon.log`.
+- The cancel warning from lease renewal can show live in the web run view only. `actr monitor`, `history.db` and `daemon.log` do not have it.

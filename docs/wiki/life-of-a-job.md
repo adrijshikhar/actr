@@ -8,13 +8,13 @@ Each step gives what happens, why, the function that does it, what you can see f
 
 ## How many jobs run at the same time
 
-There are two modes. Which one runs depends on `config.yaml`.
+There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 
-- **Single runner** (`actr run` with no multi-repo `config.yaml`): one job at a time. The loop in `newRunCmd` (`cmd/actr/run.go`) runs the job inside the loop, so it does not poll until the job ends.
-- **Multi-repo** (`config.yaml` with `version: "1"` and `repos:`): jobs run in parallel up to two limits.
+- **Single runner** (`actr run` with no multi-repo `config.yaml` or `config.yml`): one job at a time. The loop in `newRunCmd` (`cmd/actr/run.go`) runs the job inside the loop, so it does not poll until the job ends.
+- **Multi-repo** (`config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map): jobs run in parallel up to two limits.
   - `global.max_concurrent_jobs` caps all repositories together. Missing or `0` means 2 (`LoadSupervisorConfig`, `internal/config/multirepo.go`). Enforced by `ResourceManager` (`internal/supervisor/resource.go`).
   - `repos.<alias>.max_concurrent_jobs` caps one repository. Missing or `0` means 1. Enforced by `repoSem` in `RepoWorker` (`internal/supervisor/worker.go`).
-  - Running jobs never exceed the global value, and never exceed the sum of the repository values.
+  - A new job starts only when both limits have room. Lowering a limit does not stop running jobs.
 - `actr register` in multi-repo mode writes global 2 when it creates the file, and repository 1 (`cmd/actr/register.go`).
 - The global value can be changed without a restart: SIGHUP or `POST /reload` calls `Supervisor.Reload`, which resizes the limit.
 
@@ -24,7 +24,7 @@ There are two modes. Which one runs depends on `config.yaml`.
 - **Why:** GitHub needs a runner identity that holds a public key.
 - **Code:** `RegisterRunner` (`internal/protocol/register.go`). It posts to the registration URL with `Authorization: RemoteAuth <token>`. It then adds the agent to the pool with a new 2048-bit RSA public key (`GenerateRSAKeyPair`).
 - **Outside:** the "Successfully registered runner" message. Files appear in the config folder (`.runner`, `.credentials`, `.credentials_rsaparams`).
-- **On failure:** nothing is written. Files are saved only after `RegisterRunner` succeeds.
+- **On failure:** if `RegisterRunner` fails, no runner files are written. A later save error can leave some of them, such as `.runner`.
 
 ## 2. Start the daemon
 
@@ -55,7 +55,7 @@ There are two modes. Which one runs depends on `config.yaml`.
 - **Supervisor order:** the worker acquires a global permit (`resMgr.Acquire`), then acknowledges. If the global limit is full, the message waits unacknowledged until a permit is free.
 - **Ack:** `POST <broker>/acknowledge?sessionId=…&status=Online` with `runnerRequestId`.
 - **Outside:** log "failed to ack message" (supervisor) or "failed to acknowledge message" (single runner).
-- **On failure:** supervisor: an ack error ends the dispatch; the job is not run; no completion is sent. Single runner: an ack error is logged and the job runs anyway. This repository contains no retry for a failed ack.
+- **On failure:** supervisor: an ack error ends the dispatch; the job is not run; no completion is sent. Single runner: an ack error is logged and the job runs anyway. The only retry: on HTTP 401, `AcknowledgeMessage` refreshes the token and tries once more.
 
 ## 6. Get the job's content
 
@@ -67,10 +67,10 @@ There are two modes. Which one runs depends on `config.yaml`.
 
 ## 7. Prepare the workspace
 
-- **Driver choice:** `resolveDriver` picks the docker driver when the job has a `container:`, and the host driver otherwise.
+- **Driver choice:** `resolveDriver` picks the docker driver when the job has a `container:`, and the default driver otherwise. The default is the host driver. It is docker if you set it (single runner: `--driver`, `ACTR_DRIVER` or `driver.default`; multi-repo: `driver: docker` on the repository). The docker driver needs a job with a `container:` image. In multi-repo mode, container jobs need `driver: docker`.
 - **Code:** `ExecuteJob` → `prepareJobWorkspace` (`internal/engine/coordinator.go`). It creates `<work>/_temp/<job id>` (mode `0700`), `<work>/_tool` (or `RUNNER_TOOL_CACHE`), and `<work>/<job name>[-suffix]`. The job folder is deleted and recreated first. Then `hydrateJobEnvironment` sets the `RUNNER_*` and `GITHUB_*` values. Then the driver's `PrepareJob` runs.
-- **Where `<work>` is:** `_work` in the config folder. In multi-repo mode, `repos/<alias>/_work`. In single-runner mode, the stored `WorkFolder` is used as written, so a relative value resolves against the process's current folder.
-- **Outside:** the folder under `_work/`.
+- **Where `<work>` is:** the stored `WorkFolder`, `_work` by default. In multi-repo mode, a relative value resolves against the repository's config folder (normally `repos/<alias>`), and an absolute path is used as is. In single-runner mode, a relative value resolves against the process's current folder.
+- **Outside:** the folder under `<work>/`.
 - **On failure:** `ExecuteJob` returns a failure completion. No step runs.
 
 ## 8. Lease renewal
@@ -79,7 +79,7 @@ There are two modes. Which one runs depends on `config.yaml`.
 - **Code:** `startLeaseRenewal` (`internal/engine/coordinator.go`). The interval comes from `renewInterval`, which defaults to 50 seconds. `WithRenewInterval` is never called in this repository, so 50 seconds always applies.
 - **If the server says the job is gone or cancelled** (HTTP 404, 409 or 410, or text "cancelled", "canceled" or "expired"), the job context is cancelled. Running step processes get SIGKILL. Three HTTP 401 answers in a row also cancel the job.
 - **Other renewal errors** are dropped silently.
-- **Outside:** a `::warning::` line in the job's step log when the lease is lost.
+- **Outside:** the running step is killed. The lease warning has no step id, so the monitor drops it (`applyStepLogLocked`).
 - **Cancel at GitHub:** actr does not handle GitHub's cancel message, so this renewal is the only way it can notice a cancel. See [cancelling.md](cancelling.md).
 
 ## 9. Resolve actions
@@ -88,7 +88,7 @@ There are two modes. Which one runs depends on `config.yaml`.
 - **Download:** `ActionResolver.Resolve` (`internal/action/resolver.go`) fetches `https://codeload.github.com/<owner>/<repo>/tar.gz/<version>` once. The result goes to `<work>/_actions/<owner>/<repo>/<version>`. A lock file and a `.completed` marker guard it. Limits: 20,000 entries, 500 MB in total, 100 MB per file. Extraction refuses paths that leave the folder.
 - **Node:** `HostNodeDetector.Detect` (`internal/action/node.go`) checks, in order: the configured path, `ACTR_NODE_PATH`, `PATH`, and then version-manager folders and standard locations.
 - **Run:** `ExecuteNodeAction` (`internal/action/runner.go`) runs `node <main file>`. It sets `INPUT_*` variables in both hyphen and underscore forms, and sets `AGENT_TOOLSDIRECTORY`.
-- **Not allowed:** Node actions inside container jobs. Actions that are not `node*` fail.
+- **Not allowed:** Node actions inside container jobs. Actions that are not `node*` fail. `actions/checkout` is the exception: it is a built-in script and also runs in container jobs.
 - **Outside:** resolve and parse errors appear in the step log.
 - **On failure:** the step fails with the action's exit code, or 1.
 
@@ -98,7 +98,7 @@ There are two modes. Which one runs depends on `config.yaml`.
 
 1. **Condition.** An empty `if:` runs the step only while nothing has failed (`shouldExecuteStep`, `internal/engine/expression.go`). An `if:` that calls `success()`, `failure()`, `always()` or `cancelled()` is honoured.
 2. **Command files.** `createStepCommandFiles` makes `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH` and `GITHUB_STATE` files in `_temp`.
-3. **Environment.** The cumulative job environment plus the step's own. An empty value is looked up in the vault (`prepareStepEnvironment`). Lookups are refused for untrusted events. Trusted events are push, workflow_dispatch, same-repo pull requests and local runs. When a secret is found but the event is untrusted, a notice is logged. Found values are masked.
+3. **Environment.** The cumulative job environment plus the step's own. An empty value is looked up in the vault (`prepareStepEnvironment`), for every event. Secrets are not injected for untrusted events. Trusted events are push, workflow_dispatch, same-repo pull requests and local runs. When a secret is found but the event is untrusted, a notice is logged. Found values are masked.
 4. **Working directory.** On the host, it must be inside the job folder. It is created if missing.
 5. **Run.** A script step goes through `executeStep` to the driver's `ExecuteStep`. On the host (`internal/driver/host/host.go`), the script is written to `RUNNER_TEMP` and run with `sh <file>` in its own process group. Output goes to the step logger, which forwards it to the monitor. Checkout steps are built into the engine (`isCheckoutStep`, `generateCheckoutScript`), and their script starts with `set -e`.
 6. **Result.** Exit 0: the command files are read (`ingestStepCommandFiles`): `PATH`, env, outputs, state. Non-zero: the step fails, the job is marked failed, and later steps without `if:` are skipped.
@@ -108,23 +108,23 @@ There are two modes. Which one runs depends on `config.yaml`.
 
 ## 11. Post-step hooks
 
-- **What:** an action can register a `post` script. These run after all steps, in reverse order of registration (`executePostHooks`), even when the job failed or was cancelled.
+- **What:** an action can register a `post` script. These run after all steps, in reverse order of registration (`executePostHooks`). A script runs only if its `post-if` condition passes. The default is `always()`, which includes failed and cancelled jobs.
 - **Context:** they get a fresh context from `context.WithoutCancel` with a 5-minute limit, and `STATE_*` values from `GITHUB_STATE`.
 - **On failure:** a failing hook turns a successful job into a failed one.
 
-## 12. Report the result
+## 12. Clean up
 
-- **What:** `POST <run service>/completejob` with the plan id, job id, conclusion (`success`, `failure` or `cancelled`), outputs and per-step results (`CompleteJobRequest`, `NormalizeConclusion`).
-- **Code:** `dispatchJob` (`internal/supervisor/worker.go`) and `executeSingleTenantJob` (`cmd/actr/run.go`). The call uses the job token, a 15-second timeout and `context.WithoutCancel`. The response cap is 1 MB.
-- **Outside:** single runner logs "failed to report job completion" on error.
-- **On failure:** the single runner returns the error. The supervisor discards it (`_ = runClient.CompleteJob`). Nothing retries.
-
-## 13. Clean up
-
-- **Order** (defers run last in, first out, in `ExecuteJob`): post-step hooks; the driver's `CleanupJob` (the docker driver removes the container with a 10-second timeout; the host driver clears limits); stop lease renewal; finish monitoring (run row, peak vitals) and end the trace span.
+- **Order** (defers run last in, first out, in `ExecuteJob`): post-step hooks; stop lease renewal; the driver's `CleanupJob` (10-second timeout; the docker driver removes the container; the host driver clears limits); finish monitoring (run row, peak vitals); end the trace span. Then the caller reports the result (step 13). The lease is not renewed during cleanup.
 - **Per step:** the command files and the script file are deleted.
 - **Kept:** the job folder and `_temp/<job>`. Nothing removes them when the job ends. The next job with the same folder name deletes it first.
 - **On failure:** cleanup errors are ignored.
+
+## 13. Report the result
+
+- **What:** `POST <run service>/completejob` with the plan id, job id, conclusion (`succeeded`, `failed` or `canceled`), outputs and per-step results (`CompleteJobRequest`, `NormalizeConclusion`).
+- **Code:** `dispatchJob` (`internal/supervisor/worker.go`) and `executeSingleTenantJob` (`cmd/actr/run.go`), after `ExecuteJob` returns. The call uses the job token, or the broker token when the job has none (`ResolveControlToken`). It has a 15-second timeout and uses `context.WithoutCancel`. The response cap is 1 MB.
+- **Outside:** single runner logs "failed to report job completion" on error.
+- **On failure:** the single runner returns the error. The supervisor discards it (`_ = runClient.CompleteJob`). Nothing retries.
 
 ## 14. History
 
@@ -148,6 +148,6 @@ There are two modes. Which one runs depends on `config.yaml`.
 - The supervisor drops completion errors. Nothing retries a failed completion.
 - The supervisor does not log at info level when a job starts.
 - A panic in a single-runner job is not recovered. The daemon exits, and the OS service restarts it. Supervisor workers recover panics.
-- Only `node*` actions run. Container jobs cannot run actions.
+- Only `node*` actions run. Container jobs cannot run actions, except the built-in `actions/checkout`.
 - Lease renewal runs every 50 seconds. No config key changes that.
 - What GitHub does with an unacknowledged message, or with a job whose runner died, is not in this repository.

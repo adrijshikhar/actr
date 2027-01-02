@@ -21,7 +21,7 @@ For how actr works inside, what a runner's state means, and which workflow featu
 
 ## 1. The 5-Minute Adoption Path
 
-Adopting `actr` requires **zero changes to your existing CI steps, scripts, or Marketplace actions**. You only need to install `actr`, register your machine as a runner, and update the `runs-on` field in your workflow YAML.
+Most workflows need one change: the `runs-on` field. Install `actr`, register your machine as a runner, and update that field. Some features are not supported, such as composite and Docker actions, `services:` and `defaults.run`. Check your workflow against [workflow support](docs/wiki/workflow-support.md) first.
 
 ### Step 1: Install `actr`
 
@@ -255,13 +255,6 @@ jobs:
           # Public fork PRs run on safe cloud runners; trusted repo PRs or main pushes run on actr
           - platform: macOS
             runner: ${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.use_actr)) && fromJSON('["self-hosted", "macOS"]') || 'macos-latest' }}
-      matrix:
-        include:
-          - os-name: Linux
-            runner: ubuntu-latest
-          - os-name: macOS (actr)
-            runner: [self-hosted, macOS]
-    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -381,7 +374,7 @@ GitHub Actions communicate dynamically between steps using special filesystem co
 | `$GITHUB_PATH` | Line-delimited directories to add to `$PATH` | Directories are sanitized, validated, and prepended to `$PATH` for all subsequent steps. |
 | `$GITHUB_ENV` | Key-value environment variables | Parsed (supporting single-line `KEY=VAL` and EOF delimiter multiline blocks) and merged into cumulative step environment. |
 | `$GITHUB_STATE` | Persisted state for post-step cleanup | Captured in the step execution record and passed as `STATE_*` variables to the action's post hook. |
-| `$GITHUB_OUTPUT` | Step outputs accessible via `${{ steps.<id>.outputs.* }}` | Captured in memory and propagated to subsequent step expressions. |
+| `$GITHUB_OUTPUT` | Step outputs accessible via `${{ steps.<id>.outputs.* }}` | Captured in memory for later steps. `steps.<id>` is empty when the step has a `name:` that differs from its `id:` ([details](docs/wiki/workflow-support.md#steps)). |
 
 ---
 
@@ -390,9 +383,9 @@ GitHub Actions communicate dynamically between steps using special filesystem co
 Actions frequently require cleanup or caching after the job completes (e.g. `actions/setup-go` saving cache tarballs or `actions/upload-artifact` finalizing uploads).
 
 1. **LIFO Stack (Reverse Execution Order)**:
-   Post hooks are queued in order of appearance and executed in **reverse (Last-In, First-Out)** order at job completion.
+   Post hooks are queued in order of appearance and executed in **reverse (Last-In, First-Out)** order at job completion, if their `post-if` allows it (default `always()`).
 2. **Context Decoupling (`context.WithoutCancel`)**:
-   Even if a job is cancelled by the user or times out, post-step hooks execute with an independent 5-minute timeout window via `context.WithoutCancel(jobCtx)`.
+   Even if a job is cancelled by the user or times out, post-step hooks run in one shared 5-minute window via `context.WithoutCancel(jobCtx)`.
 3. **State Restoration**:
    Values written to `$GITHUB_STATE` during the main execution step are automatically injected into the post-step script as:
    ```text
@@ -410,8 +403,10 @@ Log retention is automatically pruned based on configurable limits in `~/.actr/c
 ```yaml
 retention:
   max_runs: 50         # Retain up to 50 workflow runs
-  max_disk_mb: 200     # Prune oldest runs when logs exceed 200 MB (default 500 MB with several repositories)
+  max_disk_mb: 200     # Prune oldest runs when logs exceed 200 MB (default 200 MB)
 ```
+
+In multi-repo mode (`version: "1"` with `repos:`, even with one repository), nest `retention:` under `global:`. The disk default there is 500 MB.
 
 ### Offline History Browsing
 Even when the `actr` daemon service is stopped, you can browse all previous runs and ANSI step logs using:
@@ -459,7 +454,11 @@ If you want to manually purge cached actions or downloaded toolchains:
 ```bash
 rm -rf ~/.actr/_work/_actions/*     # Clear downloaded action cache
 rm -rf ~/.actr/_work/_tool/*        # Clear cached toolchains (Node/Go/Python)
-rm -f ~/.actr/history.db*           # Clear run history and logs (stop the service first)
+# Clear run history and logs. First stop every process that uses them:
+# run the two stop commands, and close any `actr run` or `actr monitor`.
+actr service stop
+actr web stop
+rm -f ~/.actr/history.db ~/.actr/history.db-wal ~/.actr/history.db-shm
 ```
 
 ---
@@ -472,7 +471,7 @@ rm -f ~/.actr/history.db*           # Clear run history and logs (stop the servi
 - **Check GitHub API**: Run `gh api repos/<owner>/<repo>/actions/runners` and verify your runner reports `"status": "online"`.
 
 ### Q: Can I run both Docker and Host steps?
-Yes. By default, `actr` executes steps directly on the host using your native compilers and runtimes. When container steps are requested, `actr` seamlessly drives the local Docker daemon without requiring container overhead for simple host steps.
+Yes. By default, `actr` executes steps directly on the host using your native compilers and runtimes. A job with `container:` runs in the local Docker daemon instead. With several repositories, that repository needs `driver: docker`, and then runs only `container:` jobs.
 
 ### Q: How do I view logs in real time from the command line?
 Run `actr monitor` for the rich TUI dashboard, or inspect the raw background daemon log at:

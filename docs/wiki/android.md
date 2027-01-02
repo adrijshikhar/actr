@@ -13,7 +13,7 @@ File names are under `internal/` unless another path is given.
 - Program start: programs in Termux go through `/system/bin/linker64` (`platform/termux_exec.go` `wrapTermuxExec`). Other OSes use a plain `exec`.
 - Host environment: on Android, `LD_PRELOAD` is kept only when it is Termux's `libtermux-exec` in `$PREFIX/lib` (`isAllowedTermuxPreload`).
 - Services: runit with `sv` (`service/runit_termux.go`), not launchd or systemd.
-- No browser: `IsHeadless` is true (`platform/default_android.go`).
+- Browser: `IsHeadless` is true, but registration can still open a URL with `termux-open-url` when that command exists (`platform/default_android.go`, `platform/termux_exec.go`).
 - Why the linker is used: the code does not say. The commit `1155385` (PR #34) is titled "route Termux execve via linker64 and validate shebang interpreters". The reason was not checked.
 
 ## How a program starts
@@ -24,7 +24,7 @@ File names are under `internal/` unless another path is given.
 2. The file is executable.
 3. It is an ELF binary, or a `#!` script whose interpreter is also inside Termux.
 
-A binary runs as `linker64 <binary> <args>`. A script runs as `linker64 <interpreter> <script> <args>`. Script chains are followed up to 4 levels deep.
+A binary runs as `linker64 <binary> <args>`. A script runs as `linker64 <interpreter> [shebang-argument] <script> <args>`. Script chains are followed up to 4 levels deep.
 
 Calls that go through the wrapper:
 
@@ -78,7 +78,8 @@ actr service status
 ## Docker
 
 - The Docker driver has no build tag, so it is built for Android too.
-- It is used when a job sets `container:`, or when `--driver docker` is given (`cmd/actr/run.go`). Detection is in `cmd/actr/di.go` `DetectDockerDriver`.
+- Single runner: a job with `container:` uses it. `--driver docker` sends every job to it, so each job then needs a container image (`cmd/actr/run.go`, `driver/docker/docker.go` `PrepareJob`). Detection is in `cmd/actr/di.go` `DetectDockerDriver`.
+- Multi-repo: set `driver: docker` for the repository (`supervisor/worker.go` `NewRepoWorker`). Then each of its jobs needs a container image. Without the setting, `container:` jobs fail.
 - It needs a reachable Docker daemon.
 - Not checked on a device: whether Termux can run a Docker daemon.
 - Without one, a `container:` job fails with "Docker driver is not enabled/available" (`engine/coordinator.go` `resolveDriver`).
@@ -93,7 +94,7 @@ Set them under `limits:` in the runner config: `cpu`, `memory`, `pids`, `timeout
 - First try: write cgroup v2 limits under `/sys/fs/cgroup/actr` (`tryCgroupsV2`). This needs that directory to be writable. Not checked on Termux.
 - Fallback (`applyWatchdog`):
   - CPU: only lowers the priority (nice 10). It is not a cap.
-  - Memory: every 100 ms, the watchdog reads the RSS of the process tree and kills it above the limit (`processWatchdog.run`).
+  - Memory: every 100 ms, the watchdog reads the RSS of the process tree (`processWatchdog.run`). Above the limit, it sends SIGKILL to the step's process group, or to the step shell if that fails. Processes in other groups can survive. If it cannot read the step shell's memory, it stops watching for the rest of the step.
   - Pids: not enforced.
 - `limits: timeout:` cancels the whole job (`engine/coordinator.go` `ExecuteJob`).
 
@@ -104,7 +105,7 @@ limits:
   timeout: 2h
 ```
 
-Check the exact unit syntax in `config/config.go` before you use it.
+Memory units are in `config/limits.go` (`ParseMemory`). The timeout uses Go's `time.ParseDuration` (`config/config.go`).
 
 ## Install
 

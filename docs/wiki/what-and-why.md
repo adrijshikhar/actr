@@ -11,7 +11,7 @@ actr is one binary, `actr`. It registers a machine with a GitHub repository or o
 ## What actr is not
 
 - **Not a GitHub-hosted runner.** GitHub decides which jobs reach actr, using the `runs-on` labels. actr only takes what GitHub sends it.
-- **Not a container runner by default.** Steps run as host processes. A job uses Docker only when it names a `container:` image, or when the runner is set to the docker driver (`resolveDriver` in `internal/engine/coordinator.go`).
+- **Not a container runner by default.** Steps run as host processes. A job uses Docker only when it names a `container:` image, or when the runner is set to the docker driver (`resolveDriver` in `internal/engine/coordinator.go`). The docker driver needs a `container:` image in either case. In multi-repo mode, the repository also needs `driver: docker`.
 - **Not a log store at GitHub.** Step output goes to the local history database. No code path in the repository uploads step logs.
 - **Not a runner for every action.** Only actions with a `node` runtime run. Other action types fail the step with "unsupported action runner" (`executeActionStep`).
 - **Not a sandbox.** Steps run as the user that started the daemon. Resource limits are optional (see `limits` in [life-of-a-job.md](life-of-a-job.md#known-limits)).
@@ -24,7 +24,7 @@ These points come from [PRINCIPLES.md](../../PRINCIPLES.md). Each one was checke
 - **Host first.** A simple step starts a process with `os/exec` on the host (`ExecuteStep` in `internal/driver/host/host.go`). Docker is not needed for that.
 - **The daemon runs alone; the monitor attaches.** The daemon takes jobs. Monitors and the web dashboard connect to a Unix socket, `daemon.sock`. Closing a monitor does not touch a job.
 - **Runner files stay out of the workspace.** The host driver writes each step script into the job's `RUNNER_TEMP` folder and deletes it after the step (`ExecuteStep`).
-- **Secrets stay on the machine.** A vault fills only empty step variables. It does nothing for fork pull requests and other untrusted events (`prepareStepEnvironment`, `isTrustedContext`). Secret values are masked in logs.
+- **Secrets stay on the machine.** A vault fills only empty step variables. It injects nothing for fork pull requests and other untrusted events, though it still looks the name up (`prepareStepEnvironment`, `isTrustedContext`). Secret values are masked in logs.
 - **Unattended recovery.** The client refreshes its OAuth token when it expires and after one HTTP 401 (`maybeRefreshExpiredToken`, `refreshIfNeeded`). It creates a new session when the old one is gone (`CreateSession`). The poll loop backs off after errors (`runLoop`). Runs still marked `running` or `queued` when the daemon starts again are marked `interrupted` (`RecoverInterruptedRuns`).
 
 ## The parts
@@ -68,7 +68,7 @@ The default folder is `~/.actr`. `ACTR_CONFIG_DIR`, then `ACT_RUNNER_CONFIG_DIR`
 | `.credentials` | `register` | OAuth client id, auth URL and ID token. Mode `0600`. |
 | `.credentials_rsaparams` | `register` | RSA key parameters. Signs the OAuth assertion. |
 | `.session` | broker client | Id of the current broker session. Lets a stale session be deleted after HTTP 409. |
-| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `vault`, `global.web`. Multi-repo: a file with `version: "1"` and a `repos:` map. |
+| `config.yaml` (or `.yml`) | you | Optional. Single runner: `runner`, `limits`, `driver`, `retention`, `vault`, `global.web`. Multi-repo: a file with `version: "1"` and a non-empty `repos:` map. |
 | `repos/<alias>/` | `register --repo-alias` or multi-repo setup | Runner files for one repository. |
 | `daemon.lock` | `actr run` | Held while the daemon runs. A second daemon in the same folder refuses to start. |
 | `daemon.sock` | daemon | Socket for monitor and web. Removed when the monitor server stops. |
@@ -81,4 +81,4 @@ The default folder is `~/.actr`. `ACTR_CONFIG_DIR`, then `ACT_RUNNER_CONFIG_DIR`
 | `web.pid`, `web.log` | `actr web` (background mode) | Process id and log of the background dashboard. |
 | `runs/` | old versions | JSON run files from older versions. `actr run` deletes them when it finds them. |
 
-`_work` is relative to the folder the process starts in. The OS service sets that folder to the config folder. A manual `actr run` from elsewhere puts `_work` in the current folder.
+`_work` is the default work folder. A single runner resolves a relative value against the folder the process starts in. The OS service sets that folder to the config folder. A manual `actr run` from elsewhere puts `_work` in the current folder. In multi-repo mode, a relative value resolves against `repos/<alias>/`, and an absolute path is used as is.
