@@ -15,9 +15,10 @@ export const STATUS_OPTIONS = [
 ];
 
 /** How many runs the chosen filters give; null while unknown. */
-function useRunCount({ q, status, repo, endedSince }: HistoryFilters): number | null {
+function useRunCount({ q, status, repo, endedSince }: HistoryFilters, enabled: boolean): number | null {
   const [count, setCount] = React.useState<number | null>(null);
   React.useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setCount(null);
     fetchRuns(buildRunsQueryParams({ q, status, repo, endedSince }, 0, 1), controller.signal)
@@ -25,28 +26,29 @@ function useRunCount({ q, status, repo, endedSince }: HistoryFilters): number | 
       // The button then reads "Show runs"; the list itself reports request errors.
       .catch(() => {});
     return () => controller.abort();
-  }, [q, status, repo, endedSince]);
+  }, [q, status, repo, endedSince, enabled]);
   return count;
 }
 
 export interface HistoryFilterDrawerProps {
+  open: boolean;
   filters: HistoryFilters;
   repositories: string[];
   onApply: (status: string, repo: string) => void;
   onClose: () => void;
 }
 
-/** Mounted only while open, so the draft starts from the filters in use. */
-export function HistoryFilterDrawer({ filters, repositories, onApply, onClose }: HistoryFilterDrawerProps) {
+/** Keyed by opening, so the draft starts from the filters in use. */
+export function HistoryFilterDrawer({ open, filters, repositories, onApply, onClose }: HistoryFilterDrawerProps) {
   const [status, setStatus] = React.useState(filters.status);
   const [repo, setRepo] = React.useState(filters.repo);
-  const count = useRunCount({ ...filters, status, repo });
+  const count = useRunCount({ ...filters, status, repo }, open);
   const apply = (nextStatus: string, nextRepo: string) => { onApply(nextStatus, nextRepo); onClose(); };
   const repoOptions = [{ value: '', label: 'All' }, ...repositories.map((name) => ({ value: name, label: name }))];
   return (
     <Drawer
-      open
-      onOpenChange={(open) => { if (!open) onClose(); }}
+      open={open}
+      onOpenChange={(next) => { if (!next) onClose(); }}
       title="Filter runs"
       footer={
         <>
