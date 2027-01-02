@@ -1,6 +1,6 @@
 //go:build windows
 
-package vault
+package filelock
 
 import (
 	"fmt"
@@ -9,7 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func lockFile(f *os.File) error {
+// Lock waits for an exclusive lock on the open file f.
+func Lock(f *os.File) error {
 	var overlapped windows.Overlapped
 	flags := uint32(windows.LOCKFILE_EXCLUSIVE_LOCK)
 	if err := windows.LockFileEx(windows.Handle(f.Fd()), flags, 0, 1, 0, &overlapped); err != nil {
@@ -18,7 +19,8 @@ func lockFile(f *os.File) error {
 	return nil
 }
 
-func unlockFile(f *os.File) error {
+// Unlock releases the lock taken by Lock.
+func Unlock(f *os.File) error {
 	var overlapped windows.Overlapped
 	if err := windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &overlapped); err != nil {
 		return fmt.Errorf("unlock file failed: %w", err)
