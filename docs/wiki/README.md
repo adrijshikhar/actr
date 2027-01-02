@@ -21,6 +21,7 @@ To install and register a runner, read the [repository README](../../README.md).
 | Android and Termux | [android.md](android.md) |
 | Using actr from another computer; access keys | [remote.md](remote.md) |
 | Managing several servers in one dashboard | [remote.md](remote.md#several-servers) |
+| Letting an agent such as Claude Code look at actr over MCP | [remote.md](remote.md#connect-an-agent) |
 | Which folder holds which file | [what-and-why.md](what-and-why.md#the-folder-actr) |
 | Why the design rules exist | [PRINCIPLES.md](../../PRINCIPLES.md) |
 | How to install and register | [repository README](../../README.md) |
