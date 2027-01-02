@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +39,7 @@ var (
 	ErrNameTaken  = errors.New("a key with this name exists already")
 	ErrNoSuchKey  = errors.New("no key with this name")
 	ErrSettingKey = errors.New(`"(setting)" is auth_token in web.yaml or config.yaml, or ACTR_WEB_TOKEN: change it there`)
+	ErrLastKey    = errors.New("this is the last key that can log in")
 
 	errUnchanged = errors.New("nothing to change")
 )
@@ -51,6 +53,9 @@ type Key struct {
 	LastUsed time.Time `json:"last_used,omitzero"` // zero = never
 	Setting  bool      `json:"setting,omitempty"`
 }
+
+// Usable reports whether the key has not expired at now.
+func (k Key) Usable(now time.Time) bool { return k.Expires.IsZero() || now.Before(k.Expires) }
 
 // Access is what a valid key or session gives.
 type Access struct {
@@ -67,6 +72,8 @@ type state struct {
 	Keys     []storedKey `json:"keys,omitempty"`
 	Sessions []session   `json:"sessions,omitempty"`
 	Codes    []loginCode `json:"codes,omitempty"`
+	// Last use of the setting key, by its hash.
+	SettingUsed map[string]time.Time `json:"setting_used,omitempty"`
 }
 
 // damagedError means auth.json cannot be read or parsed.
@@ -112,7 +119,8 @@ func (s *Store) Keys() ([]Key, error) {
 	}
 	slices.SortFunc(keys, func(a, b Key) int { return cmp.Compare(a.Name, b.Name) })
 	if s.setting != nil {
-		keys = append([]Key{{Name: SettingName, Role: Admin, Setting: true}}, keys...)
+		setting := Key{Name: SettingName, Role: Admin, Setting: true, LastUsed: s.lastUsed(&s.data, -1)}
+		keys = append([]Key{setting}, keys...)
 	}
 	return keys, nil
 }
@@ -153,13 +161,18 @@ func (s *Store) CreateFirstKey() (string, error) {
 	if err := s.load(); err != nil {
 		return "", err
 	}
-	if s.setting != nil || len(s.data.Keys) > 0 {
+	usable := func(k storedKey) bool { return k.Usable(s.now()) }
+	if s.setting != nil || slices.ContainsFunc(s.data.Keys, usable) {
 		return "", nil
 	}
 	var key string
 	err := s.modify(func(st *state) error {
-		if len(st.Keys) > 0 {
+		if slices.ContainsFunc(st.Keys, usable) {
 			return errUnchanged
+		}
+		if i := indexOf(st.Keys, "main"); i >= 0 {
+			dropGrants(st, st.Keys[i].Hash)
+			st.Keys = slices.Delete(st.Keys, i, i+1)
 		}
 		key = s.addKey(st, "main", Admin, 0)
 		return nil
@@ -172,12 +185,19 @@ func (s *Store) CreateFirstKey() (string, error) {
 
 // RotateKey replaces a key, keeping its name, role and lifetime.
 func (s *Store) RotateKey(name string) (string, error) {
+	key, _, err := s.Rotate(name)
+	return key, err
+}
+
+// Rotate is RotateKey that also returns what was stored: the role may have changed since the caller looked.
+func (s *Store) Rotate(name string) (string, Key, error) {
 	if name == SettingName {
-		return "", ErrSettingKey
+		return "", Key{}, ErrSettingKey
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var key string
+	var stored Key
 	err := s.modify(func(st *state) error {
 		i := indexOf(st.Keys, name)
 		if i < 0 {
@@ -191,16 +211,38 @@ func (s *Store) RotateKey(name string) (string, error) {
 		st.Keys = slices.Delete(st.Keys, i, i+1)
 		dropGrants(st, old.Hash)
 		key = s.addKey(st, name, old.Role, lifetime)
+		stored = st.Keys[len(st.Keys)-1].Key
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", Key{}, err
 	}
-	return key, nil
+	return key, stored, nil
 }
 
 // RevokeKey removes a key with its sessions and codes.
 func (s *Store) RevokeKey(name string) error {
+	return s.revoke(name, func([]storedKey, int) error { return nil })
+}
+
+// RevokeKeyKeepingOne is RevokeKey that returns ErrLastKey, and changes nothing,
+// when nobody could log in afterwards. settingCounts says whether the setting key still can.
+func (s *Store) RevokeKeyKeepingOne(name string, settingCounts bool) error {
+	return s.revoke(name, func(keys []storedKey, i int) error {
+		if !keys[i].Usable(s.now()) || (settingCounts && s.setting != nil) {
+			return nil
+		}
+		for j, k := range keys {
+			if j != i && k.Usable(s.now()) {
+				return nil
+			}
+		}
+		return ErrLastKey
+	})
+}
+
+// revoke removes a key unless check, run under the lock, refuses.
+func (s *Store) revoke(name string, check func(keys []storedKey, i int) error) error {
 	if name == SettingName {
 		return ErrSettingKey
 	}
@@ -210,6 +252,9 @@ func (s *Store) RevokeKey(name string) error {
 		i := indexOf(st.Keys, name)
 		if i < 0 {
 			return ErrNoSuchKey
+		}
+		if err := check(st.Keys, i); err != nil {
+			return err
 		}
 		dropGrants(st, st.Keys[i].Hash)
 		st.Keys = slices.Delete(st.Keys, i, i+1)
@@ -247,27 +292,53 @@ func (s *Store) resolve(keys []storedKey, h []byte) (Access, int, bool) {
 		return Access{KeyName: SettingName, Role: Admin}, -1, true
 	}
 	for i, k := range keys {
-		if same(k.Hash, h) && (k.Expires.IsZero() || s.now().Before(k.Expires)) {
+		if same(k.Hash, h) && k.Usable(s.now()) {
 			return Access{KeyName: k.Name, Role: k.Role}, i, true
 		}
 	}
 	return Access{}, -1, false
 }
 
-func (s *Store) stale(k Key) bool { return s.now().Sub(k.LastUsed) >= lastUsedWriteStep }
+// lastUsed is the last use of the key at i of st, -1 for the setting.
+func (s *Store) lastUsed(st *state, i int) time.Time {
+	if i < 0 {
+		return st.SettingUsed[hex.EncodeToString(s.setting)]
+	}
+	return st.Keys[i].LastUsed
+}
 
-// touch writes the last use of the key at i of s.data, at most every 5 minutes.
+// markUsed records a use in st, at most every 5 minutes; false means nothing changed.
+func (s *Store) markUsed(st *state, i int) bool {
+	now := s.now()
+	if now.Sub(s.lastUsed(st, i)) < lastUsedWriteStep {
+		return false
+	}
+	if i >= 0 {
+		st.Keys[i].LastUsed = now
+		return true
+	}
+	if st.SettingUsed == nil {
+		st.SettingUsed = map[string]time.Time{}
+	}
+	st.SettingUsed[hex.EncodeToString(s.setting)] = now
+	return true
+}
+
+// touch writes the last use of the key at i of s.data, -1 for the setting.
 func (s *Store) touch(i int) {
-	if i < 0 || !s.stale(s.data.Keys[i].Key) {
+	// A damaged file is not written, so the setting does not try on every request.
+	if s.broken != nil || s.now().Sub(s.lastUsed(&s.data, i)) < lastUsedWriteStep {
 		return
 	}
-	h := s.data.Keys[i].Hash
+	h := s.setting
+	if i >= 0 {
+		h = s.data.Keys[i].Hash
+	}
 	err := s.modify(func(st *state) error {
 		_, j, ok := s.resolve(st.Keys, h)
-		if !ok || j < 0 || !s.stale(st.Keys[j].Key) {
+		if !ok || !s.markUsed(st, j) {
 			return errUnchanged
 		}
-		st.Keys[j].LastUsed = s.now()
 		return nil
 	})
 	if err != nil {
@@ -332,7 +403,12 @@ func (s *Store) modify(fn func(*state) error) error {
 		if err := os.MkdirAll(s.dir, 0o700); err != nil {
 			return fmt.Errorf("create config dir %s: %w", s.dir, err)
 		}
-		lock, err := os.OpenFile(filepath.Join(s.dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+		// A linked auth.json is locked next to its target, so all folders that share it use one lock.
+		lockDir := s.dir
+		if target, err := filepath.EvalSymlinks(filepath.Join(s.dir, authFile)); err == nil {
+			lockDir = filepath.Dir(target)
+		}
+		lock, err := os.OpenFile(filepath.Join(lockDir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
 			return fmt.Errorf("open %s: %w", lockFile, err)
 		}

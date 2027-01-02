@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,16 +50,18 @@ func TestKeysCreateListRotateRevoke(t *testing.T) {
 	out = mustRunKeys(t, dir, "", "list")
 	assert.NotContains(t, out, webauth.KeyPrefix)
 	assert.Regexp(t, `NAME +ROLE +CREATED +EXPIRES +LAST USED`, out)
-	day := time.Now().Format("2006-01-02")
-	assert.Regexp(t, `boss +admin +`+day+` +`+time.Now().Add(90*24*time.Hour).Format("2006-01-02")+` +never`, out)
-	assert.Regexp(t, `my-agent +observer +`+day+` +never +never`, out)
-
 	var listed struct {
 		Keys []webauth.Key `json:"keys"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(mustRunKeys(t, dir, "", "list", "--json")), &listed))
 	require.Len(t, listed.Keys, 2)
 	assert.Equal(t, "boss", listed.Keys[0].Name)
+	// The dates come from the keys, so a run across midnight still passes.
+	date := func(at time.Time) string { return at.Local().Format(time.DateOnly) }
+	boss, agent := listed.Keys[0], listed.Keys[1]
+	assert.Equal(t, 90*24*time.Hour, boss.Expires.Sub(boss.Created))
+	assert.Regexp(t, `boss +admin +`+date(boss.Created)+` +`+date(boss.Expires)+` +never`, out)
+	assert.Regexp(t, `my-agent +observer +`+date(agent.Created)+` +never +never`, out)
 
 	out = mustRunKeys(t, dir, "", "rotate", "my-agent", "--yes")
 	assert.Contains(t, out, `Access key "my-agent", observer (`)
@@ -160,6 +164,107 @@ func TestKeysDoNotOverwriteDamagedFile(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "{oops", string(data))
+}
+
+// onRead runs fn before the first answer is read, which is while the question waits.
+type onRead struct {
+	fn func()
+	in io.Reader
+}
+
+func (r *onRead) Read(p []byte) (int, error) {
+	if r.fn != nil {
+		r.fn()
+		r.fn = nil
+	}
+	return r.in.Read(p)
+}
+
+func runKeysWhileAsked(t *testing.T, dir, input string, meanwhile func(), args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	cmd := newRootCmd(&out, &out)
+	cmd.SetIn(&onRead{fn: meanwhile, in: strings.NewReader(input)})
+	cmd.SetArgs(append([]string{"keys", "--config-dir", dir}, args...))
+	require.NoError(t, cmd.Execute())
+	return out.String()
+}
+
+func TestKeysRotateShowsTheRoleItKept(t *testing.T) {
+	t.Setenv("ACTR_WEB_TOKEN", "")
+	dir := t.TempDir()
+	mustRunKeys(t, dir, "", "create", "one")
+	setTerminal(t, true)
+
+	out := runKeysWhileAsked(t, dir, "y\n", func() {
+		store, err := openKeyStore(dir)
+		require.NoError(t, err)
+		require.NoError(t, store.RevokeKey("one"))
+		_, err = store.CreateKey("one", webauth.Admin, 0)
+		require.NoError(t, err)
+	}, "rotate", "one")
+	assert.Contains(t, out, `Access key "one", admin (`)
+}
+
+func TestKeysRevokeAsksAgainWhenItBecameTheLast(t *testing.T) {
+	t.Setenv("ACTR_WEB_TOKEN", "")
+	for answers, left := range map[string]int{"y\nn\n": 1, "y\ny\n": 0} {
+		dir := t.TempDir()
+		mustRunKeys(t, dir, "", "create", "one")
+		mustRunKeys(t, dir, "", "create", "two")
+		setTerminal(t, true)
+
+		store, err := openKeyStore(dir)
+		require.NoError(t, err)
+		out := runKeysWhileAsked(t, dir, answers, func() {
+			require.NoError(t, store.RevokeKey("two"))
+		}, "revoke", "one")
+		assert.Contains(t, out, `"one" is the last key that can log in. Revoke it?`)
+		keys, err := store.Keys()
+		require.NoError(t, err)
+		assert.Len(t, keys, left, "answers %q", answers)
+	}
+}
+
+func TestKeysShellTokenAndTheManagedDashboard(t *testing.T) {
+	newHeadlessFake(t)
+	dir := t.TempDir()
+	t.Setenv("ACTR_WEB_TOKEN", "envtoken")
+	mustRunKeys(t, dir, "", "create", "one")
+	setTerminal(t, true)
+
+	webStatusFunc = func() (string, error) { return "not installed", nil }
+	assert.NotContains(t, mustRunKeys(t, dir, "n\n", "revoke", "one"), "last key")
+	webStatusFunc = func() (string, error) { return "running", nil }
+	assert.Contains(t, mustRunKeys(t, dir, "n\n", "revoke", "one"), "last key")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "web.yaml"), []byte("auth_token: filetoken\n"), 0o600))
+	assert.NotContains(t, mustRunKeys(t, dir, "n\n", "revoke", "one"), "last key")
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestKeysFailWhenTheKeyCannotBeShown(t *testing.T) {
+	t.Setenv("ACTR_WEB_TOKEN", "")
+	dir := t.TempDir()
+	run := func(args ...string) error {
+		cmd := newRootCmd(fullDisk{}, io.Discard)
+		cmd.SetArgs(append([]string{"keys", "--config-dir", dir}, args...))
+		return cmd.Execute()
+	}
+	require.ErrorContains(t, run("create", "one"), "no space left")
+	err := run("rotate", "one", "--yes")
+	require.ErrorContains(t, err, "no space left")
+	assert.ErrorContains(t, err, "the old key no longer works")
+	assert.ErrorContains(t, err, "run this command again")
+	assert.NotContains(t, err.Error(), webauth.KeyPrefix)
+
+	store, err := openKeyStore(t.TempDir())
+	require.NoError(t, err)
+	_, err = printFirstKey(fullDisk{}, store)
+	require.ErrorContains(t, err, "actr keys rotate main")
 }
 
 func TestFormatLastUsed(t *testing.T) {
