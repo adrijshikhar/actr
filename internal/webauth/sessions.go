@@ -16,12 +16,14 @@ type session struct {
 	Proof   []byte    `json:"proof"`
 	Key     []byte    `json:"key"` // hash of the key it was made with
 	Expires time.Time `json:"expires"`
+	Local   bool      `json:"local,omitempty"` // no key
 }
 
 type loginCode struct {
 	Code    []byte    `json:"code"`
 	Key     []byte    `json:"key"`
 	Expires time.Time `json:"expires"`
+	Local   bool      `json:"local,omitempty"` // no key
 }
 
 // Login is a new session. SessionID and Proof are given out once.
@@ -97,12 +99,16 @@ func (s *Store) UseCode(code string) (Login, bool, error) {
 			return errUnchanged
 		}
 		c := st.Codes[i]
-		access, _, ok := s.resolve(st.Keys, c.Key)
+		access, ok := Access{Role: Admin}, !s.NoLocal
+		if !c.Local {
+			access, _, ok = s.resolve(st.Keys, c.Key)
+		}
 		if !ok || !s.now().Before(c.Expires) {
 			return errUnchanged
 		}
 		st.Codes = slices.Delete(st.Codes, i, i+1)
 		login, found = s.addSession(st, c.Key, access.Role), true
+		st.Sessions[len(st.Sessions)-1].Local = c.Local
 		return nil
 	}
 	// Codes in memory first: they were made while the file was damaged.
@@ -130,6 +136,12 @@ func (s *Store) CheckSession(id, proof string) (Access, bool) {
 		for _, se := range sessions {
 			if !same(se.ID, idHash) || !same(se.Proof, proofHash) || !s.now().Before(se.Expires) {
 				continue
+			}
+			if se.Local {
+				if s.NoLocal {
+					return Access{}, false
+				}
+				return Access{Role: Admin, Local: true}, true
 			}
 			access, i, ok := s.resolve(s.data.Keys, se.Key)
 			if ok {
