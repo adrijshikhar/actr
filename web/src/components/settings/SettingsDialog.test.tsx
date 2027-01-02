@@ -159,6 +159,29 @@ describe('SettingsDialog fail alert toggle permissions', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByText('Notifications are unavailable in this browser.')).toBeInTheDocument();
   });
+
+  it('General shows This browser only when logged in, and Log out posts /api/logout', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderSettings();
+    expect(screen.queryByText('This browser')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Log out' })).not.toBeInTheDocument();
+    unmount();
+
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem('actr.session', 'proof-1');
+
+    renderSettings();
+    expect(screen.getByText('This browser')).toBeInTheDocument();
+    expect(screen.getByText('Logged in for up to 30 days.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Log out' }));
+
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith('/api/logout', expect.objectContaining({ method: 'POST' }));
+    expect(localStorage.getItem('actr.session')).toBeNull();
+  });
 });
 
 describe('SettingsDialog Daemon display states', () => {

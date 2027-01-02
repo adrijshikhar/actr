@@ -201,28 +201,37 @@ When either limit is exceeded after a job finishes, `actr` deletes the oldest fi
 
 If the daemon is killed (`SIGKILL`, reboot, power loss) mid-run, any job left in `running` status is automatically recovered and marked as `interrupted` upon the next daemon start.
 
-### Web Dashboard & `global.web` Config
+### Web Dashboard & `web.yaml`
 
-Manage the web dashboard as a native OS background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux):
+For a computer that you do not sit at, one command sets up the runner and the dashboard, and prints an access key:
+
+```bash
+actr service install --headless --public-url https://actr.example.com
+```
+
+Read [**headless mode**](docs/wiki/headless.md) for the other ways to reach the server, keys and roles.
+
+To run only the dashboard as a native OS background service (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux):
 
 ```bash
 actr web install        # install OS background service for the web dashboard
 actr web uninstall      # remove web dashboard OS service definition
 ```
 
-Optionally configure web dashboard defaults in `~/.actr/config.yaml` under `global.web`:
+Web settings are in `~/.actr/web.yaml`. `actr web install` writes it.
 
 ```yaml
-global:
-  web:
-    host: "127.0.0.1"
-    port: 19000
-    secure_cookie: false
-    no_open: false
-    auth_token: "your-secret-token"
+host: "127.0.0.1"
+port: 19000
+secure_cookie: false
+no_open: false
 ```
 
-Configuration precedence is: CLI flag > `config.yaml` (`global.web`) > `ACTR_WEB_*` environment variables > built-in defaults. For security, `auth_token` is never embedded in generated service manifests (`launchd` plist, `systemd` unit, or `runit` script); the service reads it at runtime from `config.yaml` or `ACTR_WEB_TOKEN`.
+While `web.yaml` does not exist, `global.web` in `~/.actr/config.yaml` counts. Once it exists, only `web.yaml` counts. All fields are listed in [headless mode](docs/wiki/headless.md#webyaml).
+
+Configuration precedence is: CLI flag > `web.yaml` (or `global.web`) > `ACTR_WEB_*` environment variables > built-in defaults.
+
+When others can reach the dashboard, you log in with an **access key**, which has the role `admin` or `observer`. Manage keys with `actr keys`. An old `auth_token` or `ACTR_WEB_TOKEN` still works as an `admin` key. The token is never written into service files.
 
 ---
 
@@ -344,6 +353,7 @@ When multiple providers are defined, `actr` cascades through them in priority or
 | `actr secrets list` | List all keys and provider names stored in the vault |
 | `actr secrets delete <KEY>` | Remove a secret key from the vault |
 | `actr service install` | Install native OS background daemon (`launchd` on macOS, `systemd` on Linux, `runit`/`sv` on Android/Termux) |
+| `actr service install --headless` | Set up the runner and the web dashboard for use from other machines ([headless mode](docs/wiki/headless.md)) |
 | `actr service start` | Start the background daemon service |
 | `actr service status` | Check service status (`running`, `installed/stopped`, `not installed`) |
 | `actr service stop` | Stop the background daemon service |
@@ -351,6 +361,7 @@ When multiple providers are defined, `actr` cascades through them in priority or
 | `actr runner <install\|start\|status\|stop\|uninstall>` | Manage headless runner OS background service (alias alongside `actr service`) |
 | `actr web install` | Install native OS background service for the web dashboard (`launchd`, `systemd`, `runit`/`sv`) |
 | `actr web uninstall` | Remove web dashboard OS background service definition |
+| `actr keys <create\|list\|rotate\|revoke>` | Manage access keys for the web dashboard |
 | `actr completion <shell>` | Generate shell completions (`zsh`, `bash`, `fish`, `powershell`) |
 | `actr completion install [shell]` | Install shell completion script directly to your shell configuration directory |
 | `actr doctor` | Validate OS, architecture, Git, and Node.js prerequisites |

@@ -14,6 +14,7 @@ import {
   RunnersView,
   SecretsView,
 } from '@/views';
+import { LoginPage } from '@/views/LoginPage';
 
 function ActiveView() {
   const ctx = useAppContext();
@@ -68,13 +69,21 @@ const APP_SLOTS: AppShellSlots = {
   renderDaemonLog: () => <DaemonLogView />,
 };
 
+function Gate() {
+  const { isUnauthorized } = useAppContext();
+  if (isUnauthorized) return <LoginPage />;
+  return (
+    <AppShell slots={APP_SLOTS}>
+      <ActiveView />
+    </AppShell>
+  );
+}
+
 export default function App() {
   return (
     <AnimateUIProvider tempo={0.8} reducedMotion="user" checkAnimation="draw">
       <AppProvider>
-        <AppShell slots={APP_SLOTS}>
-          <ActiveView />
-        </AppShell>
+        <Gate />
       </AppProvider>
     </AnimateUIProvider>
   );

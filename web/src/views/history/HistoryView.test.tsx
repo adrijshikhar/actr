@@ -89,11 +89,11 @@ describe('HistoryView load states', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows an access message for a rejected token', async () => {
+  it('renders nothing for a rejected session without showing Access token needed', async () => {
     vi.stubGlobal('fetch', vi.fn(() => jsonRes({ error: 'Unauthorized' }, 401)));
-    renderHistory();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Access token needed');
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const { container } = renderHistory();
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(screen.queryByText('Access token needed')).not.toBeInTheDocument();
     expect(screen.queryByText('No runs yet')).not.toBeInTheDocument();
   });
 
@@ -307,5 +307,55 @@ describe('HistoryView repairs', () => {
       `/api/runs?limit=75&offset=0&status=failed&ended_since=${encodeURIComponent(DAY_CUTOFF)}`, expect.any(Object)));
     expect(screen.getByRole('button', { name: 'Clear time filter' })).toHaveTextContent('Since last visit');
     toastCutoffLabels.clear();
+  });
+});
+
+function BackHarness() {
+  const { activeTab, setActiveTab, openRunDetail, goBackTo, openHistoryWithStatus } = useAppContext();
+  return (
+    <div>
+      <button type="button" onClick={() => openHistoryWithStatus('failed', DAY_CUTOFF)}>Open failed</button>
+      <button type="button" onClick={() => openRunDetail('run-1')}>Open run</button>
+      <button type="button" onClick={() => goBackTo('history')}>Back arrow</button>
+      <button type="button" onClick={() => setActiveTab('dashboard')}>Menu Dashboard</button>
+      <button type="button" onClick={() => setActiveTab('history')}>Menu History</button>
+      {activeTab === 'history' && <TooltipProvider><HistoryView onSelectRun={vi.fn()} /></TooltipProvider>}
+    </div>
+  );
+}
+
+describe('HistoryView filter in the history entry', () => {
+  const status = () => (screen.getByLabelText('Status') as HTMLSelectElement).value;
+  const click = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+  const stub = () => vi.stubGlobal('fetch', vi.fn((url: string) => jsonRes(url.startsWith('/api/runs') ? makeSlice(0, 75, 2) : url.startsWith('/api/runners') ? [] : {})));
+
+  it('keeps status and time limit through back, and starts fresh from the menu', async () => {
+    stub();
+    render(<AppProvider><BackHarness /></AppProvider>);
+    await click('Open failed');
+    const kept = () => {
+      expect(status()).toBe('failed');
+      expect(screen.getByRole('button', { name: /^Clear .*filter$/ })).toBeInTheDocument();
+    };
+
+    await click('Open run');
+    act(() => window.history.back()); // the browser's own back
+    await waitFor(kept);
+
+    await click('Open run');
+    await click('Back arrow');
+    await waitFor(kept);
+
+    await click('Menu Dashboard');
+    await click('Menu History');
+    expect(status()).toBe('all');
+    expect(screen.queryByRole('button', { name: /^Clear .*filter$/ })).not.toBeInTheDocument();
+  });
+
+  it('ignores a history entry of another shape', () => {
+    stub();
+    window.history.replaceState({ historyFilter: 'failed' }, '', '/history');
+    render(<AppProvider><BackHarness /></AppProvider>);
+    expect(status()).toBe('all');
   });
 });

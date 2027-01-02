@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 	"github.com/adrijshikhar/actr/internal/monitor"
 	"github.com/adrijshikhar/actr/internal/service"
 	"github.com/adrijshikhar/actr/internal/vault"
+	"github.com/adrijshikhar/actr/internal/webauth"
 )
 
 // Consumer-defined interfaces for loose coupling
@@ -106,6 +106,7 @@ type DaemonSnapshot struct {
 	Metrics       *monitor.RunnerMetrics
 	UptimeSeconds int64
 	GlobalMaxJobs int
+	Version       string // of the daemon's program; "" from old daemons
 }
 
 // Optional extension for retrieving live daemon metrics, uptime, and supervisor capacity in one RPC.
@@ -119,6 +120,9 @@ type ServerConfig struct {
 	Host              string
 	AuthToken         string
 	SecureCookie      bool
+	Name              string // own name of this server; empty: taken from the host name
+	PublicURL         string // HTTPS address that people use
+	AllowHTTP         bool   // plain HTTP on the network is accepted
 	DevMode           bool
 	DemoMode          bool
 	DevProxyURL       string
@@ -156,6 +160,13 @@ type Server struct {
 	serviceStatusFn func() (string, error)
 	serviceStartFn  func() error
 	serviceStopFn   func() error
+	auth            *webauth.Store
+	roles           map[string]webauth.Role
+	remote          bool // others than this computer can reach the server
+	now             func() time.Time
+	sleep           func(context.Context, time.Duration)
+	streamRecheck   time.Duration
+	wrong           wrongKeys
 }
 
 // Compile-time interface verification
@@ -191,47 +202,6 @@ func acceptsGzip(ae string) bool {
 	return false
 }
 
-// requireLocalOrigin validates that mutating requests do not originate from external cross-origin browser contexts.
-func (s *Server) requireLocalOrigin(w http.ResponseWriter, r *http.Request) bool {
-	// Block explicit cross-site browser requests via Fetch Metadata
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		writeJSONError(w, http.StatusForbidden, "cross-origin requests are forbidden")
-		return false
-	}
-
-	// Validate Origin header if present
-	if origin := r.Header.Get("Origin"); origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil {
-			writeJSONError(w, http.StatusForbidden, "invalid origin")
-			return false
-		}
-
-		if strings.EqualFold(u.Host, r.Host) {
-			return true
-		}
-
-		uHost := u.Hostname()
-		if uHost != "127.0.0.1" && uHost != "localhost" && uHost != "::1" {
-			writeJSONError(w, http.StatusForbidden, "cross-origin requests are forbidden")
-			return false
-		}
-
-		if s.cfg.DevMode && (u.Port() == "5174" || u.Port() == "5173") {
-			return true
-		}
-		if s.cfg.DevProxyURL != "" {
-			if pu, err := url.Parse(s.cfg.DevProxyURL); err == nil && strings.EqualFold(pu.Host, u.Host) {
-				return true
-			}
-		}
-
-		writeJSONError(w, http.StatusForbidden, "cross-origin requests are forbidden")
-		return false
-	}
-	return true
-}
-
 // NewServer initializes and routes a new web dashboard Server.
 func NewServer(cfg ServerConfig) *Server {
 	if cfg.Host == "" {
@@ -253,6 +223,7 @@ func NewServer(cfg ServerConfig) *Server {
 		serviceStopFn:   service.Stop,
 	}
 
+	s.setupAuth()
 	s.routes()
 	return s
 }
@@ -260,51 +231,56 @@ func NewServer(cfg ServerConfig) *Server {
 // routes sets up API endpoints and static SPA / dev proxy routing.
 func (s *Server) routes() {
 	// Minimal unauthenticated liveness probe (no sensitive data)
-	s.mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+	s.handle("GET /api/health", "", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 
+	// Login; logout and name are for every key
+	s.handle("POST /api/login", "", s.handleLogin)
+	s.handle("POST /api/logout", webauth.Observer, s.handleLogout)
+	s.handle("GET /api/name", webauth.Observer, s.handleName)
+
 	// Status API endpoint
-	s.mux.HandleFunc("GET /api/status", s.handleStatus)
+	s.handle("GET /api/status", webauth.Observer, s.handleStatus)
 
 	// Runners and Run history API endpoints
-	s.mux.HandleFunc("GET /api/runners", s.handleRunners)
-	s.mux.HandleFunc("GET /api/runner-events", s.handleRunnerEvents)
-	s.mux.HandleFunc("GET /api/runner-events/stream", s.handleRunnerEventStream)
-	s.mux.HandleFunc("GET /api/daemon-log", s.handleDaemonLog)
-	s.mux.HandleFunc("GET /api/daemon-log/stream", s.handleDaemonLogStream)
-	s.mux.HandleFunc("GET /api/runs", s.handleRuns)
-	s.mux.HandleFunc("GET /api/runs/{id}", s.handleRunDetail)
-	s.mux.HandleFunc("GET /api/runs/{id}/logs", s.handleRunLogs)
-	s.mux.HandleFunc("GET /api/runs/{id}/logs/stream", s.handleRunLogsStream)
-	s.mux.HandleFunc("GET /api/runs/{id}/metrics", s.handleRunMetrics)
+	s.handle("GET /api/runners", webauth.Observer, s.handleRunners)
+	s.handle("GET /api/runner-events", webauth.Observer, s.handleRunnerEvents)
+	s.handle("GET /api/runner-events/stream", webauth.Observer, s.handleRunnerEventStream)
+	s.handle("GET /api/daemon-log", webauth.Observer, s.handleDaemonLog)
+	s.handle("GET /api/daemon-log/stream", webauth.Observer, s.handleDaemonLogStream)
+	s.handle("GET /api/runs", webauth.Observer, s.handleRuns)
+	s.handle("GET /api/runs/{id}", webauth.Observer, s.handleRunDetail)
+	s.handle("GET /api/runs/{id}/logs", webauth.Observer, s.handleRunLogs)
+	s.handle("GET /api/runs/{id}/logs/stream", webauth.Observer, s.handleRunLogsStream)
+	s.handle("GET /api/runs/{id}/metrics", webauth.Observer, s.handleRunMetrics)
 
 	// Live Metrics API endpoints
-	s.mux.HandleFunc("GET /api/metrics/current", s.handleMetricsCurrent)
-	s.mux.HandleFunc("GET /api/metrics/stream", s.handleMetricsStream)
-	s.mux.HandleFunc("GET /api/metrics/history", s.handleMetricsHistory)
+	s.handle("GET /api/metrics/current", webauth.Observer, s.handleMetricsCurrent)
+	s.handle("GET /api/metrics/stream", webauth.Observer, s.handleMetricsStream)
+	s.handle("GET /api/metrics/history", webauth.Observer, s.handleMetricsHistory)
 
 	// Secrets Vault API endpoints
-	s.mux.HandleFunc("GET /api/secrets", s.handleSecretsList)
-	s.mux.HandleFunc("POST /api/secrets", s.handleSecretSet)
-	s.mux.HandleFunc("DELETE /api/secrets/{key}", s.handleSecretDelete)
+	s.handle("GET /api/secrets", webauth.Admin, s.handleSecretsList)
+	s.handle("POST /api/secrets", webauth.Admin, s.handleSecretSet)
+	s.handle("DELETE /api/secrets/{key}", webauth.Admin, s.handleSecretDelete)
 
 	// OS Service API endpoints
-	s.mux.HandleFunc("GET /api/service", s.handleServiceStatus)
-	s.mux.HandleFunc("POST /api/service/start", s.handleServiceStart)
-	s.mux.HandleFunc("POST /api/service/stop", s.handleServiceStop)
+	s.handle("GET /api/service", webauth.Observer, s.handleServiceStatus)
+	s.handle("POST /api/service/start", webauth.Admin, s.handleServiceStart)
+	s.handle("POST /api/service/stop", webauth.Admin, s.handleServiceStop)
 
 	// Settings: storage, history limits and updates
-	s.mux.HandleFunc("GET /api/storage", s.handleStorage)
-	s.mux.HandleFunc("POST /api/storage/cleanup", s.handleStorageCleanUp)
-	s.mux.HandleFunc("GET /api/storage/limits", s.handleLimits)
-	s.mux.HandleFunc("GET /api/storage/limits/preview", s.handleLimitsPreview)
-	s.mux.HandleFunc("PUT /api/storage/limits", s.handleLimitsSave)
-	s.mux.HandleFunc("GET /api/update", s.handleUpdate)
-	s.mux.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
-	s.mux.HandleFunc("POST /api/update/install", s.handleUpdateInstall)
-	s.mux.HandleFunc("DELETE /api/update/install", s.handleUpdateCancel)
-	s.mux.HandleFunc("PUT /api/update/policy", s.handleUpdatePolicy)
+	s.handle("GET /api/storage", webauth.Observer, s.handleStorage)
+	s.handle("POST /api/storage/cleanup", webauth.Admin, s.handleStorageCleanUp)
+	s.handle("GET /api/storage/limits", webauth.Observer, s.handleLimits)
+	s.handle("GET /api/storage/limits/preview", webauth.Observer, s.handleLimitsPreview)
+	s.handle("PUT /api/storage/limits", webauth.Admin, s.handleLimitsSave)
+	s.handle("GET /api/update", webauth.Observer, s.handleUpdate)
+	s.handle("POST /api/update/check", webauth.Admin, s.handleUpdateCheck)
+	s.handle("POST /api/update/install", webauth.Admin, s.handleUpdateInstall)
+	s.handle("DELETE /api/update/install", webauth.Admin, s.handleUpdateCancel)
+	s.handle("PUT /api/update/policy", webauth.Admin, s.handleUpdatePolicy)
 
 	// Catch-all API 404 to ensure API routes never return HTML SPA fallback
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -509,99 +485,6 @@ func (s *Server) routes() {
 	})
 }
 
-const authCookieName = "actr_token"
-
-func (s *Server) isTokenValid(candidate string) bool {
-	if s.cfg.AuthToken == "" || candidate == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.cfg.AuthToken)) == 1
-}
-
-func (s *Server) requestHasValidAuth(r *http.Request) bool {
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		if token, ok := strings.CutPrefix(auth, "Bearer "); ok && s.isTokenValid(strings.TrimSpace(token)) {
-			return true
-		}
-	}
-	if c, err := r.Cookie(authCookieName); err == nil && s.isTokenValid(c.Value) {
-		return true
-	}
-	return false
-}
-
-func containsBackslashOrControl(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\\' || c < 0x20 || c == 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
-// ServeHTTP implements http.Handler with host validation, optional bearer/cookie auth, and security headers.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
-	if strings.HasPrefix(r.URL.Path, "/api/") {
-		w.Header().Set("Cache-Control", "no-store")
-	}
-
-	if s.cfg.Host == "" || s.cfg.Host == "127.0.0.1" || s.cfg.Host == "localhost" || s.cfg.Host == "::1" {
-		reqHost := r.Host
-		if h, _, err := net.SplitHostPort(reqHost); err == nil {
-			reqHost = h
-		}
-		reqHost = strings.Trim(reqHost, "[]")
-		if reqHost != "127.0.0.1" && reqHost != "localhost" && reqHost != "::1" {
-			writeJSONError(w, http.StatusForbidden, "invalid host header")
-			return
-		}
-	}
-
-	if s.cfg.AuthToken != "" {
-		// Exchange ?token=... on browser GET navigations for an HttpOnly SameSite=Strict cookie
-		// and redirect to strip the secret from browser history and Referer headers.
-		if !strings.HasPrefix(r.URL.Path, "/api/") && r.Method == http.MethodGet {
-			if qToken := r.URL.Query().Get("token"); qToken != "" && s.isTokenValid(qToken) {
-				http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is enforced when TLS is active or SecureCookie is enabled
-					Name:     authCookieName,
-					Value:    s.cfg.AuthToken,
-					Path:     "/",
-					HttpOnly: true,
-					SameSite: http.SameSiteStrictMode,
-					Secure:   s.cfg.SecureCookie || r.TLS != nil,
-				})
-				q := r.URL.Query()
-				q.Del("token")
-				// Prevent protocol-relative, backslash, and control-character open redirects.
-				target := "/"
-				if !containsBackslashOrControl(r.URL.Path) {
-					cleaned := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
-					if strings.HasPrefix(cleaned, "/") && !strings.HasPrefix(cleaned, "//") && !containsBackslashOrControl(cleaned) {
-						target = cleaned
-					}
-				}
-				if encoded := q.Encode(); encoded != "" {
-					target += "?" + encoded
-				}
-				http.Redirect(w, r, target, http.StatusFound) // #nosec G710 -- target is restricted to a single-slash same-origin path above
-				return
-			}
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" && !s.requestHasValidAuth(r) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="actr"`)
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-	}
-
-	s.mux.ServeHTTP(w, r)
-}
-
 // Start binds to the configured host:port and begins serving HTTP requests.
 func (s *Server) Start(ctx context.Context) error {
 	s.mu.Lock()
@@ -614,7 +497,7 @@ func (s *Server) Start(ctx context.Context) error {
 		return errors.New("server already started")
 	}
 
-	addr := fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
+	addr := s.address()
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -632,6 +515,7 @@ func (s *Server) Start(ctx context.Context) error {
 		MaxHeaderBytes:    1 << 20,
 	}
 	s.mu.Unlock()
+	s.warnAtStart()
 
 	if ctx != nil {
 		go func() {
@@ -683,7 +567,7 @@ func (s *Server) Addr() string {
 	if s.listener != nil {
 		return s.listener.Addr().String()
 	}
-	return fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
+	return s.address()
 }
 
 // Uniform JSON response helpers
@@ -697,6 +581,7 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 
 type errorResponse struct {
 	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,22 +174,6 @@ func applyWebYAMLDefaults(cmd *cobra.Command, cfgDir string, port *int, host, au
 	return nil
 }
 
-// resolveWebAuthToken returns the configured token, or generates a 32-byte random hex token
-// when binding to a non-loopback address so an unauthenticated dashboard is never exposed.
-func resolveWebAuthToken(host, token string) (resolved string, generated bool, err error) {
-	if strings.TrimSpace(token) != "" {
-		return strings.TrimSpace(token), false, nil
-	}
-	if isLoopbackHost(host) {
-		return "", false, nil
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", false, fmt.Errorf("generate web auth token: %w", err)
-	}
-	return hex.EncodeToString(buf), true, nil
-}
-
 func webDisplayHost(host string) string {
 	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
 	if trimmed == "" || trimmed == "0.0.0.0" {
@@ -274,6 +256,9 @@ func configureWebStartCmd(cmd *cobra.Command) {
 		if err := applyPublicDefaults(cmd, cfgDir, &publicURL, &allowHTTP); err != nil {
 			return err
 		}
+		if err := (config.WebYAMLConfig{PublicURL: publicURL}).Validate(); err != nil {
+			return err
+		}
 		if !foreground && cmd.Name() == "start" &&
 			!managed &&
 			!cmd.Flags().Changed("config-dir") &&
@@ -315,7 +300,7 @@ func configureWebStartCmd(cmd *cobra.Command) {
 		opts := webStartOptions{
 			port:         effectivePort(port, managed),
 			host:         host,
-			authToken:    authToken,
+			authToken:    strings.TrimSpace(authToken),
 			secureCookie: secureCookie,
 			publicURL:    publicURL,
 			allowHTTP:    allowHTTP,
@@ -334,7 +319,7 @@ func configureWebStartCmd(cmd *cobra.Command) {
 
 	cmd.Flags().IntVarP(&port, "port", "p", resolveDefaultPort(), fmt.Sprintf("port to listen on (default %d or ACTR_WEB_PORT)", service.DefaultWebPort))
 	cmd.Flags().StringVar(&host, "host", resolveDefaultHost(), fmt.Sprintf("host/interface to bind on (default %s or ACTR_WEB_HOST)", service.DefaultWebHost))
-	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "bearer token for API authentication (env ACTR_WEB_TOKEN; auto-generated for non-loopback --host)")
+	cmd.Flags().StringVar(&authToken, "auth-token", resolveDefaultWebToken(), "token that logs in as admin, besides the access keys of 'actr keys' (env ACTR_WEB_TOKEN)")
 	cmd.Flags().BoolVar(&secureCookie, "secure-cookie", resolveDefaultSecureCookie(), "set Secure flag on auth cookie (env ACTR_WEB_SECURE_COOKIE; enable behind TLS-terminating reverse proxies)")
 	cmd.Flags().StringVar(&publicURL, "public-url", "", "HTTPS address that people use")
 	cmd.Flags().BoolVar(&allowHTTP, "allow-http", false, "serve plain HTTP on the network")
@@ -524,7 +509,7 @@ func newWebStopCmd() *cobra.Command {
 
 func maybePrintHeadlessWebTip(cmd *cobra.Command, host string) {
 	if isHeadlessFunc() && isTerminalFunc(os.Stdout.Fd()) && isLoopbackHost(host) {
-		fmt.Fprintln(cmd.ErrOrStderr(), "Tip: Headless host detected; use --host 0.0.0.0 --no-open (or set global.web in config.yaml) for remote access.")
+		fmt.Fprintln(cmd.ErrOrStderr(), `Tip: Headless host detected; for remote access run "actr service install --headless".`)
 	}
 }
 
@@ -644,7 +629,7 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 		host = service.DefaultWebHost
 	}
 	opts.host = host
-	// 1. Check if already running (before generating a new random token)
+	// 1. Check if already running
 	if info, err := readWebPID(cfgDir); err == nil {
 		if isProcessAlive(info.PID) {
 			if checkServerHealthWithAuth(host, info.Port, opts.authToken) {
@@ -661,10 +646,9 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 		_ = removeWebPID(cfgDir)
 	}
 
-	token, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
-	if err != nil {
-		return err
-	}
+	token := opts.authToken
+	// The child writes to a log file, so a first key is shown here.
+	showFirstKey(cmd, opts)
 
 	// 2. Resolve executable
 	exe, err := os.Executable()
@@ -738,21 +722,11 @@ func startWebBackground(cmd *cobra.Command, opts webStartOptions) error {
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard started in background at %s (PID %d)\n", serverURL, child.Process.Pid)
-	if !isLoopbackHost(host) {
-		fmt.Fprintln(cmd.OutOrStdout(), "⚠️  Bound to a non-loopback address over plain HTTP; use SSH tunneling, a private VPN, or a TLS reverse proxy.")
-	}
-	if generatedToken {
-		fmt.Fprintf(cmd.OutOrStdout(), "🔑 Generated auth token: %s\n", token)
-		fmt.Fprintf(cmd.OutOrStdout(), "   Open %s/?token=%s (or pass Authorization: Bearer <token>)\n", serverURL, token)
-	}
+	warnUnencrypted(cmd.OutOrStdout(), opts)
 	fmt.Fprintln(cmd.OutOrStdout(), "To stop: actr web stop | Status: actr web status")
 
 	if !noOpen {
-		openURL := serverURL
-		if generatedToken {
-			openURL = serverURL + "/?token=" + token
-		}
-		_ = openBrowserFunc(openURL)
+		_ = openBrowserFunc(serverURL)
 	}
 
 	return nil
@@ -762,10 +736,9 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 	// After an update this process turns into the new program. Registered first, so that it
 	// runs last: the lock, the PID file and the database are released by then.
 	var runNewProgram func(token string) error
-	var token string
 	defer func() {
 		if retErr == nil && runNewProgram != nil {
-			retErr = runNewProgram(token)
+			retErr = runNewProgram(opts.authToken)
 		}
 	}()
 
@@ -773,11 +746,7 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 	if host == "" {
 		host = service.DefaultWebHost
 	}
-	resolvedToken, generatedToken, err := resolveWebAuthToken(host, opts.authToken)
-	if err != nil {
-		return err
-	}
-	token = resolvedToken
+	opts.host = host
 
 	if info, err := readWebPID(cfgDir); err == nil && isProcessAlive(info.PID) {
 		displayHost := webDisplayHost(info.Host)
@@ -794,11 +763,19 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 		return fmt.Errorf("acquire web lock (%s): %w", lockPath, err)
 	}
 	defer func() { _ = wLock.Release() }()
+	showFirstKey(cmd, opts)
 
+	webCfg, err := config.LoadWebYAMLConfig(cfgDir)
+	if err != nil {
+		return err
+	}
 	serverCfg := web.ServerConfig{
+		Name:         webCfg.Name,
+		PublicURL:    opts.publicURL,
+		AllowHTTP:    opts.allowHTTP,
 		Port:         port,
 		Host:         host,
-		AuthToken:    token,
+		AuthToken:    opts.authToken,
 		SecureCookie: opts.secureCookie,
 		ConfigDir:    cfgDir,
 		DevMode:      devMode,
@@ -894,27 +871,17 @@ func runWebForeground(cmd *cobra.Command, opts webStartOptions) (retErr error) {
 
 	serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(webDisplayHost(host), strconv.Itoa(actualPort)))
 	fmt.Fprintf(cmd.OutOrStdout(), "🚀 actr web dashboard running at %s (PID %d)\n", serverURL, os.Getpid())
-	if !isLoopbackHost(host) {
-		fmt.Fprintln(cmd.OutOrStdout(), "⚠️  Bound to a non-loopback address over plain HTTP; use SSH tunneling, a private VPN, or a TLS reverse proxy.")
-	}
-	if generatedToken {
-		fmt.Fprintf(cmd.OutOrStdout(), "🔑 Generated auth token: %s\n", token)
-		fmt.Fprintf(cmd.OutOrStdout(), "   Open %s/?token=%s (or pass Authorization: Bearer <token>)\n", serverURL, token)
-	}
+	warnUnencrypted(cmd.OutOrStdout(), opts)
 	if devMode {
 		fmt.Fprintln(cmd.OutOrStdout(), "🛠️  Development mode enabled (proxy ready)")
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "Press Ctrl+C to stop")
 
 	if !noOpen {
-		openURL := serverURL
-		if generatedToken {
-			openURL = serverURL + "/?token=" + token
-		}
 		go func() {
 			select {
 			case <-time.After(100 * time.Millisecond):
-				_ = openBrowserFunc(openURL)
+				_ = openBrowserFunc(serverURL)
 			case <-ctx.Done():
 			}
 		}()
@@ -1160,6 +1127,7 @@ func (a *monitorClientAdapter) GetDaemonSnapshot(ctx context.Context) (*web.Daem
 	out := &web.DaemonSnapshot{
 		Metrics:       snap.Telemetry,
 		UptimeSeconds: snap.UptimeSeconds,
+		Version:       snap.Version,
 	}
 	if snap.SupervisorStatus != nil {
 		out.GlobalMaxJobs = snap.SupervisorStatus.GlobalMaxJobs

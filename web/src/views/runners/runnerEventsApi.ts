@@ -1,4 +1,5 @@
 import { request } from '@/lib/api';
+import { openEventStream } from '@/lib/eventStream';
 import type { LogStreamHandlers } from './logSession';
 
 export type RunnerEventLevel = 'info' | 'warning' | 'error';
@@ -55,21 +56,18 @@ export function openRunnerEventStream(
 ) {
   const query = runnerEventQuery(filters);
   query.set('cursor', String(cursor));
-  const source = new EventSource(`/api/runner-events/stream?${query}`);
-  source.onopen = handlers.open;
-  source.onerror = handlers.error;
-  const receive = (message: MessageEvent<string>) => {
-    try {
-      handlers.event(JSON.parse(message.data) as RunnerEvent, Number(message.lastEventId));
-    } catch {
-      handlers.error();
-    }
-  };
-  source.addEventListener('runner-event', receive as EventListener);
-  return () => {
-    source.onopen = null;
-    source.onerror = null;
-    source.removeEventListener('runner-event', receive as EventListener);
-    source.close();
-  };
+  const close = openEventStream(`/api/runner-events/stream?${query}`, {
+    open: handlers.open,
+    error: handlers.error,
+    event: (type, data, lastEventId) => {
+      if (type !== 'runner-event') return;
+      try {
+        handlers.event(JSON.parse(data) as RunnerEvent, Number(lastEventId));
+      } catch {
+        close();
+        handlers.error();
+      }
+    },
+  });
+  return close;
 }
