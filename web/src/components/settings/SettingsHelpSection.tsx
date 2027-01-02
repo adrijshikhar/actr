@@ -37,7 +37,7 @@ function ExternalRow({ href, label }: { href: string; label: string }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="label-14 flex min-h-12 items-center justify-between gap-3 font-medium text-gray-1000 hover:bg-gray-100"
+      className="label-14 flex min-h-12 items-center justify-between gap-3 font-medium text-gray-1000 hover:underline"
     >
       <span>{label}</span>
       <ExternalLink className="h-4 w-4 shrink-0 text-gray-900" aria-hidden="true" />
