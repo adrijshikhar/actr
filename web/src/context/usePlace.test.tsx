@@ -78,3 +78,17 @@ it.each([
   render(<Page />);
   expect(screen.getByText(text, { selector: 'p' })).toBeInTheDocument();
 });
+
+it('keeps ?server at every move, and the state of a replaced entry', async () => {
+  window.history.replaceState(null, '', '/?server=lab');
+  render(<Page />);
+  click('runners');
+  click('run');
+  expect(window.location.search).toBe('?server=lab');
+  window.history.replaceState({ ...window.history.state, other: 1 }, '');
+  click('arrow');
+  expect(window.location.pathname + window.location.search).toBe('/history?server=lab');
+  expect(window.history.state).toMatchObject({ other: 1 });
+  click('runners');
+  expect(window.location.search).toBe('?server=lab');
+});

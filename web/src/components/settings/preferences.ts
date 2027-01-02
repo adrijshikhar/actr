@@ -1,3 +1,5 @@
+import { storageKey } from '@/lib/server';
+
 export const FAIL_ALERTS_STORAGE_KEY = 'actr.failAlerts';
 export const LAST_VISIT_STORAGE_KEY = 'actr.lastVisit';
 
@@ -25,7 +27,7 @@ export function setStoredFailAlerts(enabled: boolean): void {
 
 export function getStoredLastVisit(): number | null {
   try {
-    const raw = localStorage.getItem(LAST_VISIT_STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(LAST_VISIT_STORAGE_KEY));
     if (!raw) return null;
     const parsed = Number(raw);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
@@ -37,7 +39,7 @@ export function getStoredLastVisit(): number | null {
 export function setStoredLastVisit(timestampMs: number): void {
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) return;
   try {
-    localStorage.setItem(LAST_VISIT_STORAGE_KEY, String(Math.floor(timestampMs)));
+    localStorage.setItem(storageKey(LAST_VISIT_STORAGE_KEY), String(Math.floor(timestampMs)));
   } catch {
     // Ignore storage unavailability
   }

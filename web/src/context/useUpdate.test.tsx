@@ -148,6 +148,22 @@ describe('new version toast', () => {
   });
 });
 
+describe('another server', () => {
+  it('keeps the seen update per server', async () => {
+    localStorage.setItem('actr-update-toast', '0.6.0');
+    sessionStorage.setItem('actr-updated', '0.4.0');
+    vi.stubGlobal('location', { pathname: '/', search: '?server=lab', reload });
+    fakeServer();
+    const local = window.fetch;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => local(url.replace('/servers/lab', ''), init));
+    app();
+    await pass(0);
+    expect(screen.getByText('actr v0.6.0 is available')).toBeInTheDocument();
+    expect(screen.queryByText('actr was updated to v0.4.0')).not.toBeInTheDocument();
+    expect(localStorage.getItem('actr-update-toast:lab')).toBe('0.6.0');
+  });
+});
+
 describe('browser without storage', () => {
   it('still shows the dashboard and the new version', async () => {
     const denied = () => { throw new DOMException('denied', 'SecurityError'); };

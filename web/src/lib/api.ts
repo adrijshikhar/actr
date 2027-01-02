@@ -1,4 +1,5 @@
 // API Client for actr embedded web dashboard
+import { apiPath, chosenServer } from './server';
 import { authHeaders } from './session';
 
 export class ApiError extends Error {
@@ -27,8 +28,25 @@ export function isNetworkError(err: unknown): boolean {
   return err instanceof NetworkError;
 }
 
+const absolute = (endpoint: string) => (endpoint.startsWith('/') ? endpoint : `/${endpoint}`);
+
+/** Asks the chosen server. */
 export async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const path = absolute(endpoint);
+  const url = apiPath(path);
+  try {
+    return await requestLocal<T>(url, options);
+  } catch (err) {
+    if (url !== path && err instanceof ApiError && err.status === 404 && err.message === 'api endpoint not found') {
+      throw new ApiError(404, `Needs a newer actr on ${chosenServer()}`, 'too_old');
+    }
+    throw err;
+  }
+}
+
+/** Asks the machine that served the page. */
+export async function requestLocal<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const url = absolute(endpoint);
   let res: Response;
   try {
     res = await fetch(url, {

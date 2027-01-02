@@ -24,6 +24,7 @@ import { useDashboardData } from './useDashboardData';
 import { useIsPhone, useToastController } from './useToastController';
 import { useUpdate } from './useUpdate';
 import { usePlace } from './usePlace';
+import { useServers, type ServersState } from './useServers';
 
 export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
 export type SettingsSection = 'general' | 'daemon' | 'updates' | 'storage' | 'shortcuts' | 'help';
@@ -95,6 +96,7 @@ export interface AppContextValue {
   setExternalDialogOpen: (open: boolean) => void;
   anyDialogOpen: boolean;
   isPhone: boolean;
+  servers: ServersState;
 }
 
 const AppContext = React.createContext<AppContextValue | null>(null);
@@ -247,6 +249,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const service = useServiceActions(data.pollGlobal, data.setServiceStatus, pushToast, nav.openDaemonLog, askAgain);
   serviceBusy.current = service.serviceActionPending;
   const prefs = useThemeState();
+  const servers = useServers();
 
   const { refreshRunners, refreshRuns, refreshSecrets, pollGlobal } = data;
   React.useEffect(() => {
@@ -271,7 +274,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const value: AppContextValue = {
     ...data, ...service, ...prefs, ...nav, ...updates,
     isRefreshing, refreshHandlerRef, refreshAll,
-    visibleToasts, pushToast, dismissToast, anyDialogOpen, isPhone,
+    visibleToasts, pushToast, dismissToast, anyDialogOpen, isPhone, servers,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

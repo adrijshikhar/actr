@@ -1,3 +1,4 @@
+import { apiPath } from './server';
 import { authHeaders } from './session';
 
 export interface EventStreamHandlers {
@@ -23,7 +24,7 @@ export function openEventStream(path: string, handlers: EventStreamHandlers): ()
 
   void (async () => {
     try {
-      const response = await fetch(path, {
+      const response = await fetch(apiPath(path), {
         headers: {
           Accept: 'text/event-stream',
           'X-Actr-Web': '1',

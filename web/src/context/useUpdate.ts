@@ -8,6 +8,7 @@ import {
   type UpdatePolicy,
   type UpdateStatus,
 } from '@/lib/settings-api';
+import { storageKey } from '@/lib/server';
 import type { ToastItemInput } from '@/lib/toast-queue';
 
 /** '' while the server answers; 'away' while it restarts for an update; 'lost' after 2 minutes. */
@@ -52,7 +53,7 @@ function useUpdateStatus() {
     if (reloading.current) return;
     if (version.current && next.current && next.current !== version.current) {
       reloading.current = true;
-      stored(() => sessionStorage.setItem(UPDATED_KEY, next.current));
+      stored(() => sessionStorage.setItem(storageKey(UPDATED_KEY), next.current));
       window.location.reload();
       return;
     }
@@ -127,16 +128,16 @@ function useAway(isRunning: boolean, failed: boolean, answers: number, pushToast
 
 function useUpdateToasts(update: UpdateStatus | null, pushToast: Push, openUpdates: () => void) {
   React.useEffect(() => {
-    const version = stored(() => sessionStorage.getItem(UPDATED_KEY));
+    const version = stored(() => sessionStorage.getItem(storageKey(UPDATED_KEY)));
     if (!version) return;
-    stored(() => sessionStorage.removeItem(UPDATED_KEY));
+    stored(() => sessionStorage.removeItem(storageKey(UPDATED_KEY)));
     pushToast({ id: 'updated', kind: 'success', title: `actr was updated to v${version}` });
   }, [pushToast]);
 
   const news = update?.available && update.state === 'idle' && update.policy === 'ask' ? update.latest : '';
   React.useEffect(() => {
-    if (!news || stored(() => localStorage.getItem(SEEN_KEY)) === news) return;
-    stored(() => localStorage.setItem(SEEN_KEY, news));
+    if (!news || stored(() => localStorage.getItem(storageKey(SEEN_KEY))) === news) return;
+    stored(() => localStorage.setItem(storageKey(SEEN_KEY), news));
     pushToast({
       id: `update-${news}`, kind: 'info', title: `actr v${news} is available`,
       action: { label: 'See update', arrow: true, onClick: openUpdates },
