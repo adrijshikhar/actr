@@ -103,6 +103,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 4. **Working directory.** On the host, it must be inside the job folder. It is created if missing.
 5. **Run.** A script step goes through `executeStep` to the driver's `ExecuteStep`. On the host (`internal/driver/host/host.go`), the script is written to `RUNNER_TEMP` and run with `sh <file>` in its own process group. Output goes to the step logger, which forwards it to the monitor. Checkout steps are built into the engine (`isCheckoutStep`, `generateCheckoutScript`), and their script starts with `set -e`.
 6. **Result.** Exit 0: the command files are read (`ingestStepCommandFiles`): `PATH`, env, outputs, state. Non-zero: the step fails, the job is marked failed, and later steps without `if:` are skipped.
+7. **Background programs.** On the host, a `run:` or action step can leave a program running (`server &`). actr waits 5 s for the output to end, then ends the step with the script's exit code. The program goes on, and its later output is read but not logged. At the end of the job, after the post hooks, actr stops it if it still holds the step's output open (`internal/platform/background.go`). On Windows actr only closes the output.
 
 - **Outside:** step log lines, the monitor tree (`actr monitor`, web), and `step_logs` rows in `history.db`.
 - **On failure:** a step that cannot start (bad working directory, command file error) ends the job with a failure. A step that exits non-zero marks the job failed and the run continues with the steps that still match their conditions.
@@ -150,7 +151,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - The supervisor drops completion errors. Nothing retries a failed completion.
 - The supervisor does not log at info level when a job starts.
 - A single runner exits after a panic in a job. The OS service restarts it. Supervisor workers go on.
-- On the host, a step that leaves a background program running with its output still open fails 5 s after the script ends, also when the script succeeded. Send the program's output to a file: `server > server.log 2>&1 &`.
+- On the host, a background program whose output goes to a file (`server > server.log 2>&1 &`) goes on after the job. Stop it in a last step with `if: always()`. Exception: on Linux with cgroup limits active, it is stopped when its step ends ([cancelling.md](cancelling.md), item 6).
 - Only `node*` actions run. Container jobs cannot run actions, except the built-in `actions/checkout`.
 - Lease renewal runs every 50 seconds. No config key changes that.
 - What GitHub does with an unacknowledged message, or with a job whose runner died, is not in this repository.

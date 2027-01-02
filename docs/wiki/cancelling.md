@@ -29,9 +29,9 @@ Checked against v0.5.0. Polling and cancel were checked against the code after i
    - Multi-repo: `Supervisor.Start` (`internal/supervisor/supervisor.go`) stops polling, gives running jobs 10 s to finish, then cancels the job context and waits up to 11 s for workers to wind down.
 
 6. **What is not killed.**
-   - Processes left behind by a step that has already ended. After the step shell exits, the host driver does not kill its group. The kill in item 3 applies only to the step whose context was cancelled. `CleanupJob` on the host driver only clears limits.
+   - Processes left behind by a step that has already ended, until the job ends. The kill in item 3 applies only to the step whose context was cancelled. At the end of the job, actr kills the group of each earlier step whose output is still open (`Background.Close` in `internal/platform/background.go`; not on Windows). A program with its output in a file is not killed.
    - Processes in another group whose parent ended before the cancel, so that they are no longer children of the step (for example a daemon that forks twice), and processes that start while actr is killing.
-   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when its shell exits. That kills the processes left in it, including these (`internal/driver/host/limits_linux.go`). Not checked on a machine.
+   - Exception to both: on Linux, if `limits:` sets `cpu`, `memory` or `pids` and cgroup v2 setup works, a host `run:` step's cgroup is cleaned when the step ends, or at the end of the job if the step's output is still open then. That kills the processes left in it, including these (`internal/driver/host/limits_linux.go`). Not checked on a machine.
    - Docker steps: `CleanupJob` in `internal/driver/docker/docker.go` force-removes the container at job end. How fast is not checked.
 
 ## Certain, and only reported
@@ -99,6 +99,6 @@ For Docker steps, run `docker ps`. If a container from a job is still there, rem
 - A cancel that arrives after a job was received, but before actr has its details from GitHub, is missed. So is one for a job that still waits for a slot. Lease renewal notices it later: GitHub ends a cancelled job after five minutes, and the next renewal fails.
 - The same holds while the daemon stops and waits for running jobs, because it does not poll then.
 - Ending an open poll to change the status could lose a message that GitHub sent at that moment. With the global limit, one repository's job also ends the other repositories' polls, so this can hit a job offered to them. Whether GitHub offers such a job again has not been checked.
-- actr does not kill processes that left the step's group and are no longer its children, or that were left by an earlier step (exception: Linux cgroup limits, item 6).
+- actr does not kill processes that left the step's group and are no longer its children. Processes left by an earlier step are killed at the end of the job only while that step's output is still open (exception: Linux cgroup limits, item 6).
 - After a cancel, each cleanup step can run for up to 5 minutes. Post hooks share 5 minutes.
 - Not checked: what the OS service manager does to child processes when the service stops.
