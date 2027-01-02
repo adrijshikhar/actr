@@ -10,6 +10,14 @@ describe('RunnerCard', () => {
     expect(screen.getByText('widgets')).toHaveAttribute('title', 'acme/widgets');
     expect(screen.queryByText('acme/widgets')).not.toBeInTheDocument();
   });
+
+  it.each([false, true])('says the slots once, beside the ring (phone: %s)', (isPhone) => {
+    const { container, rerender } = render(<RunnerCard {...runner} maxSlots={8} freeSlots={7} isPhone={isPhone} />);
+    expect(container).toHaveTextContent(/free ?of 8 slots/);
+    expect(container).not.toHaveTextContent('1/8');
+    rerender(<RunnerCard {...runner} usedSlots={0} maxSlots={0} freeSlots={0} isPhone={isPhone} />);
+    expect(screen.getAllByText(/--/)).toHaveLength(1);
+  });
 });
 
 describe('CountTile', () => {

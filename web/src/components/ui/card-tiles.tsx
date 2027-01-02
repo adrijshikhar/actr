@@ -69,21 +69,18 @@ export interface RunnerCardProps {
 const slotWord = (count: number) => (count === 1 ? 'slot' : 'slots');
 const shortRepo = (repo: string) => repo.split('/').filter(Boolean).pop() ?? repo;
 
-function RepoName({ repo }: { repo: string }) {
-  return <div className="label-13 truncate text-gray-900" title={repo}>{shortRepo(repo)}</div>;
-}
-
 function PhoneRunnerCard({ name, repo, usedSlots, maxSlots, freeSlots, status, className }: RunnerCardProps) {
   const known = maxSlots > 0;
   return (
-    <Card className={cn('flex min-h-[90px] items-center gap-4 py-3', className)}>
-      <SlotsRing used={usedSlots} max={maxSlots} unknown={!known} />
+    <Card className={cn('flex min-h-[66px] items-center gap-4 py-3', className)}>
+      <SlotsRing used={usedSlots} max={maxSlots} unknown={!known} small />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="label-14 truncate font-medium text-gray-1000" title={name}>{name}</div>
-        <div className="label-13 tabular-nums text-gray-900">
+        <div className="label-13 truncate tabular-nums text-gray-900">
           {known ? <><RollingCount value={freeSlots} /> free of {maxSlots} {slotWord(maxSlots)}</> : '--'}
+          {' · '}
+          <span title={repo}>{shortRepo(repo)}</span>
         </div>
-        <RepoName repo={repo} />
       </div>
       <StatusIcon status={status} size={20} />
     </Card>
@@ -95,19 +92,19 @@ export function RunnerCard(props: RunnerCardProps) {
   const { name, repo, usedSlots, maxSlots, freeSlots, status, className } = props;
   const known = maxSlots > 0;
   return (
-    <Card className={cn('flex min-h-[126px] flex-col gap-2', className)}>
+    <Card className={cn('flex min-h-[102px] flex-col gap-2', className)}>
       <div className="flex h-5 items-center gap-2">
         <div className="heading-14 min-w-0 flex-1 truncate text-gray-1000" title={name}>{name}</div>
         <StatusIcon status={status} />
       </div>
       <div className="flex items-center gap-4">
-        <SlotsRing used={usedSlots} max={maxSlots} unknown={!known} />
+        <SlotsRing used={usedSlots} max={maxSlots} unknown={!known} small />
         <div className="min-w-0">
-          <div className="heading-16 tabular-nums text-gray-1000">{known ? `${freeSlots} free` : '--'}</div>
-          <div className="label-13 tabular-nums text-gray-900">
-            {known ? `of ${maxSlots} ${slotWord(maxSlots)}` : '--'}
+          <div className="flex items-baseline gap-1.5 whitespace-nowrap tabular-nums">
+            <span className="heading-16 text-gray-1000">{known ? `${freeSlots} free` : '--'}</span>
+            {known && <span className="label-13 text-gray-900">of {maxSlots} {slotWord(maxSlots)}</span>}
           </div>
-          <RepoName repo={repo} />
+          <div className="label-13 truncate text-gray-900" title={repo}>{shortRepo(repo)}</div>
         </div>
       </div>
     </Card>

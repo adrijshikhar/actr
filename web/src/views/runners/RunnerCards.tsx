@@ -38,10 +38,10 @@ interface RunnerCardsProps {
 /** The size of a runner card. */
 function LoadingCard() {
   return (
-    <Card className="flex h-[90px] flex-col justify-center gap-2 py-3 md:h-[126px] md:py-4" aria-busy="true">
+    <Card className="flex h-[66px] flex-col justify-center gap-2 py-3 md:h-[102px] md:py-4" aria-busy="true">
       <Skeleton className="hidden h-5 w-24 md:block" />
       <div className="flex items-center gap-4">
-        <Skeleton className="size-16 rounded-full" />
+        <Skeleton className="size-10 rounded-full" />
         <div className="flex flex-col gap-2">
           <Skeleton className="h-4 w-16" />
           <Skeleton className="h-3 w-20" />

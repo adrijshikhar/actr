@@ -89,7 +89,7 @@ describe('RunnersView', () => {
     expect(screen.queryByText(/slots in use/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('img', { name: 'Offline' })).toHaveLength(2);
     expect(screen.queryByText('2 free')).not.toBeInTheDocument();
-    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText('--')).toHaveLength(2);
     await screen.findByText('No entries yet');
     act(() => vi.mocked(openRunnerEventStream).mock.lastCall![2].open());
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
