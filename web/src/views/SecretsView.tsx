@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Plus } from 'lucide-react';
 import { fetchSecrets, isUnauthorizedError, type SecretMetadata } from '@/lib/api';
 import { useTopBar } from '@/components/shell/TopBarSlots';
+import { secretsAccess } from '@/context/useServers';
 import { Button, ReloadButton } from '@/components/ui/button';
 import { Card, CardHead } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -21,7 +22,7 @@ export interface SecretsViewProps {
 
 const EMPTY_SECRETS: SecretMetadata[] = [];
 
-function useSecretsData(initialSecrets: SecretMetadata[], isUnauthorized: boolean) {
+function useSecretsData(initialSecrets: SecretMetadata[], mayAsk: boolean) {
   const [secretsList, setSecretsList] = React.useState<SecretMetadata[]>(initialSecrets);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [state, setState] = React.useState<'loading' | 'known' | 'failed'>(initialSecrets.length > 0 ? 'known' : 'loading');
@@ -29,7 +30,7 @@ function useSecretsData(initialSecrets: SecretMetadata[], isUnauthorized: boolea
   const newestRef = React.useRef(0);
 
   const loadData = React.useCallback(async () => {
-    if (isUnauthorized) return;
+    if (!mayAsk) return;
     const seq = ++newestRef.current;
     try {
       const data = await fetchSecrets();
@@ -42,7 +43,7 @@ function useSecretsData(initialSecrets: SecretMetadata[], isUnauthorized: boolea
       setState('failed');
       setErrorMessage(extractErrorMessage(err, 'Failed to fetch secrets'));
     }
-  }, [isUnauthorized]);
+  }, [mayAsk]);
 
   React.useEffect(() => { void loadData(); }, [loadData]);
 
@@ -75,7 +76,8 @@ function useSecretsController(initialSecrets: SecretMetadata[]) {
   const deleteTriggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   const ctx = useOptionalAppContext();
-  const data = useSecretsData(initialSecrets, ctx?.isUnauthorized ?? false);
+  const access = secretsAccess(ctx?.servers);
+  const data = useSecretsData(initialSecrets, !ctx?.isUnauthorized && access === 'yes');
   useSecretsContextSync(data.loadData, isAddOpen || Boolean(deleteTargetKey));
 
   const existingKeys = React.useMemo(() => new Set(data.secretsList.map((s) => s.key)), [data.secretsList]);
@@ -94,7 +96,7 @@ function useSecretsController(initialSecrets: SecretMetadata[]) {
   };
 
   return {
-    ...data, isUnauthorized: ctx?.isUnauthorized ?? false, isPhone: ctx?.isPhone ?? false, isAddOpen, setIsAddOpen,
+    ...data, access, isUnauthorized: ctx?.isUnauthorized ?? false, isPhone: ctx?.isPhone ?? false, isAddOpen, setIsAddOpen,
     deleteTargetKey, setDeleteTargetKey, addWrapRef,
     existingKeys, openAdd, openDelete, notifyMutation, restoreDeleteFocus,
   };
@@ -159,7 +161,9 @@ export function SecretsView({ secrets: initialSecrets = EMPTY_SECRETS }: Secrets
           {s.errorMessage}
         </Note>
       )}
-      {s.isUnauthorized ? <span className="text-gray-900">--</span> : <Body s={s} />}
+      {s.isUnauthorized ? <span className="text-gray-900">--</span>
+        : s.access === 'no' ? <Card><EmptyState title="Needs an admin key" /></Card>
+        : <Body s={s} />}
       <AddSecretDialog
         open={s.isAddOpen}
         existingKeys={s.existingKeys}

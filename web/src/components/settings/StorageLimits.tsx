@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/controls';
 import { Input } from '@/components/ui/input';
@@ -36,6 +37,7 @@ function Fields({ limits, isPhone }: { limits: Limits; isPhone: boolean }) {
 
 function Footer({ limits, isPhone }: { limits: Limits; isPhone: boolean }) {
   const line = React.useRef<HTMLParagraphElement>(null);
+  const admin = useRole() === 'admin';
   const save = async () => {
     // The button is disabled from here on.
     line.current?.focus();
@@ -48,16 +50,18 @@ function Footer({ limits, isPhone }: { limits: Limits; isPhone: boolean }) {
       <p ref={line} role="status" tabIndex={-1} className={cn('copy-13 min-w-0 flex-1', warning ? 'text-amber-900' : 'text-gray-900')}>
         {limits.saving ? <span className="sr-only">Saving…</span> : warning || limits.result}
       </p>
-      <Button
-        size={isPhone ? 'large' : 'small'}
-        className={isPhone ? 'w-full' : undefined}
-        disabled={!limits.changed}
-        pending={limits.saving}
-        pendingLabel="Saving…"
-        onClick={() => void save()}
-      >
-        Save changes
-      </Button>
+      <AdminOnly allowed={admin}>
+        <Button
+          size={isPhone ? 'large' : 'small'}
+          className={isPhone ? 'w-full' : undefined}
+          disabled={!limits.changed}
+          pending={limits.saving}
+          pendingLabel="Saving…"
+          onClick={() => void save()}
+        >
+          Save changes
+        </Button>
+      </AdminOnly>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Power, RotateCw } from 'lucide-react';
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { CancelButton } from '@/components/dialogs/CancelButton';
 import { Button } from '@/components/ui/button';
 import { ActionLink } from '@/components/ui/card';
@@ -93,6 +94,7 @@ function RestartConfirmDialog({
   onConfirm: () => void;
 }) {
   const size = isPhone ? 'large' : 'medium';
+  const admin = useRole() === 'admin';
   const confirm = () => { onOpenChange(false); onConfirm(); };
 
   return (
@@ -104,7 +106,7 @@ function RestartConfirmDialog({
       footer={
         <>
           <CancelButton size={size} onClick={() => onOpenChange(false)} />
-          <Button variant="error" size={size} onClick={confirm}>Restart</Button>
+          <AdminOnly allowed={admin}><Button variant="error" size={size} onClick={confirm}>Restart</Button></AdminOnly>
         </>
       }
     >
@@ -135,6 +137,7 @@ function DaemonStatusControls({
   onStopClick: () => void;
   onStartClick: () => void;
 }) {
+  const admin = useRole() === 'admin';
   const size = isPhone ? 'large' : 'small';
   if (view.mode === 'terminal' || view.mode === 'unknown') return null;
   if (view.mode === 'not-installed') {
@@ -142,23 +145,29 @@ function DaemonStatusControls({
   }
   if (view.mode === 'stopped') {
     return (
-      <Button size={size} className={isPhone ? 'w-full' : undefined} pending={isStarting} pendingLabel="Starting…" onClick={onStartClick}>
-        <Power className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        <span>{hasStartError ? 'Try again' : 'Start daemon'}</span>
-      </Button>
+      <AdminOnly allowed={admin}>
+        <Button size={size} className={isPhone ? 'w-full' : undefined} pending={isStarting} pendingLabel="Starting…" onClick={onStartClick}>
+          <Power className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>{hasStartError ? 'Try again' : 'Start daemon'}</span>
+        </Button>
+      </AdminOnly>
     );
   }
   const disabled = view.mode === 'stopping';
   return (
     <div className="flex gap-2 *:flex-1">
-      <Button variant="secondary" size={size} disabled={disabled} onClick={onRestartClick}>
-        <RotateCw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        <span>Restart</span>
-      </Button>
-      <Button variant="secondary" size={size} disabled={disabled} onClick={onStopClick}>
-        <Power className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        <span>Stop daemon</span>
-      </Button>
+      <AdminOnly allowed={admin}>
+        <Button variant="secondary" size={size} disabled={disabled} onClick={onRestartClick}>
+          <RotateCw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>Restart</span>
+        </Button>
+      </AdminOnly>
+      <AdminOnly allowed={admin}>
+        <Button variant="secondary" size={size} disabled={disabled} onClick={onStopClick}>
+          <Power className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <span>Stop daemon</span>
+        </Button>
+      </AdminOnly>
     </div>
   );
 }

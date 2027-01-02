@@ -3,6 +3,7 @@ import { LoaderCircle } from 'lucide-react';
 import { daemonFailureMessage, getDaemonFailure, runDaemonAction, type DaemonActionOptions, type DaemonFailure } from '@/lib/daemon';
 import { isRunningStatus } from '@/lib/status';
 import { useOptionalAppContext } from '@/views/secrets/helpers';
+import { AdminOnly, useRole } from '@/components/ui/admin-only';
 import { Button } from '@/components/ui/button';
 import { CancelButton } from './CancelButton';
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog';
@@ -117,6 +118,7 @@ export function StopDaemonDialog({
   isPhone: isPhoneProp,
 }: StopDaemonDialogProps) {
   const ctx = useOptionalAppContext();
+  const admin = useRole() === 'admin';
   const open = openProp ?? ctx?.stopModalOpen ?? false;
   const setOpen = onOpenChangeProp ?? ctx?.setStopModalOpen;
   const isPhone = isPhoneProp ?? ctx?.isPhone ?? false;
@@ -139,9 +141,11 @@ export function StopDaemonDialog({
       footer={
         <>
           <CancelButton size={size} disabled={stopping} onClick={() => handleOpenChange(false)} />
-          <Button variant="error" size={size} pending={stopping} pendingLabel="Stopping…" onClick={() => void confirmStop()}>
-            Stop daemon
-          </Button>
+          <AdminOnly allowed={admin}>
+            <Button variant="error" size={size} pending={stopping} pendingLabel="Stopping…" onClick={() => void confirmStop()}>
+              Stop daemon
+            </Button>
+          </AdminOnly>
         </>
       }
     >

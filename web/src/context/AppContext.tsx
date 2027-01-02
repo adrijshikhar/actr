@@ -24,7 +24,7 @@ import { useDashboardData } from './useDashboardData';
 import { useIsPhone, useToastController } from './useToastController';
 import { useUpdate } from './useUpdate';
 import { usePlace } from './usePlace';
-import { useServers, type ServersState } from './useServers';
+import { secretsAccess, useServers, type ServersState } from './useServers';
 
 export type NavTab = 'dashboard' | 'vitals' | 'runners' | 'runner-log' | 'history' | 'secrets' | 'run-detail';
 export type SettingsSection = 'general' | 'servers' | 'daemon' | 'updates' | 'storage' | 'keys' | 'shortcuts' | 'help';
@@ -284,8 +284,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (data.isUnauthorized) return;
     if (nav.activeTab === 'runners') void refreshRunners();
     if (nav.activeTab === 'history') void refreshRuns();
-    if (nav.activeTab === 'secrets') void refreshSecrets();
-  }, [nav.activeTab, data.isUnauthorized, refreshRunners, refreshRuns, refreshSecrets]);
+  }, [nav.activeTab, data.isUnauthorized, refreshRunners, refreshRuns]);
+
+  const secrets = secretsAccess(servers);
+  React.useEffect(() => {
+    if (!data.isUnauthorized && nav.activeTab === 'secrets' && secrets === 'yes') void refreshSecrets();
+  }, [nav.activeTab, data.isUnauthorized, secrets, refreshSecrets]);
 
   const refreshAll = React.useCallback(async () => {
     setIsRefreshing(true);

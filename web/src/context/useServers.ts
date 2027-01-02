@@ -11,6 +11,8 @@ export interface ServersState {
   local: NameInfo | null;
   /** The chosen server. */
   info: NameInfo | null;
+  /** The first questions have an answer or failed. */
+  asked: boolean;
   reload(): Promise<void>;
 }
 
@@ -19,6 +21,7 @@ export function useServers(): ServersState {
   const [saved, setSaved] = React.useState<SavedServer[]>([]);
   const [local, setLocal] = React.useState<NameInfo | null>(null);
   const [remote, setRemote] = React.useState<NameInfo | null>(null);
+  const [asked, setAsked] = React.useState(false);
   const newest = React.useRef(0);
 
   // Each answer shows as it comes: another server may take long. A failure keeps what was there.
@@ -32,6 +35,7 @@ export function useServers(): ServersState {
       fetchLocalName().then(keep(setLocal)),
       chosen ? fetchName().then(keep(setRemote)) : null,
     ]);
+    keep(setAsked)(true);
   }, [chosen]);
 
   React.useEffect(() => { void reload(); }, [reload]);
@@ -41,6 +45,13 @@ export function useServers(): ServersState {
 
   return {
     chosen, label: name || 'host', saved, others: saved.length > 0,
-    local, info: chosen ? remote : local, reload,
+    local, info: chosen ? remote : local, asked, reload,
   };
+}
+
+/** 'unknown' until the role is there, so that an observer never asks for the secrets. */
+export function secretsAccess(servers: ServersState | undefined): 'yes' | 'no' | 'unknown' {
+  if (!servers) return 'yes';
+  if (servers.info) return servers.info.role === 'observer' ? 'no' : 'yes';
+  return servers.asked ? 'yes' : 'unknown';
 }

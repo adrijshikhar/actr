@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { CircleHelp, Download, HardDrive, Keyboard, KeyRound, Network, Server, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
+import { AdminOnly, useLocalRole, useRole } from '@/components/ui/admin-only';
 import { IconButton } from '@/components/ui/button';
 import { Dot } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -115,8 +116,18 @@ function resolveDialogBindings(props: SettingsDialogProps) {
 
 type Bindings = ReturnType<typeof resolveDialogBindings>;
 
+/** The two sections that an observer may not open: Servers is about this machine, the keys about the chosen one. */
+function useMayOpen(): (section: SettingsSection) => boolean {
+  const servers = useLocalRole() === 'admin';
+  const keys = useRole() === 'admin';
+  return (section) => (section === 'servers' ? servers : section === 'keys' ? keys : true);
+}
+
 function SettingsPane({ b, section }: { b: Bindings; section: SettingsSection }) {
+  const mayOpen = useMayOpen();
   const openRunners = () => { b.setActiveTab('runners'); b.closeSettings(); };
+  // Opened from elsewhere, or the role changed while it was open.
+  if (!mayOpen(section)) return <p className="copy-14 text-gray-900">Needs an admin key</p>;
   if (section === 'general') {
     return <SettingsGeneralSection theme={b.theme} setTheme={b.setTheme} logTimes={b.logTimes} setLogTimes={b.setLogTimes} isPhone={b.isPhone} />;
   }
@@ -143,6 +154,7 @@ const PANE = 'flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto';
 // A fade at the right edge says that more tabs follow.
 function PhoneTabs({ b }: { b: Bindings }) {
   const list = React.useRef<HTMLDivElement>(null);
+  const mayOpen = useMayOpen();
   const [more, setMore] = React.useState(false);
   const measure = React.useCallback(() => {
     const el = list.current;
@@ -156,7 +168,11 @@ function PhoneTabs({ b }: { b: Bindings }) {
   return (
     <div className="relative shrink-0">
       <TabsList ref={list} onScroll={measure} aria-label="Settings sections" className="gap-4 overflow-x-auto [scrollbar-width:none]">
-        {PHONE_SECTIONS.map(({ id, label }) => <TabsTrigger key={id} value={id}>{label}<UpdateMark b={b} section={id} /></TabsTrigger>)}
+        {PHONE_SECTIONS.map(({ id, label }) => (
+          <AdminOnly key={id} allowed={mayOpen(id)}>
+            <TabsTrigger value={id}>{label}<UpdateMark b={b} section={id} /></TabsTrigger>
+          </AdminOnly>
+        ))}
       </TabsList>
       {more && <div aria-hidden="true" data-testid="tabs-fade" className="pointer-events-none absolute bottom-px right-0 top-0 w-6 bg-linear-to-r from-transparent to-background-100" />}
     </div>
@@ -182,21 +198,26 @@ function PhoneLayout({ b }: { b: Bindings }) {
 }
 
 function DesktopLayout({ b }: { b: Bindings }) {
+  const mayOpen = useMayOpen();
   return (
     <>
       <div className="flex w-[200px] shrink-0 flex-col border-r bg-background-200 px-3">
         <DialogTitle className="heading-16 flex h-16 shrink-0 items-center px-3">Settings</DialogTitle>
         <TabsList aria-label="Settings sections" className="flex-col gap-1 border-b-0 px-0 pt-1 md:px-0">
           {DESKTOP_SECTIONS.map(({ id, label, icon: Icon }) => (
-            <TabsTrigger
-              key={id}
-              value={id}
-              className="h-9 w-full justify-start gap-3 rounded-md border-b-0 px-3 hover:bg-gray-100 md:h-9 data-[state=active]:bg-gray-200"
-            >
-              <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-              <span className="truncate">{label}</span>
-              <UpdateMark b={b} section={id} />
-            </TabsTrigger>
+            <AdminOnly key={id} allowed={mayOpen(id)}>
+              <TabsTrigger
+                value={id}
+                className={cn(
+                  'h-9 w-full justify-start gap-3 rounded-md border-b-0 px-3 hover:bg-gray-100 md:h-9 data-[state=active]:bg-gray-200',
+                  id === 'keys' && 'data-[needs-admin]:opacity-65!'
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                <span className="truncate">{label}</span>
+                <UpdateMark b={b} section={id} />
+              </TabsTrigger>
+            </AdminOnly>
           ))}
         </TabsList>
       </div>
