@@ -67,7 +67,7 @@ Example. `defaults.run` is ignored, so set `working-directory` on the step itsel
 
 | feature | status | what actr does | what to write instead |
 |---|---|---|---|
-| JavaScript action (`runs.using: node...`) | works | Downloaded from `codeload.github.com` (`action/resolver.go` `Resolve`). Run with the host's Node (`action/node.go` `Detect`; `ACTR_NODE_PATH` is checked first). `with:` values become `INPUT_*` variables (`action/runner.go` `BuildActionEnvironment`). No token is sent, so public repositories only. | `uses: owner/repo@v4` |
+| JavaScript action (`runs.using: node...`) | works | Downloaded from `codeload.github.com` (`action/resolver.go` `Resolve`). Run with the host's Node (`action/node.go` `Detect`; a configured path first, then `ACTR_NODE_PATH`, then `PATH`). `with:` values become `INPUT_*` variables (`action/runner.go` `BuildActionEnvironment`). No token is sent, so public repositories only. | `uses: owner/repo@v4` |
 | node version in `action.yml` | partly | Not read. The host's Node runs the action, whatever `node20` or `node16` says. | Install the Node the action needs on the host. |
 | composite action | no | Refused with "unsupported action runner" (`engine/coordinator.go` `executeActionStep`). | Copy its steps into your workflow. |
 | Docker action | no | Refused the same way. | `run: docker run ...`, if Docker is on the host. |
@@ -85,6 +85,6 @@ Example. `defaults.run` is ignored, so set `working-directory` on the step itsel
 | feature | status | what actr does | what to write instead |
 |---|---|---|---|
 | `secrets.*` | works | Secrets in the job message are read into the `secrets` context and masked in logs (`buildJobMasker`). | `${{ secrets.NAME }}` |
-| actr vault | partly | A step `env` value that is empty is looked up in the actr vault, also for untrusted events (`prepareStepEnvironment`). The value is injected only for trusted events (`isTrustedContext`). | `actr secrets set NAME`, then `env: { NAME: "${{ secrets.NAME }}" }` |
-| pull requests from forks | partly | `isTrustedContext` treats `push`, `workflow_dispatch` and pull requests from the same repository as trusted. That rule covers the actr vault only. | Run jobs for fork pull requests on a GitHub-hosted runner, not on actr. |
+| actr vault | partly | A step `env` value that is empty is looked up in the actr vault, also for untrusted events (`prepareStepEnvironment`). The value is injected only for trusted events (`isTrustedContext`). | `actr secrets set NAME`, then `env: { NAME: "${{ secrets.NAME }}" }`. Multi-repo on Linux or Termux: each repository has its own vault file, so add `--config-dir ~/.actr/repos/<alias>`. |
+| pull requests from forks | partly | `isTrustedContext` treats `push`, `workflow_dispatch` and pull requests from the same repository as trusted. Every other event, such as `schedule` or `release`, gets no vault values. That rule covers the actr vault only. It reads `eventName`, `GITHUB_EVENT_NAME` and, for pull requests, `GITHUB_HEAD_REF_REPO` from the job message. Not checked: whether GitHub sends them. Without them, the vault fills nothing. | Run jobs for fork pull requests on a GitHub-hosted runner, not on actr. |
 | `GITHUB_TOKEN` | works | Set from the `github` context token as `GITHUB_TOKEN` (`hydrateJobEnvironment`). The inherited host copy is removed (`sanitizeHostEnv`). | `${{ secrets.GITHUB_TOKEN }}` or `$GITHUB_TOKEN` |

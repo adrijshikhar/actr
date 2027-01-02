@@ -326,7 +326,7 @@ When multiple providers are defined, `actr` cascades through them in priority or
 1. **Fork Guard Execution Policy**:
    Untrusted pull requests (originating from forks where `GITHUB_HEAD_REF_REPO != GITHUB_REPOSITORY`) never receive vault secrets. `actr` still looks the key up, then logs a notice and leaves the variable empty. Trusted `push`, `workflow_dispatch`, same-repo PRs, and local executions resolve secrets normally.
 2. **Automatic Output Redaction**:
-   Secrets resolved from the vault are registered with `SecretMasker` and replaced with `***` in stdout, stderr, and step logs. Lines shorter than 3 characters are not masked, and one job holds at most 10,000 masks.
+   Secrets resolved from the vault are registered with `SecretMasker` and replaced with `***` in stdout, stderr, and step logs. A secret shorter than 3 characters is not masked. In a secret with several lines, each line counts separately. One job holds at most 10,000 masks.
 3. **Zero CGO & Zero Cloud SDKs**:
    Built with pure Go standard library primitives, maintaining instant startup, cross-compilation portability, and a lean ~24MB static binary.
 

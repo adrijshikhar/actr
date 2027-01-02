@@ -24,7 +24,7 @@ These points come from [PRINCIPLES.md](../../PRINCIPLES.md). Each one was checke
 - **Host first.** A simple step starts a process with `os/exec` on the host (`ExecuteStep` in `internal/driver/host/host.go`). Docker is not needed for that.
 - **The daemon runs alone; the monitor attaches.** The daemon takes jobs. Monitors and the web dashboard connect to a Unix socket, `daemon.sock`. Closing a monitor does not touch a job.
 - **Runner files stay out of the workspace.** The host driver writes each step script into the job's `RUNNER_TEMP` folder and deletes it after the step (`ExecuteStep`).
-- **Secrets stay on the machine.** A vault fills only empty step variables. It injects nothing for fork pull requests and other untrusted events, though it still looks the name up (`prepareStepEnvironment`, `isTrustedContext`). Secret values are masked in logs.
+- **Secrets stay on the machine.** A vault fills only variables that are empty in the step's environment, job-level ones included. It injects nothing for fork pull requests and other untrusted events, though it still looks the name up (`prepareStepEnvironment`, `isTrustedContext`). Secret values are masked in logs.
 - **Unattended recovery.** The client refreshes its OAuth token when it expires and after one HTTP 401 (`maybeRefreshExpiredToken`, `refreshIfNeeded`). It creates a new session when the old one is gone (`CreateSession`). The poll loop backs off after errors (`runLoop`). Runs still marked `running` or `queued` when the daemon starts again are marked `interrupted` (`RecoverInterruptedRuns`).
 
 ## The parts
@@ -60,7 +60,7 @@ Folders are under the repository root.
 
 ## The folder `~/.actr`
 
-The default folder is `~/.actr`. `ACTR_CONFIG_DIR`, then `ACT_RUNNER_CONFIG_DIR`, override it. `--config-dir` overrides both (`DefaultConfigDir`). In multi-repo mode each repository has its own folder, `repos/<alias>/`, with the same runner files.
+The default folder is `~/.actr`. actr takes the first of these: `--config-dir`, `ACTR_CONFIG_DIR`, `ACT_RUNNER_CONFIG_DIR`, the current folder if it holds `.runner`, `config.yaml` or `config.yml`, and then `~/.actr` (`resolveConfigDir` in `cmd/actr/run.go`). So inside a project that has its own `config.yaml`, pass `--config-dir ~/.actr`. Otherwise `actr monitor` shows OFFLINE, and on Linux and Termux `actr secrets set` writes its vault files into that project. In multi-repo mode each repository has its own folder, `repos/<alias>/`, with the same runner files.
 
 | File or folder | Written by | What it is for |
 |---|---|---|

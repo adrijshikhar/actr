@@ -10,7 +10,7 @@ Checked against v0.5.0.
 
 ## When polling stops
 
-Two run modes exist. A `config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map means multi-repo mode. Otherwise, the runner is in single-tenant mode.
+Two run modes exist. A `config.yaml` or `config.yml` with `version: "1"` and a non-empty `repos:` map means multi-repo mode. Otherwise, the runner is in single-runner mode.
 
 **Multi-repo mode** (`RepoWorker.runLoop` in `internal/supervisor/worker.go`). Each repo has its own worker and its own broker session. One loop pass does this, in order:
 
@@ -30,7 +30,7 @@ The repo slot from step 1 is released only when the job goroutine ends. So:
 
 Each repo has its own runner session. A busy repo can look offline while another repo still shows online.
 
-**Single-tenant mode** (the loop in `cmd/actr/run.go`, which calls `executeSingleTenantJob`). The job runs inside the loop, so there is no poll while a job runs. This is so whatever the limits. GitHub may show the runner as offline during the job.
+**Single-runner mode** (the loop in `cmd/actr/run.go`, which calls `executeSingleTenantJob`). The job runs inside the loop, so there is no poll while a job runs. This is so whatever the limits. GitHub may show the runner as offline during the job.
 
 GitHub's own runner does this differently: it keeps polling during a job and sends the status `Busy` (`BrokerMessageListener.cs` in `actions/runner`). How long GitHub waits before it shows a silent runner as offline is not documented here.
 
@@ -69,7 +69,8 @@ actr monitor
 actr monitor --config-dir ~/.actr
 ```
 
-- `● CONNECTED (LIVE)` with an active step in the RUN VITALS box: busy.
+- `● ACTIVE` in the RUN VITALS box: a step is running.
+- `● IDLE` with `DAEMON: ● CONNECTED (LIVE)`: the daemon is alive, and no step is being measured.
 - `◉ OFFLINE (HISTORY)` with "Daemon offline, polling for connection...": the socket `<config-dir>/daemon.sock` cannot be reached. Wrong config dir, or no daemon. These strings are in `internal/tui/telemetry.go`.
 
 **4. Daemon log.** Step output is in this log too.
@@ -77,7 +78,7 @@ actr monitor --config-dir ~/.actr
 - macOS and Linux: `tail -n 200 ~/.actr/daemon.log`
 - Termux: `ls "$PREFIX/var/log/sv/actr-runner/"`, then read the newest file in that folder.
 
-Use the config dir that was given at install. The default is `~/.actr`, and `ACTR_CONFIG_DIR` overrides it. In single-tenant mode the log shows `received job request message` and `acquired job`. The multi-repo code I read writes no job-start line, so use step 3 there.
+Use the config dir that was given at install. The default is `~/.actr`. A `config.yaml` in the current folder changes it ([the order](what-and-why.md#the-folder-actr)). In single-runner mode the log shows `received job request message` and `acquired job`. Multi-repo mode writes no job-start line, so use step 3 there.
 
 ## Decision table
 
@@ -85,7 +86,7 @@ Use the config dir that was given at install. The default is `~/.actr`, and `ACT
 |---|---|---|---|---|
 | running | yes | yes | Busy. GitHub may show it as offline. | Leave it alone. |
 | running | yes | no | Idle, waiting for a slot, or running a step with no host shell (a Node action or a Docker step). | Check `actr monitor` for an active step. If there is none and it stays offline, read the log. |
-| running | no | n/a | Service says running, daemon is gone. | Read the log. Linux unit has `Restart=always` with `RestartSec=5`, and the macOS plist has `KeepAlive`, so the service manager restarts it. If it keeps dying, the log has the reason. |
+| running | no | n/a | Service says running, daemon is gone. | Read the log. Linux unit has `Restart=always` with `RestartSec=5`, and the macOS plist has `KeepAlive`, so the service manager restarts it. A single runner also exits by itself after a job that could not be prepared or reported ([why](life-of-a-job.md#13-report-the-result)). If it keeps dying, the log has the reason. |
 | installed/stopped | no | n/a | Not running. | `actr runner start` |
 | not installed | no | n/a | No service. | Install it: `actr runner install`. |
 

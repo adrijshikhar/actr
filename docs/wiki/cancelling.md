@@ -16,7 +16,7 @@ Checked against v0.5.0.
 2. **Lease renewal is the only cancel path.** `startLeaseRenewal` in `internal/engine/coordinator.go` starts from `ExecuteJob` after the workspace is ready, and stops when `ExecuteJob` returns. It needs a Run Service client, Run Service URL, plan ID and job ID. Without them actr does not renew, so it cannot notice a cancel.
    - Interval: 50 s, set as the default in `NewCoordinator`. No non-test code calls `WithRenewInterval`.
    - Each tick calls `RunServiceClient.RenewJob` (`internal/protocol/runservice.go`) with a 30 s timeout.
-   - `IsJobCancelledOrGoneError` (`internal/protocol/broker.go`) is true for HTTP 404, 409 or 410, or for an error text that contains "cancelled", "canceled" or "expired". Execution is cancelled on the first such error.
+   - `IsJobCancelledOrGoneError` (`internal/protocol/broker.go`) is true for HTTP 404, 409 or 410, or for an error text that contains "cancelled", "canceled" or "expired". The error text includes the server's answer, so a 401 or 5xx with such a word counts too. Execution is cancelled on the first such error.
    - `IsUnauthorizedError` (HTTP 401): execution is cancelled after three unauthorized answers in a row. A successful renewal resets the count.
    - Any other error (5xx, timeout, network) is ignored and resets the count. Renewal keeps going.
    - Delay: with a cancelled-or-gone error, up to 50 s after the server starts answering with it, plus the time of that call. With HTTP 401, three renewals are needed: up to 150 s, plus call time.
@@ -27,7 +27,7 @@ Checked against v0.5.0.
 4. **After a cancel only cleanup runs.** `executeJobStep` sets `jobCancelled`. A step runs only if its condition calls a status function and evaluates to true, for example `always()`, `cancelled()` or `!success()` (`shouldExecuteStep` in `internal/engine/expression.go`). Those steps and the post hooks run on `context.WithoutCancel` (`internal/engine/coordinator.go`). Each such step gets its own 5-minute limit. All post hooks share one 5-minute limit. The cancel does not stop them. A repo `limits.timeout` cancels the job through the same kill path.
 
 5. **Daemon shutdown (SIGTERM or Ctrl-C).**
-   - Single-tenant: `cmd/actr/main.go` ties SIGINT and SIGTERM to the command context, and the job context comes from it. The running step's group is killed at once.
+   - Single runner: `cmd/actr/main.go` ties SIGINT and SIGTERM to the command context, and the job context comes from it. The running step's group is killed at once.
    - Multi-repo: `Supervisor.Start` (`internal/supervisor/supervisor.go`) stops polling, gives running jobs 30 s to finish, then cancels the job context and waits up to 3 s for workers to wind down.
 
 6. **What is not killed.**
@@ -66,14 +66,14 @@ kill -KILL -- -<PGID>
 actr runner stop
 ```
 
-`actr service stop` does the same. Single-tenant: the running step is killed at once. Multi-repo: after a 30 s drain. For a foreground daemon, find its PID and send SIGTERM:
+`actr service stop` does the same. Single runner: the running step is killed at once. Multi-repo: a foreground daemon gives running jobs 30 s first. Do not count on these 30 s with the service: the systemd unit keeps the default `KillMode=control-group`, which signals the steps together with the daemon, and launchd kills the daemon after a time of its own. Not tested. For a foreground daemon, find its PID and send SIGTERM:
 
 ```
 ps -axo pid,command | grep "[a]ctr run "
 kill -TERM <PID>
 ```
 
-This repo does not show what launchd, systemd or runit do to child processes when the service stops. Check with step 4.
+Check with step 4 that no step is left.
 
 **4. Check that nothing is left.**
 

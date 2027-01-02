@@ -88,7 +88,7 @@ What to do: run jobs without `container:` on Android. Run container jobs on a Li
 
 ## CPU and memory limits
 
-Set them under `limits:` in the runner config: `cpu`, `memory`, `pids`, `timeout` (`config/config.go`).
+Set them under `limits:` in the runner config, in multi-repo mode under `repos.<alias>.limits`: `cpu`, `memory`, `pids`, `timeout` (`config/config.go`).
 
 - Go sets the `linux` build tag for `android` too. So `driver/host/limits_linux.go` is the limiter that is built here. `limits_other.go` is not.
 - First try: write cgroup v2 limits under `/sys/fs/cgroup/actr` (`tryCgroupsV2`). This needs that directory to be writable. Not checked on Termux.

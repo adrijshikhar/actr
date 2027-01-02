@@ -17,7 +17,7 @@ Checked against v0.5.0.
 | Live view | `actr monitor` | `actr monitor` | `actr monitor` |
 | Web dashboard | `actr web` | `actr web` | `actr web` |
 
-- The default config dir is `~/.actr` (`config.DefaultConfigDir`). `ACTR_CONFIG_DIR` changes it. The service log path is the config dir given at install, with `daemon.log` inside it (`internal/service/service.go`).
+- The default config dir is `~/.actr`. `ACTR_CONFIG_DIR` changes it, and so does a `config.yaml` in the current folder ([the order](what-and-why.md#the-folder-actr)). The service log path is the config dir given at install, with `daemon.log` inside it (`internal/service/service.go`).
 - The daemon writes step output to its stdout. launchd and systemd send stdout and stderr to `daemon.log`. Termux runs the daemon with `2>&1` under runit, so svlogd writes it.
 - `history.db` is SQLite. The path is `<config-dir>/history.db`, or `<dir>/history.db` with `--runs-dir <dir>`, or the file itself with `--runs-dir <file>.db` (`resolveHistoryDBPath` in `cmd/actr/run.go`).
 - The web dashboard listens on port 18490 by default (`service.DefaultWebPort`). `ACTR_WEB_PORT` overrides it.
@@ -30,10 +30,12 @@ Checked against v0.5.0.
 3. **After a job:** open the run in `actr web`. Or read the history database with the `sqlite3` command, if it is installed:
 
    ```
+   sqlite3 ~/.actr/history.db "SELECT id, name, status, started_at FROM runs ORDER BY started_at DESC LIMIT 10;"
+   sqlite3 ~/.actr/history.db "SELECT id, name, status FROM steps WHERE run_id = '<run-id>' ORDER BY step_index;"
    sqlite3 ~/.actr/history.db "SELECT log_line FROM step_logs WHERE run_id = '<run-id>' AND step_id = '<step-id>' ORDER BY line_num;"
    ```
 
-4. **Keep your own copy:** add `> step.log` to the command above. The export is masked, as the stored lines are. Export before the run is pruned.
+4. **Keep your own copy:** add `> step.log` to the last command above. The export is masked, as the stored lines are. Export before the run is pruned.
 
    Do not copy tool output to a file inside a step, for example with `tee`. That file is not masked, and `tool | tee file` under `sh` reports success when the tool fails.
 
@@ -41,7 +43,7 @@ Checked against v0.5.0.
 
 ## How long things are kept
 
-- **Runs:** the newest 50 runs by default (`retention.max_runs`). Completed runs are also removed, oldest first, while the total log size is above 200 MB in single-tenant mode or 500 MB in multi-repo mode (`retention.max_disk_mb`). Pruning runs when a run finishes (`internal/monitor/server.go`, `Prune`). Removing a run also removes its steps and log lines (foreign keys with `ON DELETE CASCADE`).
+- **Runs:** the newest 50 runs by default (`retention.max_runs`). Completed runs are also removed, oldest first, while the total log size is above 200 MB in single-runner mode or 500 MB in multi-repo mode (`retention.max_disk_mb`). Pruning runs when a run finishes (`internal/monitor/server.go`, `Prune`). Removing a run also removes its steps and log lines (foreign keys with `ON DELETE CASCADE`).
 - **Telemetry rows** (the vitals samples): 250,000 rows and 30 days by default (`retention.max_telemetry_rows`, `retention.max_telemetry_days`; `cmd/actr/pprof.go`).
 - **Set the limits** in the runner config (`retention:`). In multi-repo mode, put it under `global:`.
 - **`daemon.log`:** actr does not rotate or delete it. On Termux the run script sets no size limit, so svlogd's own defaults apply. Not checked here.

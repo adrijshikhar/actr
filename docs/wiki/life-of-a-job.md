@@ -71,7 +71,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - **Code:** `ExecuteJob` → `prepareJobWorkspace` (`internal/engine/coordinator.go`). It creates `<work>/_temp/<job id>` (mode `0700`), `<work>/_tool` (or `RUNNER_TOOL_CACHE`), and `<work>/<job name>[-suffix]`. The job folder is deleted and recreated first. Then `hydrateJobEnvironment` sets the `RUNNER_*` and `GITHUB_*` values. Then the driver's `PrepareJob` runs.
 - **Where `<work>` is:** the stored `WorkFolder`, `_work` by default. In multi-repo mode, a relative value resolves against the repository's config folder (normally `repos/<alias>`), and an absolute path is used as is. In single-runner mode, a relative value resolves against the process's current folder.
 - **Outside:** the folder under `<work>/`.
-- **On failure:** `ExecuteJob` returns a failure completion. No step runs.
+- **On failure:** `ExecuteJob` returns a failure completion and an error. No step runs. A single runner then exits ([step 13](#13-report-the-result)).
 
 ## 8. Lease renewal
 
@@ -124,7 +124,8 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - **What:** `POST <run service>/completejob` with the plan id, job id, conclusion (`succeeded`, `failed` or `canceled`), outputs and per-step results (`CompleteJobRequest`, `NormalizeConclusion`).
 - **Code:** `dispatchJob` (`internal/supervisor/worker.go`) and `executeSingleTenantJob` (`cmd/actr/run.go`), after `ExecuteJob` returns. The call uses the job token, or the broker token when the job has none (`ResolveControlToken`). It has a 15-second timeout and uses `context.WithoutCancel`. The response cap is 1 MB.
 - **Outside:** single runner logs "failed to report job completion" on error.
-- **On failure:** the single runner returns the error. The supervisor discards it (`_ = runClient.CompleteJob`). Nothing retries.
+- **On failure:** nothing retries. The supervisor discards the error (`_ = runClient.CompleteJob`) and goes on.
+- **A single runner exits after such an error** (`jobErr` in `cmd/actr/run.go`). This happens when the result cannot be sent, when the workspace cannot be prepared (for example a `container:` job without Docker), or when a step's `working-directory` lies outside the job folder. The OS service starts the daemon again; a foreground `actr run` stays stopped. A step that only fails does not end the daemon.
 
 ## 14. History
 
@@ -147,7 +148,7 @@ There are two modes. Which one runs depends on `config.yaml` or `config.yml`.
 - Step output is never sent to GitHub.
 - The supervisor drops completion errors. Nothing retries a failed completion.
 - The supervisor does not log at info level when a job starts.
-- A panic in a single-runner job is not recovered. The daemon exits, and the OS service restarts it. Supervisor workers recover panics.
+- A single runner exits after a job that could not be prepared or reported ([step 13](#13-report-the-result)), and after a panic in a job. The OS service restarts it. Supervisor workers go on in both cases.
 - Only `node*` actions run. Container jobs cannot run actions, except the built-in `actions/checkout`.
 - Lease renewal runs every 50 seconds. No config key changes that.
 - What GitHub does with an unacknowledged message, or with a job whose runner died, is not in this repository.
