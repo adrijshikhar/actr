@@ -61,9 +61,9 @@ function RunLogsTab({
   logTimes: 'local' | 'utc';
 }) {
   return (
-    <div className="h-full min-h-0 flex flex-col md:grid md:grid-cols-[312px_minmax(0,1fr)] md:gap-4">
+    <div className="h-full min-h-0 flex flex-col md:gap-4 lg:grid lg:grid-cols-[312px_minmax(0,1fr)]">
       {!isPhone && (
-        <StepsPanel steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} isPhone={false} className="h-full" />
+        <StepsPanel steps={detail.steps} selectedStepId={detail.selectedStepId} onSelectStep={detail.selectStep} isPhone={false} className="max-h-[35%] lg:max-h-none lg:h-full" />
       )}
       <div className="flex-1 flex flex-col min-h-0 min-w-0">
         {(detail.selectedStepId ? detail.stepLogs.current?.truncated : detail.logsTruncated) && (
@@ -107,7 +107,7 @@ export function RunDetailView({ runId, onBack }: RunDetailViewProps) {
   const isRunning = isRunningStatus(detail.run?.status);
 
   return (
-    <div className={cn('flex flex-col min-h-0', activeTab === 'logs' && !isPhone && 'md:h-[calc(100vh-140px)] min-h-[420px]')}>
+    <div className={cn('flex flex-col min-h-0', activeTab === 'logs' && !isPhone && 'md:h-[calc(100vh-140px)] min-h-[640px] lg:min-h-[420px]')}>
       {detail.error && <div role="alert" className="mb-3 text-actr-err">{detail.error} <Button variant="outline" onClick={onBack}>Back to History</Button></div>}
       <RunHeaderCard runId={runId} run={detail.run} steps={detail.steps} isPhone={isPhone} onBack={onBack} />
       {isPhone && activeTab === 'logs' && (

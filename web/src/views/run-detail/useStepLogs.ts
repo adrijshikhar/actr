@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchLogs } from '@/lib/api';
 export const DEFAULT_LOG_LIMIT = 5000;
 export const MAX_LOG_LIMIT = 20000;
+const RUN_LOG_ERROR = 'Could not load logs. Try refreshing.';
+const MORE_LOGS_ERROR = 'Could not load more logs. Try again.';
 
 interface LogTail {
   key: string;
@@ -23,7 +25,7 @@ function mergeLogTail(saved: string[], streamed: string[]) {
   return [...saved, ...streamed];
 }
 
-export function useLogTail(runId: string | null, stepId: string | null | undefined, finished: boolean, setError: (error: string | null) => void) {
+export function useLogTail(runId: string | null, stepId: string | null | undefined, finished: boolean, setError: React.Dispatch<React.SetStateAction<string | null>>) {
   const key = runId && stepId !== null ? JSON.stringify([runId, stepId]) : '';
   const keyRef = useRef(key);
   keyRef.current = key;
@@ -49,10 +51,10 @@ export function useLogTail(runId: string | null, stepId: string | null | undefin
       const next = { key, lines: lines.slice(-limit), truncated: Boolean(result.truncated) || lines.length > limit, limit, loadingMore: false };
       if (finished) cache.current[key] = next;
       setState(next);
-      if (stepId) setError(null);
+      setError((prev) => stepId || prev === RUN_LOG_ERROR || prev === MORE_LOGS_ERROR ? null : prev);
     } catch {
       if (!signal.aborted && keyRef.current === key) {
-        setError(expansion ? 'Could not load more logs. Try again.' : stepId ? 'Could not load step logs. Try refreshing.' : 'Could not load logs. Try refreshing.');
+        setError(expansion ? MORE_LOGS_ERROR : stepId ? 'Could not load step logs. Try refreshing.' : RUN_LOG_ERROR);
       }
     } finally {
       if (pending.current === request) pending.current = null;

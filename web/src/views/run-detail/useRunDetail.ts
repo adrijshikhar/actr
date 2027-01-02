@@ -42,6 +42,13 @@ function markStepRunning(prev: StepMetadata[], stepId: string): StepMetadata[] {
   return updated;
 }
 
+function mergeSavedSteps(run: RunRecord, live: StepMetadata[]): StepMetadata[] {
+  const saved = run.steps ?? [];
+  if (isTerminalStatus(run.status)) return saved;
+  // The server saves a step only when it finishes, so a saved queued row can lag behind the stream.
+  return saved.map((step) => step.status === 'queued' ? live.find((s) => s.id === step.id) ?? step : step);
+}
+
 async function fetchInitialMetrics(runId: string, signal?: AbortSignal): Promise<TelemetrySample[] | null> {
   const metrics = await fetchRunMetrics(runId, signal);
   return metrics?.length ? metrics : null;
@@ -79,7 +86,7 @@ function useLiveStreamEffect(
         const data = await fetchRun(runId!, signal);
         if (signal.aborted || request !== runRequest) return;
         if (statusVersion === statusAtRequest || isTerminalStatus(data.status)) setRun(data);
-        if (stepsVersion === stepsAtRequest || isTerminalStatus(data.status)) setSteps(data.steps ?? []);
+        if (stepsVersion === stepsAtRequest || isTerminalStatus(data.status)) setSteps((prev) => mergeSavedSteps(data, prev));
       } catch { /* Retry on the next poll. */ }
     }
 
@@ -244,7 +251,7 @@ export function useRunDetail(runId: string | null, isPhone: boolean) {
       const data = await fetchRun(runId);
       if (seq !== loadSeqRef.current) return;
       setRun(data);
-      setSteps(data.steps ?? []);
+      setSteps((prev) => mergeSavedSteps(data, prev));
       await Promise.all([
         refreshRunLogs(),
         fetchInitialMetrics(runId).then((samples) => {

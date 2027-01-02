@@ -91,4 +91,53 @@ describe('Run detail reconnect recovery', () => {
       vi.useRealTimers();
     }
   });
+
+  it('keeps live step progress while the saved run still lists the steps as queued', async () => {
+    const run = { ...makeFailedRun(), status: 'running' };
+    run.steps = run.steps!.map((step) => ({ ...step, status: 'queued' }));
+    vi.stubGlobal('fetch', mockRunDetailFetch(run, [], []));
+    const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useRunDetail(run.id, false));
+      await act(async () => {});
+      const [, onEvent, options] = subscribe.mock.calls[0];
+      act(() => options?.onOpen?.());
+      act(() => onEvent({ type: 'step_start', step: { id: 's1', name: 'Set up job', status: 'running' } }));
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      expect(result.current.steps.map((step) => step.status)).toEqual(['running', 'queued']);
+      await act(() => result.current.loadRunData());
+      expect(result.current.steps.map((step) => step.status)).toEqual(['running', 'queued']);
+
+      run.steps = [{ ...run.steps![0], status: 'success' }, run.steps![1]];
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      expect(result.current.steps.map((step) => step.status)).toEqual(['success', 'queued']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears a failed log reload after the next one succeeds', async () => {
+    const run = { ...makeFailedRun(), status: 'running', steps: [] };
+    const baseFetch = mockRunDetailFetch(run, ['a line'], []);
+    let failLogs = false;
+    vi.stubGlobal('fetch', vi.fn((url: string) => failLogs && url.includes('/logs') ? jsonRes({ error: 'busy' }, 500) : baseFetch(url)));
+    const subscribe = vi.spyOn(sse, 'subscribeLogs').mockReturnValue(vi.fn());
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useRunDetail(run.id, false));
+      await act(async () => {});
+      const options = subscribe.mock.calls[0][2];
+      act(() => options?.onError?.(new Event('error')));
+      await act(async () => options?.onOpen?.());
+      failLogs = true;
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      expect(result.current.error).toBe('Could not load logs. Try refreshing.');
+      failLogs = false;
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      expect(result.current.error).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

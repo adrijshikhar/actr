@@ -42,4 +42,49 @@ describe('log search scrolling', () => {
     rerender(<LogViewer logs={['needle', 'recent line', 'new line']} />);
     expect(scrollTo).toHaveBeenCalledTimes(1);
   });
+
+  it.each([['Next match', '2 of 3', '1 of 2'], ['Previous match', '3 of 3', '2 of 2']])('keeps the selected match when a live tail evicts an earlier match (%s)', (button, before, after) => {
+    const logs = ['needle 1', 'x', 'needle 2', 'y', 'needle 3', 'z'];
+    const { rerender } = render(<LogViewer logs={logs} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Search logs' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search logs input' }), { target: { value: 'needle' } });
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    expect(screen.getByText(before)).toBeInTheDocument();
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+    rerender(<LogViewer logs={[...logs.slice(1), 'new line']} />);
+    expect(screen.getByText(after)).toBeInTheDocument();
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not scroll when a live tail evicts the selected match', () => {
+    let logs = Array.from({ length: 20 }, (_, i) => `needle ${i}`);
+    const { rerender } = render(<LogViewer logs={logs} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Search logs' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search logs input' }), { target: { value: 'needle' } });
+    for (let i = 20; i < 25; i++) {
+      logs = [...logs.slice(1), `needle ${i}`];
+      rerender(<LogViewer logs={logs} />);
+    }
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the bottom for a match and resumes following after scrolling back down', () => {
+    const logs = ['needle', ...Array.from({ length: 4999 }, (_, i) => `line ${i}`)];
+    const { rerender } = render(<LogViewer logs={logs} />);
+    const viewport = screen.getByRole('region', { name: 'Run log output' }).querySelector('.overflow-y-auto')!;
+    Object.defineProperties(viewport, { scrollHeight: { value: 100_000 }, clientHeight: { value: 500 } });
+    const scrollToPosition = (top: number) => { viewport.scrollTop = top; fireEvent.scroll(viewport); };
+    scrollToPosition(99_500);
+    fireEvent.click(screen.getByRole('button', { name: 'Search logs' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search logs input' }), { target: { value: 'needle' } });
+
+    // First frame of the smooth scroll, still close to the bottom.
+    scrollToPosition(99_490);
+    rerender(<LogViewer logs={[...logs, 'new line']} />);
+    expect(viewport.scrollTop).toBe(99_490);
+
+    scrollToPosition(99_500);
+    rerender(<LogViewer logs={[...logs, 'new line', 'newer line']} />);
+    expect(viewport.scrollTop).toBe(100_000);
+  });
 });

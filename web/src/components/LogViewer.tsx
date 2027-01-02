@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { ArrowDown } from 'lucide-react';
 import type { LogTimeMode } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -56,6 +56,13 @@ function findSearchMatches(parsedLines: ParsedLogLine[], query: string, isPhone:
     }
   });
   return matches;
+}
+
+/** Lines dropped from the front of a capped tail, or -1 when next does not continue previous. */
+function evictedLineCount(previous: string[], next: string[]): number {
+  if (previous === next) return 0;
+  return previous.findIndex((first, removed) => first === next[0] && previous.length - removed <= next.length
+    && previous.slice(removed).every((line, i) => line === next[i]));
 }
 
 function useContainerMetrics(
@@ -150,7 +157,8 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
   const [scrollTop, setScrollTop] = useState(0);
   const [phonePage, setPhonePage] = useState(0);
   const pendingPhoneMatch = useRef<number | null>(null);
-  const previousMatch = useRef<{ query: string; line: number; logs: string[]; isPhone: boolean } | null>(null);
+  const previousMatch = useRef<{ query: string; index: number; matches: number[]; logs: string[]; isPhone: boolean } | null>(null);
+  const lastScroll = useRef({ top: 0, lineCount: 0 });
 
   const { containerHeight, setContainerHeight } = useContainerMetrics(containerRef, isFullscreen, isPhone);
   const parsedLines = useMemo(() => parseAllLogLines(logs, logTimes), [logs, logTimes]);
@@ -159,15 +167,21 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
   useEffect(() => { setActiveMatchIndex(0); }, [searchQuery]);
   useEffect(() => { setPhonePage((page) => Math.min(page, Math.max(0, Math.ceil(parsedLines.length / 500) - 1))); }, [parsedLines.length]);
   const activeMatchLine = searchMatches[activeMatchIndex];
-  useEffect(() => {
+  useLayoutEffect(() => {
     const lineIdx = activeMatchLine;
     const previous = previousMatch.current;
-    previousMatch.current = lineIdx === undefined ? null : { query: searchQuery, line: lineIdx, logs, isPhone };
-    if (previous && lineIdx !== undefined && previous.query === searchQuery && previous.isPhone === isPhone) {
-      const removed = previous.line - lineIdx;
-      const overlap = Math.min(previous.logs.length - removed, logs.length);
-      if (removed >= 0 && (removed === 0 || previous.logs !== logs) && overlap > lineIdx && previous.logs.slice(removed, removed + overlap).every((line, i) => line === logs[i])) return;
+    const selected = { query: searchQuery, index: activeMatchIndex, matches: searchMatches, logs, isPhone };
+    if (previous && previous.query === searchQuery && previous.index === activeMatchIndex && previous.isPhone === isPhone) {
+      const evicted = evictedLineCount(previous.logs, logs);
+      if (evicted >= 0) {
+        // Matches are numbered from the top, so evicted ones shift the selected number, not the selected line.
+        const index = Math.max(0, activeMatchIndex - previous.matches.filter((line) => line < evicted).length);
+        previousMatch.current = searchMatches.length ? { ...selected, index } : null;
+        setActiveMatchIndex(index);
+        return;
+      }
     }
+    previousMatch.current = lineIdx === undefined ? null : selected;
     pendingPhoneMatch.current = null;
     if (lineIdx === undefined || !containerRef.current) return;
     setIsStickyPinned(false);
@@ -177,7 +191,7 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
       return;
     }
     containerRef.current.scrollTo({ top: Math.max(0, lineIdx * LINE_HEIGHT - containerHeight / 2), behavior: 'smooth' });
-  }, [searchQuery, activeMatchLine, isPhone, logs]);
+  }, [searchQuery, activeMatchIndex, activeMatchLine, isPhone, logs]);
   useEffect(() => {
     const container = containerRef.current;
     const line = pendingPhoneMatch.current === null ? null : container?.querySelector<HTMLElement>(`#log-line-${pendingPhoneMatch.current}`);
@@ -186,7 +200,9 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
     pendingPhoneMatch.current = null;
   }, [phonePage, activeMatchLine, searchQuery, isPhone]);
   useEffect(() => {
-    if (isStickyPinned && containerRef.current) containerRef.current.scrollTop = containerRef.current.scrollHeight;
+    if (!isStickyPinned || !containerRef.current) return;
+    containerRef.current.scrollTop = containerRef.current.scrollHeight;
+    lastScroll.current = { top: containerRef.current.scrollTop, lineCount: logs.length };
   }, [logs, isStickyPinned]);
 
   useLogViewerShortcuts(panelRef, searchInputRef, isSearchOpen, isFullscreen, setIsSearchOpen, setSearchQuery, setIsFullscreen);
@@ -196,8 +212,11 @@ function useLogViewerController(logs: string[], logTimes: LogTimeMode, isPhone: 
     const { scrollTop: st, scrollHeight, clientHeight } = containerRef.current;
     setScrollTop(st);
     setContainerHeight(clientHeight);
-    setIsStickyPinned(scrollHeight - st - clientHeight < 40);
-  }, [setContainerHeight]);
+    // Scrolling up never resumes following: a jump to a match starts near the bottom. A shorter log can move the view up by itself.
+    const canResume = st > lastScroll.current.top || logs.length < lastScroll.current.lineCount;
+    lastScroll.current = { top: st, lineCount: logs.length };
+    setIsStickyPinned((pinned) => scrollHeight - st - clientHeight < 40 && (pinned || canResume));
+  }, [setContainerHeight, logs.length]);
 
   return {
     panelRef, containerRef, searchInputRef, isStickyPinned, setIsStickyPinned,
