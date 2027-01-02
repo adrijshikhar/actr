@@ -151,3 +151,22 @@ func TestValidatePublicURL(t *testing.T) {
 		assert.Error(t, (WebYAMLConfig{PublicURL: bad}).Validate(), "public_url %q", bad)
 	}
 }
+
+func TestConfigYAMLWebSectionIsCheckedOnlyWhenUsed(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := "version: '1'\nglobal:\n  web:\n    name: Old_Name\nrepos:\n  a:\n    url: https://github.com/o/r\n"
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+	_, loadErr := LoadWebYAMLConfig(dir)
+	_, supErr := LoadSupervisorConfig(path)
+	for _, err := range []error{loadErr, supErr} {
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), path)
+		assert.Contains(t, err.Error(), "name")
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, WebConfigFile), []byte("name: box\n"), 0o600))
+	_, err := LoadSupervisorConfig(path)
+	require.NoError(t, err)
+}

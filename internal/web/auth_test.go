@@ -308,3 +308,50 @@ func TestStartOnBracketedIPv6Host(t *testing.T) {
 		require.NoError(t, srv.Stop())
 	}
 }
+
+func TestConfiguredLoopbackAddressIsAnAllowedHost(t *testing.T) {
+	srv := authServer(t, ServerConfig{Host: "127.0.0.2"})
+	get := func(host string) int {
+		return serve(t, srv, call{method: "GET", target: "/api/health", host: host}).Code
+	}
+	assert.Equal(t, http.StatusOK, get("127.0.0.2:18490"))
+	assert.Equal(t, http.StatusForbidden, get("127.0.0.3:18490"))
+	assert.Equal(t, http.StatusForbidden, get("b.example"))
+}
+
+func TestHealthSaysUnencrypted(t *testing.T) {
+	health := func(cfg ServerConfig) string {
+		return serve(t, authServer(t, cfg), call{method: "GET", target: "/api/health"}).Body.String()
+	}
+	assert.JSONEq(t, `{"ok":true,"unencrypted":true}`, health(ServerConfig{Host: "0.0.0.0"}))
+	assert.JSONEq(t, `{"ok":true}`, health(ServerConfig{Host: "0.0.0.0", AllowHTTP: true}))
+	assert.JSONEq(t, `{"ok":true}`, health(ServerConfig{}))
+}
+
+func TestSessionCookieFollowsPublicURL(t *testing.T) {
+	name := func(cfg ServerConfig) string { return authServer(t, cfg).sessionCookieName() }
+	assert.Equal(t, "actr_session_443", name(ServerConfig{Port: 18490, PublicURL: "https://a.example"}))
+	assert.Equal(t, "actr_session_8443", name(ServerConfig{Port: 18490, PublicURL: "https://a.example:8443"}))
+	assert.Equal(t, "actr_session_18490", name(ServerConfig{Port: 18490}))
+}
+
+func TestLoginLinkKeepsPathEscaped(t *testing.T) {
+	srv := authServer(t, ServerConfig{AuthToken: "t"})
+	for target, want := range map[string]string{
+		"/a%23b?token=t":      "/a%23b#login=",
+		"/a%3Fb?token=t&x=1":  "/a%3Fb?x=1#login=",
+		"/%2F%2Fhost?token=t": "/host#login=",
+		"/%5C%5Chost?token=t": "/#login=",
+		"/a%0Ab?token=t":      "/#login=",
+	} {
+		location := serve(t, srv, call{method: "GET", target: target}).Header().Get("Location")
+		assert.True(t, strings.HasPrefix(location, want), "%s: %s", target, location)
+	}
+}
+
+func TestStartWithOnlyExpiredKeysLogsWhatToRun(t *testing.T) {
+	dir := t.TempDir()
+	_, err := webauth.Open(dir, "").CreateKey("old", webauth.Admin, time.Nanosecond)
+	require.NoError(t, err)
+	assert.Contains(t, startLog(t, ServerConfig{Host: "0.0.0.0", ConfigDir: dir}), "actr keys create main --role admin")
+}

@@ -222,6 +222,11 @@ export interface NameInfo {
   unencrypted: boolean;
 }
 
+/** Public: answers before the login. */
+export async function fetchHealth(signal?: AbortSignal): Promise<{ unencrypted?: boolean }> {
+  return request('/api/health', { signal });
+}
+
 export async function fetchName(signal?: AbortSignal): Promise<NameInfo> {
   return request<NameInfo>('/api/name', { signal });
 }

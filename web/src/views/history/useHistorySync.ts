@@ -7,7 +7,8 @@ import { extractRepositoryOptions } from './historyBuffer';
 export function useHistorySync(
   ctx: AppContextValue | null,
   refresh: () => Promise<void>,
-  onRefresh?: () => void
+  onRefresh: (() => void) | undefined,
+  unauthorized: boolean
 ) {
   const reload = React.useCallback(async () => { onRefresh?.(); await refresh(); }, [onRefresh, refresh]);
 
@@ -23,6 +24,12 @@ export function useHistorySync(
     const timer = setInterval(() => void refresh(), 5000);
     return () => clearInterval(timer);
   }, [ctx?.isUnauthorized, refresh]);
+
+  // Only the global data leads to the login page, so a 401 here asks for it at once.
+  const refreshAll = ctx?.refreshAll;
+  React.useEffect(() => {
+    if (unauthorized) void refreshAll?.();
+  }, [unauthorized, refreshAll]);
 
   return reload;
 }

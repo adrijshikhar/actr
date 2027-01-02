@@ -40,8 +40,26 @@ func openKeyStore(cfgDir string) (*webauth.Store, error) {
 	return webauth.Open(cfgDir, setting), nil
 }
 
-func printKey(w io.Writer, heading, key string) {
-	fmt.Fprintf(w, "%s (shown one time, save it now):\n  %s\n", heading, key)
+// shellTokenOnly reports whether the setting key exists only in this shell while
+// a managed dashboard runs, which does not get the environment of the shell.
+func shellTokenOnly(cfgDir string) (bool, error) {
+	yamlCfg, err := config.LoadWebYAMLConfig(cfgDir)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(yamlCfg.AuthToken) != "" || resolveDefaultWebToken() == "" {
+		return false, nil
+	}
+	// An unknown state counts as installed: one warning too many is the safe side.
+	status, err := webStatusFunc()
+	return err != nil || status != "not installed", nil //nolint:nilerr // see the line above
+}
+
+func printKey(w io.Writer, heading, key string) error {
+	if _, err := fmt.Fprintf(w, "%s (shown one time, save it now):\n  %s\n", heading, key); err != nil {
+		return fmt.Errorf("show the new access key: %w", err)
+	}
+	return nil
 }
 
 // printFirstKey makes and prints the key "main" when nobody can log in yet.
@@ -50,7 +68,9 @@ func printFirstKey(w io.Writer, store *webauth.Store) (created bool, err error) 
 	if err != nil || key == "" {
 		return false, err
 	}
-	printKey(w, `Access key "main"`, key)
+	if err := printKey(w, `Access key "main"`, key); err != nil {
+		return false, fmt.Errorf(`%w; run "actr keys rotate main" to get another one`, err)
+	}
 	return true, nil
 }
 
